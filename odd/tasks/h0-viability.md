@@ -26,8 +26,8 @@ Ruta: "delegada" = un subagente escritor o explorador.
 - [x] H0-2 Auditoría de CARLA 1.0: commit fijado, matriz REUSE/WRAP/PORT/…, licencias. Delegada.
 - [x] H0-3 `sim-map`: importar un OpenDRIVE a un grafo de carriles, con fixtures. Delegada.
 - [x] H0-4 `sim-physics`: prototipo de vehículo por raycast con Rapier, headless y repetible. Delegada.
-- [ ] H0-5 `sim-api` y CLI `simctl` mínima con salida JSON. Delegada.
-- [ ] H0-6 Servidor MCP mínimo por stdio sobre los mismos servicios (G05 parcial). Delegada.
+- [x] H0-5 `sim-api` y CLI `simctl` mínima con salida JSON. Delegada.
+- [x] H0-6 Servidor MCP mínimo por stdio sobre los mismos servicios (G05 parcial). Delegada.
 - [ ] H0-7 `godot-bridge` (GDExtension) y escena con el vehículo controlado desde Rust. Delegada.
 - [ ] H0-8 Compilación ARM64 Android del puente; prueba en Quest (BLOCKED sin hardware).
 - [ ] H0-9 Exportar un recurso de CARLA autorizado (depende de H0-2).
@@ -79,6 +79,13 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - Falta Critic independiente (H0-10) y entrada de Rapier en los avisos de terceros.
 - RDD: riesgo medio, aprobada (`review-eca920c323058330`). Seguimiento: R3-001 (el límite de estabilidad ignora balanceo y cabeceo) y R3-002 (tracciones Front y All sin probar).
 
+### H0-5 y H0-6 (8eb9ff1, 0102898, 2293b69, afcd6f7, c085a21)
+
+- `bash ci/check.sh`: exit 0, 120 pruebas, con `CARGO_TARGET_DIR` en tmpfs y sin info de depuración. En `target/` sobre `/desarrollo2` (disco USB) el enlazado no terminaba en 17 minutos.
+- G02 con `env -i`: `simctl` y el servidor MCP funcionan sin pantalla. G03 parcial: API, CLI y MCP dan resultados idénticos (falta Godot).
+- 14 capacidades. R3-001 y R3-002 de H0-4 corregidos; además se rechazan geometrías que oscilan en guiñada por un límite de Rapier.
+- Gaps: física solo en plano; MCP procesa en serie sin límite de peticiones en vuelo; CLI sin timeout ni cancelación; carrera comprobar/abrir en la raíz de ficheros; G05 y G11 parciales.
+
 ## Pendiente
 
 - Espejo en Engram (`odd/h0-viability/tasks`): pendiente; el hook `engram hook claude-pre-tool-use` impide guardar en auto mode.
@@ -86,4 +93,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-H0-5 (sim-api y CLI) y H0-6 (MCP).
+H0-7 (godot-bridge y escena).
