@@ -32,6 +32,9 @@ Las columnas CLI y MCP se rellenan preguntando a los binarios reales. En CLI, `s
 | `get_world_snapshot` | `sim_core::World::snapshot` | `session` | `get_world_snapshot` | juego | `a_vehicle_can_be_spawned_driven_and_observed`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
 | `get_road_surface` | `sim_map::LaneGraph::surface` | `session` | `get_road_surface` | juego | `the_road_surface_of_a_world_is_read_in_pages`, `a_drive_on_a_map_is_identical_everywhere` |
 | `get_obstacles` | `sim_assets::Package::barriers` | `session` | `get_obstacles` | juego | `a_car_leaving_the_high_corner_at_speed_is_stopped_by_the_barrier`, `a_drive_on_a_map_is_identical_everywhere` |
+| `save_recording` | `sim_replay::Recorder` | `session` | `save_recording` | juego | `a_replay_can_be_stepped_and_watched_but_not_driven`, `a_drive_recorded_in_godot_replays_identically_in_cli_and_mcp`, `recordings_from_cli_and_mcp_replay_identically_in_godot` |
+| `replay_recording` | `sim_replay::Player` | `replay run`, `session` | `replay_recording` | NO | `a_recorded_drive_replays_to_the_same_state_and_events`, `hostile_recordings_are_refused`, `a_recording_replays_identically_through_the_api_cli_and_mcp` |
+| `open_replay` | `sim_replay::Player` | `session` | `open_replay` | juego | `a_replay_can_be_stepped_and_watched_but_not_driven`, `a_drive_recorded_in_godot_replays_identically_in_cli_and_mcp`, `recordings_from_cli_and_mcp_replay_identically_in_godot` |
 | `run_scenario` | `sim_physics::Simulation` | `scenario run`, `session` | `run_scenario` | NO | `a_scenario_runs_and_repeats_exactly`, `the_same_scenario_gives_identical_outcomes_everywhere` |
 
 ## Gaps

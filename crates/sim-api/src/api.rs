@@ -12,7 +12,8 @@ use crate::{
     MapValidation, OPERATIONS, ObstacleList, OperationSummary, Request, Response, RoadSurfacePage,
     SURFACE_VERSION, SurfaceSummary, WorldCreated, WorldDestroyed, WorldState, vehicle,
 };
-use crate::{diagnostics, map, maps, scenario, strict};
+use crate::{diagnostics, map, maps, replay, scenario, strict};
+use sim_replay::Setup;
 
 const LIMITATIONS: &[&str] = &[
     "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles; guard rails are chains of boxes up to 3 m long.",
@@ -21,7 +22,8 @@ const LIMITATIONS: &[&str] = &[
     "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
     "The vehicles of list_vehicles have placeholder values not measured from real cars, and a world uses one kind.",
     "Map packages hold OpenDRIVE only: no scenery, no markings and no signature; there is no uninstall.",
-    "No traffic, traffic lights, sensors, weather, replay or benchmarks.",
+    "No traffic, traffic lights, sensors, weather or benchmarks.",
+    "A recording replays only with the same build on the same platform and the same map package; it needs a map package or no map, and holds at most 36000 ticks.",
     "Repeatability is only claimed for the same build on the same platform.",
     "Sessions live in the memory of one process; a request runs while no other does.",
     "A request stops with deadline_exceeded once its time is up; a step is never interrupted.",
@@ -178,7 +180,16 @@ impl Api {
                     .as_ref()
                     .map(|source| map::load(source, &self.files, &self.maps, None, &limits))
                     .transpose()?;
-                let session = Session::new(
+                let identity = loaded.as_ref().and_then(|loaded| loaded.identity.clone());
+                if request.record && loaded.is_some() && identity.is_none() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "a recording names its map by package, and this one is not",
+                    )
+                    .with_hint("use a map package, or no map"));
+                }
+                let obstacles = request.record.then(|| request.obstacles.clone());
+                let mut session = Session::new(
                     request.seed,
                     request.timestep_seconds,
                     loaded,
@@ -186,16 +197,24 @@ impl Api {
                     request.obstacles,
                     &limits,
                 )?;
-                self.sessions_created += 1;
-                let session_id = format!("s-{}", self.sessions_created);
-                let created = WorldCreated {
-                    session_id: session_id.clone(),
+                if let Some(obstacles) = obstacles {
+                    let setup = Setup {
+                        seed: request.seed,
+                        timestep_seconds: session.timestep_seconds(),
+                        vehicle: name.to_string(),
+                        map: identity,
+                        obstacles,
+                    };
+                    session.record(setup, &limits);
+                }
+                let mut created = WorldCreated {
+                    session_id: String::new(),
                     seed: request.seed,
                     timestep_seconds: session.timestep_seconds(),
                     vehicle: name.to_string(),
                     map: session.map().map(map::summary),
                 };
-                self.sessions.insert(session_id, session);
+                created.session_id = self.keep(session);
                 Response::CreateWorld(Box::new(created))
             }
             Request::DestroyWorld(request) => {
@@ -268,6 +287,7 @@ impl Api {
                 if request.ticks > max {
                     return Err(ApiError::limit("ticks", max as usize));
                 }
+                let request_id = request.session_id.clone();
                 let session = self.session(&request.session_id)?;
                 let mut log = EventLog::default();
                 let watch = Watch::start(cancel, &limits);
@@ -285,6 +305,7 @@ impl Api {
                     cancelled: advance.stopped == Some(Stop::Cancelled),
                     events: log.events,
                     events_total: log.total,
+                    replay: self.session(&request_id)?.replay_state(),
                 }))
             }
             Request::GetEvents(request) => {
@@ -355,6 +376,31 @@ impl Api {
                     obstacles,
                 }))
             }
+            Request::SaveRecording(request) => {
+                let recording = self.session(&request.session_id)?.recording()?;
+                Response::SaveRecording(Box::new(replay::save(
+                    request,
+                    recording,
+                    &self.files,
+                    &limits,
+                )?))
+            }
+            Request::OpenReplay(request) => {
+                if self.sessions.len() >= limits.max_sessions {
+                    return Err(ApiError::limit("sessions", limits.max_sessions));
+                }
+                let (session, mut opened) =
+                    replay::open(request.recording, &self.files, &self.maps, &limits)?;
+                opened.session_id = self.keep(session);
+                Response::OpenReplay(Box::new(opened))
+            }
+            Request::ReplayRecording(request) => Response::ReplayRecording(Box::new(replay::run(
+                request.recording,
+                &self.files,
+                &self.maps,
+                &limits,
+                cancel,
+            )?)),
             Request::ListMaps(_) => Response::ListMaps(Box::new(maps::list(&self.maps, &limits)?)),
             Request::GetMapPackage(request) => {
                 Response::GetMapPackage(Box::new(maps::describe(&request.id, &self.maps, &limits)?))
@@ -378,6 +424,14 @@ impl Api {
                 cancel,
             )?)),
         })
+    }
+
+    /// Stores a session under a new id.
+    fn keep(&mut self, session: Session) -> String {
+        self.sessions_created += 1;
+        let session_id = format!("s-{}", self.sessions_created);
+        self.sessions.insert(session_id.clone(), session);
+        session_id
     }
 
     fn session(&mut self, session_id: &str) -> Result<&mut Session, ApiError> {

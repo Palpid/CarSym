@@ -75,6 +75,34 @@ impl SimBridge {
         reply(self.driver.frame(delta, controls).map(frame))
     }
 
+    /// Writes the drive so far to the data directory of the user.
+    #[func]
+    fn save_recording(&mut self) -> VarDictionary {
+        reply(self.driver.save_recording().map(|saved| {
+            vdict! {
+                "name" => &GString::from(&saved.name),
+                "path" => &GString::from(&saved.path),
+                "ticks" => saved.ticks as i64,
+                "truncated" => saved.truncated,
+            }
+        }))
+    }
+
+    /// The names of the saved recordings, newest first.
+    #[func]
+    fn recordings(&self) -> VarDictionary {
+        reply(self.driver.recordings().map(|names| {
+            let names: PackedStringArray = names.iter().map(GString::from).collect();
+            vdict! { "names" => &names }
+        }))
+    }
+
+    /// Like `start`, for a saved recording; `frame` then ignores the controls.
+    #[func]
+    fn replay(&mut self, name: GString) -> VarDictionary {
+        reply(self.driver.replay(&name.to_string()).map(stage))
+    }
+
     /// The maps and vehicles to choose from.
     #[func]
     fn catalog(&mut self) -> VarDictionary {
@@ -197,10 +225,19 @@ fn frame(frame: Frame) -> VarDictionary {
             actor.to_variant()
         })
         .collect();
-    vdict! {
+    let mut dictionary = vdict! {
         "tick" => frame.tick as i64,
         "player_id" => frame.player_id as i64,
         "collisions" => frame.collisions as i64,
         "actors" => &actors,
+    };
+    if let Some(replay) = frame.replay {
+        let progress = vdict! {
+            "ticks" => replay.ticks as i64,
+            "finished" => replay.finished,
+            "divergence" => replay.divergence.map_or(-1, |tick| tick as i64),
+        };
+        dictionary.set("replay", &progress);
     }
+    dictionary
 }

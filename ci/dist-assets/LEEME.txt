@@ -20,11 +20,19 @@ Elija mapa, vehículo y punto de salida y pulse "Conducir". El circuito incluido
   W/S/A/D o flechas  acelerar, frenar y girar
   E                  marcha atrás
   C                  cámara exterior o interior
+  G                  guardar la grabación de la partida
   R                  reiniciar
   Esc                volver al menú
-  Mando: gatillos y stick, Y marcha, RB cámara, Start reiniciar, Back menú
+  Mando: gatillos y stick, Y marcha, RB cámara, X grabar, Start reiniciar,
+  Back menú
 
 No separe los archivos carsym.x86_64, carsym.pck y libgodot_bridge.so.
+
+GRABACIONES
+G guarda la partida desde el principio (hasta 10 minutos) en
+~/.local/share/carsym/recordings; "Reproducir grabación", en el menú, la muestra
+e indica si diverge. También: ./simctl replay run ARCHIVO. Solo se reproducen con
+la misma versión del programa en el mismo tipo de equipo.
 
 INSTALAR UN MAPA
 En el menú, "Instalar mapa desde archivo…"; ejemplos/hill-junction.carsymmap

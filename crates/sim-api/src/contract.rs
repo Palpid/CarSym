@@ -8,6 +8,7 @@ use sim_assets::{Manifest, SpawnPoint};
 use sim_core::{EntityId, EntitySnapshot, Event, Pose, SurfacePatch, WorldSnapshot};
 use sim_map::{DrivingDirection, LaneId, LaneType, Road};
 use sim_physics::{BoxObstacle, VehicleSpec};
+use sim_replay::{Digest, Divergence, Recording};
 
 use crate::Limits;
 
@@ -49,6 +50,10 @@ pub struct CreateWorld {
     /// `sedan`.
     #[serde(default)]
     pub vehicle: Option<String>,
+    /// Record the inputs of the world from the start, for save_recording. Only
+    /// without a map or with a map package.
+    #[serde(default)]
+    pub record: bool,
     /// Fixed boxes, added to those of a map package.
     #[serde(default)]
     pub obstacles: Vec<BoxObstacle>,
@@ -230,6 +235,87 @@ pub struct RunScenario {
     /// so this pages through a long one.
     #[serde(default)]
     pub events_from: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveRecording {
+    pub session_id: String,
+    /// A new file to write, subject to the file access of this process; the
+    /// recording is returned when absent.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingSource {
+    /// A recording file, subject to the file access of this process.
+    Path(String),
+    Inline(Box<Recording>),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplayRequest {
+    pub recording: RecordingSource,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RecordingSaved {
+    pub session_id: String,
+    pub ticks: u64,
+    pub commands: usize,
+    pub checkpoints: usize,
+    /// The world went on after the recording reached its limit.
+    pub truncated: bool,
+    /// Hashes at the last recorded tick.
+    pub end: Digest,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording: Option<Box<Recording>>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ReplayOpened {
+    pub session_id: String,
+    pub ticks: u64,
+    pub seed: u64,
+    pub timestep_seconds: f64,
+    pub vehicle: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map: Option<MapSummary>,
+}
+
+/// How a replay session stands.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ReplayState {
+    /// Length of the recording.
+    pub ticks: u64,
+    pub finished: bool,
+    pub checkpoints_checked: u32,
+    /// The first difference from the recording, if any so far.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub divergence: Option<Divergence>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ReplayReport {
+    /// Every command applied and every hash agreed, to the end. Holds for the
+    /// same build on the same platform only.
+    pub matched: bool,
+    pub ticks: u64,
+    pub completed_ticks: u32,
+    pub cancelled: bool,
+    pub checkpoints_checked: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub divergence: Option<Divergence>,
+    /// Hashes the recording ends with.
+    pub expected: Digest,
+    /// Hashes of this run where it stopped.
+    pub actual: Digest,
+    pub snapshot: WorldSnapshot,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -429,6 +515,9 @@ pub struct Advanced {
     pub cancelled: bool,
     pub events: Vec<Event>,
     pub events_total: usize,
+    /// Only in a session made by open_replay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay: Option<ReplayState>,
 }
 
 /// Events are recorded by the step that follows them.

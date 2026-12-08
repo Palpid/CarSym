@@ -12,8 +12,9 @@ use crate::{
     ApiError, Capabilities, ControlQueued, ControlVehicle, CreateMapPackage, CreateWorld,
     Diagnostics, ErrorCode, EventPage, GetEvents, GetRoadSurface, MapInfo, MapList, MapPackageInfo,
     MapQuery, MapValidation, NoArguments, ObstacleList, PackageCreated, PackageFile, PackageId,
-    PackageInstalled, PackageValidation, RoadSurfacePage, RunScenario, ScenarioResult, SessionRef,
-    SpawnActor, VehicleList, WorldCreated, WorldDestroyed, WorldState,
+    PackageInstalled, PackageValidation, RecordingSaved, ReplayOpened, ReplayReport, ReplayRequest,
+    RoadSurfacePage, RunScenario, SaveRecording, ScenarioResult, SessionRef, SpawnActor,
+    VehicleList, WorldCreated, WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -174,6 +175,15 @@ operations! {
     GetObstacles(SessionRef) -> ObstacleList, "get_obstacles", false,
         "sim_assets::Package::barriers",
         "List the fixed boxes of a world: guard rails and obstacles that vehicles collide with.";
+    SaveRecording(SaveRecording) -> RecordingSaved, "save_recording", true,
+        "sim_replay::Recorder",
+        "Save the inputs and state hashes of a world created with record.";
+    ReplayRecording(ReplayRequest) -> ReplayReport, "replay_recording", false,
+        "sim_replay::Player",
+        "Run a recording in a temporary world and report the first divergence from it.";
+    OpenReplay(ReplayRequest) -> ReplayOpened, "open_replay", true,
+        "sim_replay::Player",
+        "Create a session that advance_simulation drives from a recording.";
     RunScenario(RunScenario) -> ScenarioResult, "run_scenario", false,
         "sim_physics::Simulation",
         "Run a declarative scenario in a temporary world and return the outcome.";

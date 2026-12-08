@@ -5,7 +5,7 @@
 //! The Godot tests are ignored by default because they need Godot and the built
 //! extension; `ci/godot-smoke.sh` runs them.
 
-use integration_tests::{Mcp, fixtures, simctl, workspace};
+use integration_tests::{Mcp, fixtures, godot, simctl};
 use serde_json::{Value, json};
 use sim_api::{Api, FileAccess, Limits, Request};
 
@@ -90,28 +90,6 @@ fn through_mcp(steps: &[(&str, Value)]) -> Value {
     last
 }
 
-/// Runs `res://tests/replay.gd` inside Godot and returns what it wrote.
-fn godot(output: &str, args: &[&str]) -> String {
-    let output = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(output);
-    let _ = std::fs::remove_file(&output);
-    let program = std::env::var_os("GODOT").unwrap_or_else(|| "godot".into());
-    let run = std::process::Command::new(program)
-        .args(["--headless", "--path"])
-        .arg(workspace().join("apps/godot-project"))
-        .args(["--script", "res://tests/replay.gd", "--"])
-        .args(args)
-        .arg(&output)
-        .output()
-        .expect("godot");
-    let log = [run.stdout, run.stderr].concat();
-    let log = String::from_utf8_lossy(&log);
-    assert!(
-        run.status.success() && !log.contains("SCRIPT ERROR"),
-        "{log}"
-    );
-    std::fs::read_to_string(output).unwrap()
-}
-
 /// The last result of the steps sent as JSON lines through the GDExtension.
 fn through_godot(name: &str, steps: &[(&str, Value)]) -> Value {
     let lines: String = steps
@@ -130,10 +108,14 @@ fn through_godot(name: &str, steps: &[(&str, Value)]) -> Value {
         root.to_str().unwrap(),
         requests.to_str().unwrap(),
     ];
-    let replies: Vec<Value> = godot(&format!("{name}.replies"), &args)
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let replies: Vec<Value> = godot(
+        &std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.replies")),
+        &args,
+        &[],
+    )
+    .lines()
+    .map(|line| serde_json::from_str(line).unwrap())
+    .collect();
     assert_eq!(replies.len(), steps.len());
     assert!(replies.iter().all(|r| r["ok"] == true), "{replies:?}");
     replies.last().unwrap()["result"].clone()
@@ -186,8 +168,9 @@ fn the_godot_render_loop_matches_the_api() {
     let api = snapshot_of(&through_the_api(&steps));
 
     let written = godot(
-        "frames.json",
+        &std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("frames.json"),
         &["frames", &ticks.to_string(), file.to_str().unwrap()],
+        &[],
     );
     let snapshot: Value = serde_json::from_str(&written).unwrap();
     assert!(

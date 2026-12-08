@@ -20,6 +20,7 @@ cargo build --release -p simctl
 | `simctl map install <ARCHIVO>` | `install_map_package` | Valida e instala un paquete local para el usuario |
 | `simctl vehicle list` | `list_vehicles` | Vehículos disponibles, con valores provisionales |
 | `simctl scenario run <ARCHIVO> [--events-from N]` | `run_scenario` | Ejecuta un escenario declarativo; `--events-from` salta los primeros N eventos |
+| `simctl replay run <ARCHIVO>` | `replay_recording` | Reproduce una grabación y la compara; sale con 3 si diverge |
 | `simctl session` | todas | Lee una petición JSON por línea de la entrada estándar |
 
 No hay estado oculto entre invocaciones: ningún mundo sobrevive al proceso. El trabajo de varios pasos se hace con un archivo de escenario o con `simctl session`.
@@ -42,7 +43,7 @@ Cada respuesta es una línea JSON en la salida estándar:
 | 0 | Correcto | |
 | 1 | Fallo interno o de entrada/salida; `doctor` con alguna comprobación fallida | `internal`, `io_error` |
 | 2 | Uso incorrecto o petición mal formada | `invalid_request`, `unsupported_version`, `unknown_operation` |
-| 3 | Valor, mapa o escenario no válido | `invalid_argument`, `invalid_map`, `unsupported_map`, `invalid_package`, `unsupported_package`, `invalid_scenario`, `unstable_timestep`, `stale_input`, `invalid_spawn` |
+| 3 | Valor, mapa, escenario o grabación no válidos; reproducción que diverge | `invalid_argument`, `invalid_recording`, `unsupported_recording`, `recording_mismatch`, `invalid_map`, `unsupported_map`, `invalid_package`, `unsupported_package`, `invalid_scenario`, `unstable_timestep`, `stale_input`, `invalid_spawn` |
 | 4 | No encontrado | `unknown_session`, `unknown_actor`, `unknown_lane`, `unknown_map`, `file_not_found` |
 | 5 | Límite de recursos | `limit_exceeded`, `deadline_exceeded` |
 | 6 | Acceso denegado | `path_not_allowed`, `file_access_disabled` |
@@ -73,7 +74,7 @@ END
 | `create_map_package` | `source` (directorio), `output` (`.carsymmap` que no exista) |
 | `get_road_surface` | `session_id`, `from_patch?` (0) |
 | `get_obstacles` | `session_id` |
-| `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `vehicle?` (`sedan`), `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0,"pitch?":0}]` |
+| `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `vehicle?` (`sedan`), `record?` (false), `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0,"pitch?":0}]` |
 | `destroy_world`, `list_actors`, `get_world_snapshot` | `session_id` |
 | `spawn_actor` | `session_id`, `at`: `{"pose":{"x","y","z?","yaw"}}` `{"lane":{"road","section","lane","s?"}}` o `{"spawn_point":NOMBRE}` (solo con un mapa de paquete) |
 | `destroy_actor`, `inspect_actor` | `session_id`, `actor_id` |
@@ -81,6 +82,8 @@ END
 | `advance_simulation` | `session_id`, `ticks` |
 | `get_events` | `session_id`, `from?` (0), `limit?` (1 000 como máximo) |
 | `run_scenario` | `scenario`: `{"path":…}` o `{"inline":{…}}`, `events_from?` (0) |
+| `save_recording` | `session_id`, `path?` (archivo nuevo; sin él la grabación va en la respuesta) |
+| `replay_recording`, `open_replay` | `recording`: `{"path":…}` o `{"inline":{…}}` |
 
 `control_vehicle` fija el estado completo de los mandos a partir de `tick`: un campo omitido vuelve a su valor por defecto. `steer` positivo gira a la izquierda. Las unidades son metros, radianes y segundos; el mundo es diestro con Z hacia arriba.
 
@@ -132,6 +135,28 @@ Al crear un mundo con mapa se genera una malla de triángulos con la elevación,
 
 `get_obstacles` lista las cajas fijas de un mundo: `index` (el que nombran los eventos de colisión), `kind` (`request`, las de `create_world`; `barrier` y `obstacle`, las del paquete), `center`, `half_extents`, `yaw` y `pitch`. Primero van las de la petición.
 
+## Grabación y reproducción
+
+Una grabación guarda las **entradas** de un mundo, no sus estados: semilla, paso de tiempo, vehículo, mapa (`id`, versión y SHA-256 del paquete), obstáculos de la petición y cada aparición, retirada y cambio de mandos con su tick; además, el hash del estado y de los eventos cada 60 ticks y al final.
+
+```sh
+simctl session <<'END'
+{"op":"create_world","seed":4,"record":true,"map":{"package":"carsym-circuit"}}
+{"op":"spawn_actor","session_id":"s-1","at":{"spawn_point":"salida"}}
+{"op":"control_vehicle","session_id":"s-1","actor_id":1,"throttle":0.6}
+{"op":"advance_simulation","session_id":"s-1","ticks":600}
+{"op":"save_recording","session_id":"s-1","path":"vuelta.carsymrec"}
+END
+simctl replay run vuelta.carsymrec
+```
+
+- Solo se graba un mundo creado con `record: true`, sin mapa o con un paquete: un archivo `.xodr` suelto no se puede identificar después.
+- `replay_recording` ejecuta la grabación en un mundo temporal y devuelve `matched`, la primera `divergence` (`kind`: `state`, `events` o `command`; `tick`; `last_matching_tick`), los hashes esperados y obtenidos y la instantánea final.
+- `open_replay` crea una sesión que `advance_simulation` alimenta desde la grabación; informa en `replay` y rechaza mandos, apariciones y retiradas.
+- **Solo la misma compilación en la misma plataforma.** Otra versión de la aplicación, otro sistema o arquitectura dan `unsupported_recording`; otro contenido del mapa, `recording_mismatch`. Dos compilaciones distintas con el mismo número de versión no se distinguen y pueden divergir.
+- El archivo es JSON con `format: "carsym-recording"` y `version: 1`, y se trata como no fiable: campos desconocidos, desorden, puntos de control ausentes o tamaños excesivos se rechazan.
+- Límites: 36 000 ticks, 50 000 órdenes y 8 MiB. Al llegar al máximo la grabación se cierra y se marca `truncated`.
+
 ## Escenarios
 
 ```json
@@ -153,7 +178,7 @@ Los vehículos aparecen en el orden declarado antes del primer paso. Los `inputs
 
 ## Archivos
 
-La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un tamaño máximo; tuberías, dispositivos y directorios se rechazan con `path_not_allowed`. Solo escribe paquetes nuevos (`map pack`) y el directorio de mapas del usuario (`map install`). Las rutas relativas parten del directorio de trabajo, salvo la ruta del mapa dentro de un archivo de escenario, que parte del directorio de ese archivo.
+La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un tamaño máximo; tuberías, dispositivos y directorios se rechazan con `path_not_allowed`. Solo escribe archivos nuevos (paquetes de `map pack` y grabaciones de `save_recording`) y el directorio de mapas del usuario (`map install`). Las rutas relativas parten del directorio de trabajo, salvo la ruta del mapa dentro de un archivo de escenario, que parte del directorio de ese archivo.
 
 ## Límites
 
@@ -167,6 +192,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 | Obstáculos de una petición | 1 024 |
 | Cajas de barreras y obstáculos de un paquete | 2 048 |
 | Entradas por escenario | 10 000 |
+| Grabación | 36 000 ticks, 50 000 órdenes y 8 MiB |
 | Mapa | 4 MiB y 200 000 nodos XML |
 | Paquete de mapa | 8 MiB |
 | Línea de petición o archivo de escenario | 8 MiB |
@@ -183,7 +209,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 - El controlador de vehículo de Rapier no retiene un coche en pendiente: solo se compensa cuando está frenado y casi parado (velocidad en el plano de 0,1 m/s como máximo). Sin freno rueda cuesta abajo; no hay freno motor.
 - Hay tres vehículos con valores provisionales no medidos de coches reales; no se admiten especificaciones propias.
 - Los paquetes de mapa solo contienen OpenDRIVE: sin decorado, sin firma y sin desinstalación.
-- No hay tráfico, semáforos, sensores, meteorología, repetición ni benchmarks.
+- No hay tráfico, semáforos, sensores, meteorología ni benchmarks.
 - Una petición que supera su tiempo termina con `deadline_exceeded` y `completed_ticks`. En `advance_simulation` esos ticks quedan aplicados y la sesión sigue siendo utilizable; sus eventos se leen con `get_events`. Hasta dónde llega depende de la máquina. El tiempo se comprueba entre pasos: un paso en curso no se interrumpe.
 - No hay opciones para cambiar ese tiempo ni para cancelar en la CLI; interrumpir el proceso descarta las sesiones.
 - Las colisiones entre vehículos se han probado hasta 300 m/s de velocidad de aproximación, con pasos de 1/60 y 1/30 s. Por encima, o con pasos mayores, no hay garantía.

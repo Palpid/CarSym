@@ -273,3 +273,42 @@ fn a_named_pipe_is_refused_instead_of_waited_for() {
         assert_eq!(output.status.code(), Some(6), "{command:?}");
     }
 }
+
+#[test]
+fn a_recording_is_saved_by_a_session_and_checked_by_replay_run() {
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-replay");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("drive.carsymrec");
+    let session = [
+        json!({"op": "create_world", "seed": 4, "record": true,
+               "map": {"package": "carsym-circuit"}}),
+        json!({"op": "spawn_actor", "session_id": "s-1", "at": {"spawn_point": "salida"}}),
+        json!({"op": "control_vehicle", "session_id": "s-1", "actor_id": 1, "throttle": 0.6}),
+        json!({"op": "advance_simulation", "session_id": "s-1", "ticks": 150}),
+        json!({"op": "save_recording", "session_id": "s-1", "path": file}),
+    ];
+    let lines: String = session.iter().map(|line| format!("{line}\n")).collect();
+    assert!(simctl(&["session"], &lines).status.success());
+
+    let path = file.to_str().unwrap();
+    let (code, reply) = one(&["replay", "run", path]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["result"]["matched"], true);
+    assert_eq!(reply["result"]["completed_ticks"], 150);
+
+    // A divergence is a reply, and a failing exit status.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let changed = text.replacen("\"throttle\":0.6", "\"throttle\":0.61", 1);
+    assert_ne!(changed, text);
+    std::fs::write(&file, changed).unwrap();
+    let (code, reply) = one(&["replay", "run", path]);
+    assert_eq!((code, &reply["ok"]), (3, &json!(true)), "{reply}");
+    assert_eq!(reply["result"]["matched"], false);
+    assert_eq!(reply["result"]["divergence"]["tick"], 60);
+
+    std::fs::write(&file, "{}").unwrap();
+    let (code, reply) = one(&["replay", "run", path]);
+    assert_eq!(code, 3);
+    assert_eq!(reply["error"]["code"], "invalid_recording");
+}

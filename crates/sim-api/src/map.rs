@@ -1,9 +1,11 @@
+use sha2::{Digest, Sha256};
 use sim_assets::{MapStore, Package, PackageLimits, SpawnPoint};
 use sim_core::{BoxObstacle, Pose};
 use sim_map::{
     DrivingDirection, ImportLimits, Lane, LaneGraph, LaneId, MapError, RoadSurface, SurfaceLimits,
 };
 use sim_physics::VehicleSpec;
+use sim_replay::RecordedMap;
 
 use crate::{ApiError, ErrorCode, vehicle_spec};
 use crate::{FileAccess, LaneInfo, LanePoint, Limits, MapInfo, MapSource, MapSummary};
@@ -15,6 +17,8 @@ pub(crate) struct LoadedMap {
     pub spawn_points: Vec<SpawnPoint>,
     pub barriers: Vec<BoxObstacle>,
     pub obstacles: Vec<BoxObstacle>,
+    /// What a recording keeps to find the same map again; only packages have it.
+    pub identity: Option<RecordedMap>,
 }
 
 pub(crate) fn package_limits(limits: &Limits) -> PackageLimits {
@@ -70,11 +74,21 @@ pub(crate) fn load(
         spawn_points: Vec::new(),
         barriers: Vec::new(),
         obstacles: Vec::new(),
+        identity: None,
     })
 }
 
 fn from_package(package: Package) -> LoadedMap {
+    let identity = RecordedMap {
+        id: package.manifest().id.clone(),
+        version: package.manifest().version.clone(),
+        sha256: Sha256::digest(package.to_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    };
     LoadedMap {
+        identity: Some(identity),
         spawn_points: package.manifest().spawn_points.clone(),
         barriers: package.barriers().to_vec(),
         obstacles: package.obstacles().to_vec(),

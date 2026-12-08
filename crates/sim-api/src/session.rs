@@ -12,9 +12,12 @@ use sim_core::{
 };
 use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
+use sim_replay::{Player, Recorder, Recording, RecordingLimits, Setup};
 
 use crate::map::{self, LoadedMap};
-use crate::{ApiError, ErrorCode, LanePoint, Limits, ObstacleKind, ObstacleView, SpawnAt};
+use crate::{
+    ApiError, ErrorCode, LanePoint, Limits, ObstacleKind, ObstacleView, ReplayState, SpawnAt,
+};
 
 /// The vehicle of a world that names none.
 pub const DEFAULT_VEHICLE: &str = "sedan";
@@ -46,6 +49,10 @@ pub(crate) struct Session {
     /// Of the map package, if the map came from one.
     spawn_points: Vec<SpawnPoint>,
     spec: VehicleSpec,
+    /// Watches the world if it was created with `record`.
+    recorder: Option<Recorder>,
+    /// Drives the world if it is a replay.
+    player: Option<Player>,
     /// Every fixed box of the world, in the order of collision indices.
     boxes: Vec<ObstacleView>,
     /// The road surface of `map`, the same that physics collides with.
@@ -65,6 +72,16 @@ fn views(kind: ObstacleKind, shapes: Vec<BoxObstacle>, from: usize) -> Vec<Obsta
         .zip(from as u32..)
         .map(|(shape, index)| ObstacleView { index, kind, shape })
         .collect()
+}
+
+pub(crate) fn recording_limits(limits: &Limits) -> RecordingLimits {
+    RecordingLimits {
+        max_bytes: limits.max_recording_bytes,
+        max_ticks: limits.max_recording_ticks,
+        max_commands: limits.max_recording_commands,
+        max_actors: limits.max_actors_per_session,
+        max_obstacles: limits.max_obstacles,
+    }
 }
 
 pub(crate) struct Advance {
@@ -166,6 +183,8 @@ impl Session {
             map,
             spawn_points,
             spec,
+            recorder: None,
+            player: None,
             boxes,
             surface,
             timestep,
@@ -173,6 +192,62 @@ impl Session {
             history: VecDeque::new(),
             dropped: 0,
         })
+    }
+
+    /// Records the world from now on, which must be its first tick.
+    pub fn record(&mut self, setup: Setup, limits: &Limits) {
+        self.recorder = Some(Recorder::new(setup, recording_limits(limits)));
+    }
+
+    pub fn recording(&self) -> Result<Recording, ApiError> {
+        let recorder = self.recorder.as_ref().ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidArgument, "the world is not recorded")
+                .with_hint("create_world with record set to true")
+        })?;
+        Ok(recorder.finish(&self.snapshot())?)
+    }
+
+    /// Hands a new world over to a recording.
+    pub fn play(&mut self, recording: Recording) {
+        self.player = Some(Player::start(recording, &mut self.simulation));
+        self.sync_actors();
+    }
+
+    pub fn replay_state(&self) -> Option<ReplayState> {
+        let player = self.player.as_ref()?;
+        Some(ReplayState {
+            ticks: player.recording().ticks,
+            finished: player.finished(&self.simulation),
+            checkpoints_checked: player.checkpoints_checked(),
+            divergence: player.divergence().cloned(),
+        })
+    }
+
+    pub fn player(&mut self) -> Option<(&mut Player, &Simulation)> {
+        self.player
+            .as_mut()
+            .map(|player| (player, &self.simulation))
+    }
+
+    fn sync_actors(&mut self) {
+        self.actors = self
+            .simulation
+            .snapshot()
+            .entities
+            .iter()
+            .map(|entity| (entity.id, BTreeSet::new()))
+            .collect();
+    }
+
+    /// A replay takes its commands from the recording only.
+    fn refuse_replay(&self) -> Result<(), ApiError> {
+        match self.player {
+            Some(_) => Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "the session is a replay: only advance_simulation drives it",
+            )),
+            None => Ok(()),
+        }
     }
 
     pub fn map(&self) -> Option<&LaneGraph> {
@@ -204,6 +279,7 @@ impl Session {
     }
 
     pub fn spawn(&mut self, at: &SpawnAt, limits: &Limits) -> Result<(EntityId, Pose), ApiError> {
+        self.refuse_replay()?;
         if self.actors.len() >= limits.max_actors_per_session {
             return Err(ApiError::limit("actors", limits.max_actors_per_session));
         }
@@ -241,6 +317,9 @@ impl Session {
         match self.simulation.apply(Command::Spawn { pose })? {
             CommandOutcome::Spawned { actor_id } => {
                 self.actors.insert(actor_id, BTreeSet::new());
+                if let Some(recorder) = &mut self.recorder {
+                    recorder.spawned(actor_id, pose);
+                }
                 Ok((actor_id, pose))
             }
             other => Err(ApiError::new(
@@ -257,12 +336,17 @@ impl Session {
     }
 
     pub fn destroy(&mut self, actor_id: EntityId) -> Result<(), ApiError> {
+        self.refuse_replay()?;
         self.simulation.apply(Command::Destroy { actor_id })?;
         self.actors.remove(&actor_id);
+        if let Some(recorder) = &mut self.recorder {
+            recorder.destroyed(actor_id);
+        }
         Ok(())
     }
 
     pub fn control(&mut self, input: InputCommand, limits: &Limits) -> Result<(), ApiError> {
+        self.refuse_replay()?;
         let limit = limits.max_queued_inputs_per_actor;
         let full = self
             .actors
@@ -320,11 +404,23 @@ impl Session {
         let mut completed = 0;
         let mut stopped = None;
         while completed < ticks {
+            if let Some(player) = &mut self.player
+                && player.finished(&self.simulation)
+            {
+                player.conclude(&self.simulation);
+                break;
+            }
             stopped = watch.stop();
             if stopped.is_some() {
                 break;
             }
-            let events = self.simulation.step();
+            let events = match &mut self.player {
+                Some(player) => player.step(&mut self.simulation),
+                None => self.simulation.step(),
+            };
+            if let Some(recorder) = &mut self.recorder {
+                recorder.stepped(&self.simulation.snapshot());
+            }
             let skipped = log.skip.saturating_sub(log.total).min(events.len());
             log.total += events.len();
             let room = limits.max_events_per_response - log.events.len();
@@ -338,6 +434,9 @@ impl Session {
             self.history.drain(..excess);
             self.dropped += excess as u64;
             completed += 1;
+        }
+        if self.player.is_some() {
+            self.sync_actors();
         }
         let now = self.simulation.tick();
         for queued in self.actors.values_mut() {

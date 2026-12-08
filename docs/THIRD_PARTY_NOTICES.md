@@ -1,6 +1,6 @@
 # Avisos de terceros
 
-Dependencias directas de ejecución del producto actual (`sim-core`, `sim-map`, `sim-physics`, `sim-assets`, `sim-api`, `simctl`, `sim-mcp-server` y `godot-bridge`). Versiones y licencias tomadas de `cargo metadata` sobre `Cargo.lock`.
+Dependencias directas de ejecución del producto actual (`sim-core`, `sim-map`, `sim-physics`, `sim-assets`, `sim-replay`, `sim-api`, `simctl`, `sim-mcp-server` y `godot-bridge`). Versiones y licencias tomadas de `cargo metadata` sobre `Cargo.lock`.
 
 | Crate | Versión | Licencia (SPDX) | Usado por | Repositorio |
 |---|---|---|---|---|
@@ -9,11 +9,11 @@ Dependencias directas de ejecución del producto actual (`sim-core`, `sim-map`, 
 | rapier3d-f64 | 0.36.1 | Apache-2.0 | sim-physics | https://github.com/dimforge/rapier |
 | rmcp | 3.12.1 | Apache-2.0 | sim-mcp-server | https://github.com/modelcontextprotocol/rust-sdk |
 | roxmltree | 0.21.2 | MIT OR Apache-2.0 | sim-map | https://github.com/RazrFalcon/roxmltree |
-| schemars | 1.2.3 | MIT | sim-api, sim-assets, sim-core, sim-map, sim-physics | https://github.com/GREsau/schemars |
-| serde | 1.0.229 | MIT OR Apache-2.0 | sim-api, sim-assets, sim-core, sim-map, sim-physics | https://github.com/serde-rs/serde |
-| serde_json | 1.0.157 | MIT OR Apache-2.0 | sim-api, sim-assets, simctl, sim-mcp-server, godot-bridge | https://github.com/serde-rs/json |
-| sha2 | 0.11.3 | MIT OR Apache-2.0 | sim-assets | https://github.com/RustCrypto/hashes |
-| thiserror | 2.0.21 | MIT OR Apache-2.0 | sim-api, sim-assets, sim-core, sim-map, sim-physics | https://github.com/dtolnay/thiserror |
+| schemars | 1.2.3 | MIT | sim-api, sim-assets, sim-core, sim-map, sim-physics, sim-replay | https://github.com/GREsau/schemars |
+| serde | 1.0.229 | MIT OR Apache-2.0 | sim-api, sim-assets, sim-core, sim-map, sim-physics, sim-replay | https://github.com/serde-rs/serde |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | sim-api, sim-assets, sim-replay, simctl, sim-mcp-server, godot-bridge | https://github.com/serde-rs/json |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | sim-api, sim-assets, sim-replay | https://github.com/RustCrypto/hashes |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 | sim-api, sim-assets, sim-core, sim-map, sim-physics, sim-replay | https://github.com/dtolnay/thiserror |
 | tokio | 1.54.1 | MIT | sim-mcp-server | https://github.com/tokio-rs/tokio |
 | tokio-util | 0.7.20 | MIT | sim-mcp-server | https://github.com/tokio-rs/tokio |
 

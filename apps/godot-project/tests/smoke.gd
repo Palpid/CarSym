@@ -54,6 +54,7 @@ func _run() -> bool:
 	_check_failure_can_be_reset(main)
 	_check_back_to_menu(main)
 	_check_installing(main)
+	await _check_recording(main)
 
 	var physics := main.find_children("*", "CollisionObject3D", true, false)
 	check(physics.is_empty(), "no Godot physics on simulated actors: %s" % [physics])
@@ -298,6 +299,39 @@ func _check_installing(main: Node3D) -> void:
 	for i in 120:
 		main.drive(DT, 1.0, 0.0, 0.0)
 	check(main.car().position.x > start.x + 2.0, "the van moves: %s" % main.car().position)
+
+
+## Saves a drive with the keyboard and watches it again from the menu.
+func _check_recording(main: Node3D) -> void:
+	main.open_menu()
+	check(main.menu.replay_button.disabled, "nothing to replay yet")
+	check(main.menu.map_id() == "hill-junction", "still the installed map")
+	main.menu.drive_button.pressed.emit()
+	for i in 150:
+		main.drive(DT, 1.0, 0.0, 0.1 if i > 60 else 0.0)
+	var driven: String = main.bridge.snapshot_json()
+	var end: Vector3 = main.car().position
+	# A frame of its own: keys pressed earlier still count as just pressed.
+	await process_frame
+	_press_key(main, KEY_G)
+	check(main.hud_text().contains("drive-0001"), "G saves the drive: " + main.hud_text())
+	await process_frame
+	_press_key(main, KEY_ESCAPE)
+	var menu = main.menu
+	check(menu.recording_option.item_count == 1, "the menu lists the recording")
+	check(not menu.replay_button.disabled, "and offers to replay it")
+	menu.replay_button.pressed.emit()
+	check(not menu.visible, "replaying hides the menu")
+	check(main.car().position.distance_to(end) > 2.0, "starts over: %s" % main.car().position)
+	check(main.hud_text().contains("Reproducción"), "says so: " + main.hud_text())
+	# The controls of whoever watches change nothing.
+	for i in 400:
+		main.drive(DT, 0.0, 1.0, -1.0)
+	check(main.bridge.snapshot_json() == driven, "ends as the drive did")
+	check(main.hud_text().contains("sin divergencias"), "HUD: " + main.hud_text())
+	# While driving the car is drawn between the last two ticks, so up to one
+	# tick of travel behind where the finished replay shows it.
+	check(main.car().position.distance_to(end) < 0.3, "drawn there: %s" % main.car().position)
 
 
 func _press_key(main: Node3D, key: Key) -> void:

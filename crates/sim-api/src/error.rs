@@ -4,6 +4,7 @@ use sim_assets::AssetError;
 use sim_core::SimError;
 use sim_map::MapError;
 use sim_physics::PhysicsError;
+use sim_replay::ReplayError;
 
 /// Machine-readable reason for a refusal. The serialized names are part of the
 /// contract and do not change within an API version.
@@ -30,6 +31,12 @@ pub enum ErrorCode {
     /// Valid OpenDRIVE using a feature the importer does not implement.
     UnsupportedMap,
     InvalidScenario,
+    /// A recording is damaged or inconsistent.
+    InvalidRecording,
+    /// A recording of another format version, build or platform.
+    UnsupportedRecording,
+    /// The installed map is not the one the recording was made on.
+    RecordingMismatch,
     /// A map package is damaged, unsafe or inconsistent.
     InvalidPackage,
     /// A package of another format or application version.
@@ -142,6 +149,17 @@ impl From<MapError> for ApiError {
             | MapError::NotOpenDrive
             | MapError::Invalid { .. }
             | MapError::DanglingReference { .. } => ErrorCode::InvalidMap,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<ReplayError> for ApiError {
+    fn from(error: ReplayError) -> Self {
+        let code = match error {
+            ReplayError::Invalid(_) => ErrorCode::InvalidRecording,
+            ReplayError::Unsupported(_) => ErrorCode::UnsupportedRecording,
+            ReplayError::Limit { .. } => ErrorCode::LimitExceeded,
         };
         Self::new(code, error.to_string())
     }

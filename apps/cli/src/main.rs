@@ -16,7 +16,7 @@ const EXIT_STATUS: &str = "\
 Every command prints JSON, one reply per line.
 
 Exit status: 0 success, 1 internal or input/output failure, 2 usage or malformed \
-request, 3 invalid value, map or scenario, 4 not found, 5 resource limit, \
+request, 3 invalid value, map, scenario or recording, or a replay that diverges, 4 not found, 5 resource limit, \
 6 access denied.";
 
 #[derive(Parser)]
@@ -46,6 +46,9 @@ enum Command {
     /// Run declarative scenarios.
     #[command(subcommand)]
     Scenario(ScenarioCommand),
+    /// Check recordings of past worlds.
+    #[command(subcommand)]
+    Replay(ReplayCommand),
     /// Read one JSON request per line from standard input, keeping the worlds
     /// until it closes. Each request names its operation in `op`.
     Session,
@@ -86,6 +89,13 @@ enum ScenarioCommand {
     },
 }
 
+#[derive(Subcommand)]
+enum ReplayCommand {
+    /// Replay a recording file and compare it with what was recorded; exits 3
+    /// if it diverges. Only for the build and platform that made it.
+    Run { file: String },
+}
+
 fn exit_status(code: ErrorCode) -> u8 {
     match code {
         ErrorCode::Internal | ErrorCode::IoError => 1,
@@ -97,6 +107,9 @@ fn exit_status(code: ErrorCode) -> u8 {
         | ErrorCode::UnsupportedMap
         | ErrorCode::InvalidSpawn
         | ErrorCode::InvalidScenario
+        | ErrorCode::InvalidRecording
+        | ErrorCode::UnsupportedRecording
+        | ErrorCode::RecordingMismatch
         | ErrorCode::InvalidPackage
         | ErrorCode::UnsupportedPackage
         | ErrorCode::UnstableTimestep
@@ -169,6 +182,9 @@ fn run(command: Command) -> io::Result<u8> {
             ("install_map_package", json!({"path": file}))
         }
         Command::Vehicle(VehicleCommand::List) => ("list_vehicles", json!({})),
+        Command::Replay(ReplayCommand::Run { file }) => {
+            ("replay_recording", json!({"recording": {"path": file}}))
+        }
         Command::Scenario(ScenarioCommand::Run { file, events_from }) => (
             "run_scenario",
             json!({"scenario": {"path": file}, "events_from": events_from}),
@@ -176,9 +192,14 @@ fn run(command: Command) -> io::Result<u8> {
     };
     let outcome = Request::parse(op, arguments).and_then(|request| api.execute(request));
     let unhealthy = matches!(&outcome, Ok(Response::RunDiagnostics(report)) if !report.healthy);
+    let diverged = matches!(&outcome, Ok(Response::ReplayRecording(report)) if !report.matched);
     let reply = Reply::new(Some(op.to_string()), None, outcome);
     print(&reply)?;
-    Ok(if unhealthy { 1 } else { status_of(&reply) })
+    Ok(match (unhealthy, diverged) {
+        (true, _) => 1,
+        (_, true) => 3,
+        _ => status_of(&reply),
+    })
 }
 
 /// Answers requests until standard input closes. The exit status is that of

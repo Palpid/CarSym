@@ -22,7 +22,7 @@ La salida estándar solo contiene mensajes del protocolo; los diagnósticos van 
 }
 ```
 
-`--root` es el único directorio en el que las herramientas pueden nombrar archivos: se leen de él mapas, escenarios y paquetes, y en él se escriben los paquetes nuevos. Sin esa opción no se toca ningún archivo nombrado y el contenido debe enviarse en línea (`xodr` o `inline`). Los mapas incluidos e instalados siguen accesibles por su `id`.
+`--root` es el único directorio en el que las herramientas pueden nombrar archivos: se leen de él mapas, escenarios, paquetes y grabaciones, y en él se escriben los paquetes y grabaciones nuevos. Sin esa opción no se toca ningún archivo nombrado y el contenido debe enviarse en línea (`xodr` o `inline`). Los mapas incluidos e instalados siguen accesibles por su `id`.
 
 Los mapas se instalan en el directorio de datos del usuario (`docs/MAP_FORMAT.md`); la variable de entorno `CARSYM_DATA_DIR` lo cambia.
 
@@ -52,6 +52,9 @@ Los mapas se instalan en el directorio de datos del usuario (`docs/MAP_FORMAT.md
 | `get_world_snapshot` | no | Estado observable completo |
 | `get_road_surface` | no | Pagina la malla de calzada sobre la que circulan los vehículos de un mundo |
 | `get_obstacles` | no | Barreras y obstáculos con los que chocan los vehículos |
+| `save_recording` | escribe | Guarda las entradas y hashes de un mundo creado con `record` |
+| `replay_recording` | no | Reproduce una grabación y señala la primera divergencia |
+| `open_replay` | sí | Crea una sesión alimentada por una grabación |
 | `run_scenario` | no | Ejecuta un escenario en un mundo temporal |
 
 Todas publican `inputSchema` y `outputSchema`. Los argumentos y el formato de escenario se describen en `docs/CLI_REFERENCE.md`.
@@ -73,11 +76,11 @@ Flujo habitual: `get_capabilities`, `create_world`, `spawn_actor`, `control_vehi
 - Las llamadas a herramientas se ejecutan de una en una, en el orden de llegada, incluso si pertenecen a sesiones distintas.
 - Pueden esperar hasta 32 llamadas mientras se ejecuta otra; las que no caben se rechazan con `limit_exceeded`. Una llamada cancelada que aún esperaba no se ejecuta, pero ocupa su sitio hasta que le llega el turno.
 - Cada petición puede simular durante 60 s como máximo. Una cola llena de peticiones largas puede ocupar el servidor más de 30 minutos si no se cancelan.
-- `notifications/cancelled` detiene `advance_simulation` y `run_scenario` antes del siguiente tick. En `advance_simulation` los ticks ya completados se conservan.
+- `notifications/cancelled` detiene `advance_simulation`, `run_scenario` y `replay_recording` antes del siguiente tick. En `advance_simulation` los ticks ya completados se conservan.
 
 ## Seguridad
 
-- No hay ejecución de código ni de procesos. Solo dos herramientas escriben: `create_map_package`, un archivo `.carsymmap` nuevo dentro de `--root`, y `install_map_package`, un paquete validado en el directorio de mapas del usuario. Ambas exigen `--root`.
+- No hay ejecución de código ni de procesos. Solo tres herramientas escriben archivos: `create_map_package` y `save_recording` (con `path`), un archivo nuevo dentro de `--root`, e `install_map_package`, un paquete validado en el directorio de mapas del usuario. Las tres exigen `--root`.
 - El contenido de un paquete nunca se ejecuta y sus nombres no se usan como rutas.
 - Con `--root`, se rechazan las rutas absolutas, las que salen del directorio con `..`, los enlaces simbólicos que apuntan fuera y todo lo que no sea un archivo normal. Los mensajes de error no revelan la ruta real del directorio.
 - La comprobación de la ruta y la apertura del archivo son dos pasos: no protege frente a un proceso local que pueda escribir dentro del directorio raíz y sustituya enlaces entre ambos. El directorio raíz debe ser de confianza.
@@ -87,4 +90,4 @@ Flujo habitual: `get_capabilities`, `create_world`, `spawn_actor`, `control_vehi
 
 ## Limitaciones actuales
 
-Las mismas de la CLI: calzada sin peralte, bordillos ni terreno, tres vehículos provisionales, y sin tráfico, sensores, meteorología, repetición ni benchmarks. Tampoco hay recursos ni prompts MCP.
+Las mismas de la CLI: calzada sin peralte, bordillos ni terreno, tres vehículos provisionales, y sin tráfico, sensores, meteorología ni benchmarks. La reproducción solo vale para la misma compilación y plataforma. Tampoco hay recursos ni prompts MCP.

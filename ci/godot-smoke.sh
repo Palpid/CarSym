@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Headless checks that need Godot: the smoke test of the scene and the Godot side
-# of the interface equivalence test (G03).
+# of the interface equivalence tests (G03 and G08, record and replay).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -34,4 +34,4 @@ run --import
 run --script res://tests/smoke.gd
 rg -qx 'SMOKE OK' "$log" || { echo "the smoke test did not finish" >&2; exit 1; }
 
-GODOT=$godot cargo test --locked -p integration-tests --test equivalence -- --ignored
+GODOT=$godot cargo test --locked -p integration-tests --test equivalence --test replay -- --ignored

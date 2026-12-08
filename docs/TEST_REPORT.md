@@ -196,3 +196,30 @@ El mínimo del paquete es 2.35 (Ubuntu 22.04, Debian 12). Quedan fuera las distr
 - Sin probar: mando físico, diálogo de archivos con el ratón, conducción por una persona, Wayland nativo.
 - Como cualquier juego de Godot, un `override.cfg` junto al ejecutable cambia su configuración y puede cargar scripts.
 - Licencia propia sin elegir: el paquete no se puede redistribuir todavía.
+
+## Grabación y reproducción (H1-7, G08)
+
+| Comprobación | Observación | Test |
+|---|---|---|
+| Grabar, reproducir, primera divergencia, reproducción por pasos, archivos hostiles y límites | Rojo solo de compilación (API nueva); 8 de 8 en verde | `sim-api --test replay` |
+| `simctl replay run` | Rojo: subcomando desconocido | `simctl --test cli` |
+| La misma partida grabada por CLI y por MCP | Archivos idénticos byte a byte; reproducción idéntica por API, CLI y MCP | `integration-tests --test replay` |
+| Partida grabada en Godot, reproducida por API, CLI y MCP | Hashes e instantánea final idénticos | `ci/godot-smoke.sh` |
+| Grabaciones de CLI y MCP reproducidas en Godot | Sin divergencia; instantánea idéntica | `ci/godot-smoke.sh` |
+| Guardar con la tecla G y reproducir desde el menú | Rojo: sin menú de grabaciones | `ci/godot-smoke.sh` |
+
+Todo en una misma máquina y compilación (Linux x86_64). No se afirma nada entre plataformas ni entre compilaciones. Un mando físico no se ha probado.
+
+## Hallazgos del Critic (H1-8)
+
+| Hallazgo | Corrección | Rojo observado | Commit |
+|---|---|---|---|
+| `map install` de una tubería se quedaba colgado | Solo archivos normales en todos los modos | Más de 10 s sin responder | 33ca59b |
+| Coste de comprobar carriles y superficie sin acotar | Se carga al presupuesto de trabajo | Mapa con muchas secciones: 5,58 s | 222b12c |
+| `validate_map` aceptaba un mapa sin carreteras | `invalid_map` | Se aceptaba | 222b12c |
+| Ids como `con` o `nul` válidos | Se rechazan los nombres de dispositivo | Se aceptaban | 1f775ee |
+| Temporales `.partial` sin limpiar | Se borran al instalar, pasada una hora | Seguían allí | 1f775ee |
+| Listar mapas los importaba todos | El listado no importa; cada carga valida | Un mapa defectuoso se marcaba al listar | 53a55a2 |
+| Sin barreras: el coche caía de la calzada elevada | Barreras y obstáculos en el paquete, como geometría del núcleo | Rojo solo de compilación | 730e4e5 |
+
+Mapas adversos tras acotar el coste (compilación de lanzamiento): 111 ms, 120 ms y 359 ms (este último rechazado por el límite).

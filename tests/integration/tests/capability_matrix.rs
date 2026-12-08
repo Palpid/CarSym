@@ -17,6 +17,8 @@ const CLI: &str = "apps/cli/tests/cli.rs";
 const MCP: &str = "tests/integration/tests/mcp.rs";
 const G03: &str = "tests/integration/tests/equivalence.rs";
 const API_CIRCUIT: &str = "crates/sim-api/tests/circuit.rs";
+const G08: &str = "tests/integration/tests/replay.rs";
+const API_REPLAY: &str = "crates/sim-api/tests/replay.rs";
 const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
@@ -31,6 +33,7 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("create_map_package", &["map", "pack"]),
     ("install_map_package", &["map", "install"]),
     ("list_vehicles", &["vehicle", "list"]),
+    ("replay_recording", &["replay", "run"]),
     ("run_scenario", &["scenario", "run"]),
 ];
 
@@ -110,6 +113,31 @@ fn tests_of(operation: &str) -> Tests {
             ),
             (G03, "a_drive_on_a_map_is_identical_everywhere"),
         ],
+        "save_recording" | "open_replay" => &[
+            (
+                API_REPLAY,
+                "a_replay_can_be_stepped_and_watched_but_not_driven",
+            ),
+            (
+                G08,
+                "a_drive_recorded_in_godot_replays_identically_in_cli_and_mcp",
+            ),
+            (
+                G08,
+                "recordings_from_cli_and_mcp_replay_identically_in_godot",
+            ),
+        ],
+        "replay_recording" => &[
+            (
+                API_REPLAY,
+                "a_recorded_drive_replays_to_the_same_state_and_events",
+            ),
+            (API_REPLAY, "hostile_recordings_are_refused"),
+            (
+                G08,
+                "a_recording_replays_identically_through_the_api_cli_and_mcp",
+            ),
+        ],
         "run_scenario" => &[
             (API_FILES, "a_scenario_runs_and_repeats_exactly"),
             (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),
@@ -128,6 +156,8 @@ const GUI: &[(&str, &str)] = &[
     ("get_world_snapshot", "GetWorldSnapshot"),
     ("get_road_surface", "GetRoadSurface"),
     ("get_obstacles", "GetObstacles"),
+    ("save_recording", "SaveRecording"),
+    ("open_replay", "OpenReplay"),
     ("list_maps", "ListMaps"),
     ("list_vehicles", "ListVehicles"),
     ("install_map_package", "InstallMapPackage"),

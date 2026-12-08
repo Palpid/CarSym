@@ -39,6 +39,9 @@ fn capabilities_list_exactly_the_implemented_operations() {
         "get_world_snapshot",
         "get_road_surface",
         "get_obstacles",
+        "save_recording",
+        "replay_recording",
+        "open_replay",
         "run_scenario",
     ];
     assert_eq!(listed, expected);

@@ -3,6 +3,7 @@ extends Control
 
 signal drive_requested(map_id: String, vehicle_id: String, spawn_point: String)
 signal install_requested(path: String)
+signal replay_requested(recording: String)
 signal quit_requested
 
 ## Display names; an id without one is shown as it is.
@@ -13,6 +14,8 @@ var map_option := OptionButton.new()
 var vehicle_option := OptionButton.new()
 var spawn_option := OptionButton.new()
 var drive_button := Button.new()
+var recording_option := OptionButton.new()
+var replay_button := Button.new()
 var install_button := Button.new()
 var quit_button := Button.new()
 var file_dialog := FileDialog.new()
@@ -45,6 +48,10 @@ func _init() -> void:
 	column.add_child(spawn_option)
 	drive_button.text = "Conducir"
 	column.add_child(drive_button)
+	column.add_child(_label("Grabaciones", 18))
+	column.add_child(recording_option)
+	replay_button.text = "Reproducir grabación"
+	column.add_child(replay_button)
 	install_button.text = "Instalar mapa desde archivo…"
 	column.add_child(install_button)
 	quit_button.text = "Salir"
@@ -64,6 +71,11 @@ func _init() -> void:
 	drive_button.pressed.connect(_request_drive)
 	install_button.pressed.connect(func() -> void: file_dialog.popup_centered())
 	quit_button.pressed.connect(func() -> void: quit_requested.emit())
+	replay_button.pressed.connect(
+		func() -> void:
+			var name := recording_option.get_item_text(recording_option.selected)
+			replay_requested.emit(name)
+	)
 	file_dialog.file_selected.connect(func(path: String) -> void: install_requested.emit(path))
 
 
@@ -92,6 +104,14 @@ func show_catalog(catalog: Dictionary, select_map: String) -> void:
 			vehicle_option.select(vehicle_option.item_count - 1)
 	_show_spawn_points()
 	show_status("", false)
+
+
+## Lists the saved recordings, newest first.
+func show_recordings(names: PackedStringArray) -> void:
+	recording_option.clear()
+	for recording: String in names:
+		recording_option.add_item(recording)
+	replay_button.disabled = names.is_empty()
 
 
 func show_status(message: String, is_error: bool) -> void:

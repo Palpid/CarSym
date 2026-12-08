@@ -16,6 +16,7 @@ mod limits;
 mod map;
 mod maps;
 mod operations;
+mod replay;
 mod scenario;
 mod session;
 mod strict;
@@ -26,6 +27,7 @@ pub use error::{ApiError, ErrorCode};
 pub use files::{FileAccess, RootDir};
 pub use limits::Limits;
 pub use operations::{OPERATIONS, Operation, Request, Response};
+pub use replay::RecordingStore;
 pub use session::{DEFAULT_VEHICLE, vehicle, vehicle_spec};
 pub use sim_assets::{Bounds, FileEntry, Manifest, MapStore, SpawnPoint};
 // The core types that appear in the contract, so that an interface needs no
@@ -35,6 +37,10 @@ pub use sim_core::{
     Velocity, WorldSnapshot,
 };
 pub use sim_physics::{BoxObstacle, VehicleSpec};
+pub use sim_replay::{
+    Digest, Divergence, DivergenceKind, EXTENSION as RECORDING_EXTENSION, RecordedCommand,
+    RecordedMap, Recording,
+};
 
 /// Version of the road surface that get_road_surface returns.
 pub const SURFACE_VERSION: u32 = 1;

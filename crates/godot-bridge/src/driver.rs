@@ -7,8 +7,9 @@
 use serde_json::{Value, json};
 use sim_api::{
     AdvanceSimulation, Api, ControlVehicle, DEFAULT_VEHICLE, EntityId, Event, FileAccess,
-    GetRoadSurface, Limits, MapStore, NoArguments, ObstacleKind, ObstacleView, PackageFile,
-    Request, Response, SessionRef, SurfacePatch, VehicleSpec, WorldSnapshot, vehicle,
+    GetRoadSurface, Limits, MapSource, MapStore, NoArguments, ObstacleKind, ObstacleView,
+    PackageFile, RecordingSource, RecordingStore, ReplayRequest, ReplayState, Request, Response,
+    SaveRecording, SessionRef, SurfacePatch, VehicleSpec, WorldSnapshot, vehicle,
 };
 
 use crate::frame::sim_to_godot;
@@ -103,6 +104,28 @@ pub struct Frame {
     /// Collisions of the player since the world started.
     pub collisions: u64,
     pub actors: Vec<DrawnActor>,
+    /// Only while a recording is being watched.
+    pub replay: Option<ReplayProgress>,
+}
+
+/// How the replay on screen stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplayProgress {
+    /// Length of the recording.
+    pub ticks: u64,
+    pub finished: bool,
+    /// Tick of the first difference from the recording.
+    pub divergence: Option<u64>,
+}
+
+/// A recording written to the data directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRecording {
+    pub name: String,
+    pub path: String,
+    pub ticks: u64,
+    /// The drive went on after the recording reached its limit.
+    pub truncated: bool,
 }
 
 type Scenery = (Vec<DrawnSurface>, f64, Vec<ObstacleView>);
@@ -110,6 +133,7 @@ type Scenery = (Vec<DrawnSurface>, f64, Vec<ObstacleView>);
 pub struct Driver {
     api: Api,
     maps: MapStore,
+    recordings: RecordingStore,
     world: Option<World>,
 }
 
@@ -125,6 +149,8 @@ struct World {
     previous: WorldSnapshot,
     current: WorldSnapshot,
     collisions: u64,
+    /// Set when a recording drives the world instead of the player.
+    replay: Option<ReplayProgress>,
 }
 
 impl Driver {
@@ -133,6 +159,7 @@ impl Driver {
         Self {
             api: Api::new(Limits::default(), files).with_map_store(maps.clone()),
             maps,
+            recordings: RecordingStore::from_environment(),
             world: None,
         }
     }
@@ -143,6 +170,76 @@ impl Driver {
         self.api = self.api.with_map_store(maps.clone());
         self.maps = maps;
         self
+    }
+
+    /// Replaces where recordings are kept.
+    #[must_use]
+    pub fn with_recording_store(mut self, recordings: RecordingStore) -> Self {
+        self.recordings = recordings;
+        self
+    }
+
+    /// Writes the drive so far as a new recording.
+    pub fn save_recording(&mut self) -> Result<SavedRecording, String> {
+        let session_id = self
+            .world
+            .as_ref()
+            .ok_or_else(not_started)?
+            .session_id
+            .clone();
+        let request = Request::SaveRecording(SaveRecording {
+            session_id,
+            path: None,
+        });
+        let Response::SaveRecording(saved) = self.execute(request)? else {
+            return Err(unexpected());
+        };
+        let recording = saved.recording.ok_or_else(unexpected)?;
+        let path = self
+            .recordings
+            .save(&recording, &Limits::default())
+            .map_err(|error| error.to_string())?;
+        Ok(SavedRecording {
+            name: path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: path.to_string_lossy().into_owned(),
+            ticks: saved.ticks,
+            truncated: saved.truncated,
+        })
+    }
+
+    /// The saved recordings, newest first.
+    pub fn recordings(&self) -> Result<Vec<String>, String> {
+        self.recordings.list().map_err(|error| error.to_string())
+    }
+
+    /// Replaces the running world with a saved recording to watch.
+    pub fn replay(&mut self, name: &str) -> Result<Stage, String> {
+        let recording = self
+            .recordings
+            .load(name, &Limits::default())
+            .map_err(|error| error.to_string())?;
+        self.stop()?;
+        let request = Request::OpenReplay(ReplayRequest {
+            recording: RecordingSource::Inline(Box::new(recording)),
+        });
+        let Response::OpenReplay(opened) = self.execute(request)? else {
+            return Err(unexpected());
+        };
+        let spec = vehicle(&opened.vehicle).map_err(|error| error.to_string())?;
+        let progress = ReplayProgress {
+            ticks: opened.ticks,
+            finished: false,
+            divergence: None,
+        };
+        self.enter(opened.session_id, spec, Some(progress), |driver, id| {
+            let snapshot = driver.read(id)?;
+            // The camera follows the oldest vehicle.
+            let player = snapshot.entities.first().map_or(EntityId(1), |e| e.id);
+            Ok((player, snapshot))
+        })
     }
 
     pub fn catalog(&mut self) -> Result<Catalog, String> {
@@ -211,19 +308,34 @@ impl Driver {
             .as_object_mut()
             .and_then(|object| object.remove("spawn"))
             .ok_or("a world needs a `spawn` member")?;
-        let Request::CreateWorld(create) = parse("create_world", arguments)? else {
+        let Request::CreateWorld(mut create) = parse("create_world", arguments)? else {
             return Err(unexpected());
         };
         let spec = vehicle(create.vehicle.as_deref().unwrap_or(DEFAULT_VEHICLE))
             .map_err(|error| error.to_string())?;
 
+        // Every drive is recorded, so that it can be saved at any moment.
+        create.record = matches!(create.map, None | Some(MapSource::Package(_)));
+
         self.stop()?;
         let Response::CreateWorld(created) = self.execute(Request::CreateWorld(create))? else {
             return Err(unexpected());
         };
-        let session_id = created.session_id.clone();
+        self.enter(created.session_id, spec, None, |driver, id| {
+            driver.populate(id, spawn)
+        })
+    }
+
+    /// Makes a new session the running world, or destroys it if that fails.
+    fn enter(
+        &mut self,
+        session_id: String,
+        spec: VehicleSpec,
+        replay: Option<ReplayProgress>,
+        populate: impl FnOnce(&mut Self, &str) -> Result<(EntityId, WorldSnapshot), String>,
+    ) -> Result<Stage, String> {
         let prepared = self.scenery(&session_id).and_then(|scenery| {
-            let populated = self.populate(&session_id, spawn)?;
+            let populated = populate(self, &session_id)?;
             Ok((scenery, populated))
         });
         match prepared {
@@ -236,6 +348,7 @@ impl Driver {
                     previous: snapshot.clone(),
                     current: snapshot,
                     collisions: 0,
+                    replay,
                 });
                 Ok(stage(&spec, &obstacles, road, ground_height))
             }
@@ -308,15 +421,17 @@ impl Driver {
         if ticks == 0 {
             return Ok(());
         }
-        self.execute(Request::ControlVehicle(ControlVehicle {
-            session_id: world.session_id.clone(),
-            actor_id: world.player,
-            throttle: controls.throttle,
-            brake: controls.brake,
-            steer: controls.steer,
-            gear: controls.gear,
-            tick: None,
-        }))?;
+        if world.replay.is_none() {
+            self.execute(Request::ControlVehicle(ControlVehicle {
+                session_id: world.session_id.clone(),
+                actor_id: world.player,
+                throttle: controls.throttle,
+                brake: controls.brake,
+                steer: controls.steer,
+                gear: controls.gear,
+                tick: None,
+            }))?;
+        }
         if ticks > 1 {
             self.advance(world, ticks - 1)?;
             world.current = self.read(&world.session_id)?;
@@ -341,6 +456,11 @@ impl Driver {
             .iter()
             .filter(|e| matches!(e, Event::Collision { actor_id, .. } if *actor_id == player))
             .count() as u64;
+        world.replay = advanced.replay.map(|state: ReplayState| ReplayProgress {
+            ticks: state.ticks,
+            finished: state.finished,
+            divergence: state.divergence.map(|divergence| divergence.tick),
+        });
         Ok(())
     }
 
@@ -490,12 +610,13 @@ fn draw(world: &World) -> Frame {
         player_id: world.player.0,
         collisions: world.collisions,
         actors,
+        replay: world.replay,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sim_api::MapStore;
+    use sim_api::{MapStore, RecordingStore};
 
     use super::*;
 
@@ -721,6 +842,51 @@ mod tests {
         assert_eq!(stage.obstacles.iter().filter(|o| o.barrier).count(), rails);
         // The rails of the high straight stand above it.
         assert!(stage.obstacles.iter().any(|o| o.position[1] > 8.0));
+    }
+
+    /// A driver that saves recordings in an empty directory of its own.
+    fn recording_driver(name: &str) -> Driver {
+        let data = std::env::temp_dir().join(format!("carsym-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        drivable().with_recording_store(RecordingStore::new(&data))
+    }
+
+    #[test]
+    fn a_drive_is_saved_and_replayed_to_the_same_snapshot() {
+        let mut driver = recording_driver("replay");
+        driver.start(&circuit("compact")).unwrap();
+        for frame in 0..200 {
+            let controls = Controls {
+                steer: if frame < 100 { 0.02 } else { -0.02 },
+                ..pedal(0.8)
+            };
+            // Uneven render frames.
+            let delta = if frame % 3 == 0 { 2.5 * DT } else { DT };
+            driver.frame(delta, controls).unwrap();
+        }
+        let driven = serde_json::to_string(driver.snapshot().unwrap()).unwrap();
+        let saved = driver.save_recording().unwrap();
+        assert_eq!(
+            driver.recordings().unwrap(),
+            std::slice::from_ref(&saved.name)
+        );
+        assert!(!saved.truncated);
+
+        let stage = driver.replay(&saved.name).unwrap();
+        assert!(stage.obstacles.iter().any(|o| o.barrier));
+        let mut frame = driver.frame(0.0, pedal(0.0)).unwrap();
+        assert!(!frame.replay.as_ref().unwrap().finished);
+        for _ in 0..600 {
+            // What the player does is ignored.
+            frame = driver.frame(DT, pedal(0.1)).unwrap();
+        }
+        let replay = frame.replay.unwrap();
+        assert!(replay.finished);
+        assert_eq!(replay.divergence, None);
+        assert_eq!(replay.ticks, saved.ticks);
+        let replayed = serde_json::to_string(driver.snapshot().unwrap()).unwrap();
+        assert_eq!(replayed, driven);
+        assert!(driver.save_recording().is_err(), "a replay is not recorded");
     }
 
     #[test]
