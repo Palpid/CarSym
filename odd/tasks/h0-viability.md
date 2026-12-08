@@ -28,7 +28,7 @@ Ruta: "delegada" = un subagente escritor o explorador.
 - [x] H0-4 `sim-physics`: prototipo de vehículo por raycast con Rapier, headless y repetible. Delegada.
 - [x] H0-5 `sim-api` y CLI `simctl` mínima con salida JSON. Delegada.
 - [x] H0-6 Servidor MCP mínimo por stdio sobre los mismos servicios (G05 parcial). Delegada.
-- [ ] H0-7 `godot-bridge` (GDExtension) y escena con el vehículo controlado desde Rust. Delegada.
+- [x] H0-7 `godot-bridge` (GDExtension) y escena con el vehículo controlado desde Rust. Delegada.
 - [ ] H0-8 Compilación ARM64 Android del puente; prueba en Quest (BLOCKED sin hardware).
 - [ ] H0-9 Exportar un recurso de CARLA autorizado (depende de H0-2).
 - [ ] H0-10 Critics independientes y pruebas G01, G02, G09.
@@ -87,6 +87,18 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - RDD: riesgo medio, revisión omitida por el propietario. Lo cubrirá el Critic de H0-10.
 - Gaps: física solo en plano; MCP procesa en serie sin límite de peticiones en vuelo; CLI sin timeout ni cancelación; carrera comprobar/abrir en la raíz de ficheros; G05 y G11 parciales.
 
+### H0-7 y H0-8 (00d8a1e, 130c619, d7aed23, 4c2d21e)
+
+- `bash ci/check.sh`: exit 0, 135 pruebas más la prueba de humo de Godot. G01 (`ci/g01-delete-godot.sh`) pasa. G03 incluye Godot con snapshots idénticos.
+- Captura revisada: coche, obstáculo, líneas y HUD se renderizan en Linux. Nadie ha conducido a mano; el mando solo se probó con eventos sintéticos.
+- H0-8: compilación ARM64 (`.so`, 9,7 MB) correcta. APK y Quest BLOCKED: la librería nunca se cargó en un dispositivo. H0-8 queda sin marcar.
+- `godot --headless --import` aborta en un clon limpio; `ci/build-godot-bridge.sh` lo evita. Ejecutarlo antes de abrir el proyecto.
+- El toolchain fijado no incluye el target Android; se compiló con `stable`.
+
+## Decisiones del propietario
+
+- 2026-12-08: primero Godot de escritorio; las pruebas en Quest se hacen después. La compilación ARM64 (H0-8) se mantiene en H0. La prueba en dispositivo sigue BLOCKED y no cuenta como PASS.
+
 ## Pendiente
 
 - Espejo en Engram (`odd/h0-viability/tasks`): pendiente; el hook `engram hook claude-pre-tool-use` impide guardar en auto mode.
@@ -94,4 +106,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-H0-7 (godot-bridge y escena).
+H0-9 (recurso de CARLA) y H0-10 (Critics).
