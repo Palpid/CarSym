@@ -12,6 +12,12 @@ use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
 
 use crate::{ApiError, ErrorCode, Limits, SpawnAt, map};
 
+/// The specification of every vehicle of every session. Presentation reads it to
+/// draw a car of the size that is simulated.
+pub fn vehicle_spec() -> VehicleSpec {
+    VehicleSpec::default()
+}
+
 pub(crate) struct Session {
     simulation: Simulation,
     map: Option<LaneGraph>,
@@ -48,7 +54,7 @@ impl Session {
             Some(seconds) => Timestep::from_seconds(seconds)?,
             None => Timestep::default(),
         };
-        let spec = VehicleSpec::default();
+        let spec = vehicle_spec();
         let config = WorldConfig { seed, timestep };
         Ok(Self {
             simulation: Simulation::new(config, spec, &Scene { obstacles })?,
