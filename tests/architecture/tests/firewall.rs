@@ -145,12 +145,14 @@ fn interfaces_depend_only_on_the_application_layer() {
         let member = graph.members.iter().find(|id| graph.names[*id] == name);
         member.unwrap_or_else(|| panic!("{name} is not a member"))
     };
-    let own: Vec<&str> = graph.deps[id_of("simctl")]
-        .iter()
-        .filter(|dep| graph.members.contains(dep))
-        .map(|dep| graph.names[dep].as_str())
-        .collect();
-    assert_eq!(own, ["sim-api"]);
+    for interface in ["simctl", "mcp-server"] {
+        let own: Vec<&str> = graph.deps[id_of(interface)]
+            .iter()
+            .filter(|dep| graph.members.contains(dep))
+            .map(|dep| graph.names[dep].as_str())
+            .collect();
+        assert_eq!(own, ["sim-api"], "{interface}");
+    }
 
     let mut seen = std::collections::BTreeSet::new();
     let mut queue = vec![id_of("sim-api")];

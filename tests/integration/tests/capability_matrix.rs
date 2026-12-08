@@ -1,0 +1,168 @@
+//! `docs/CAPABILITY_MATRIX.md` is generated from what the binaries answer.
+//! Regenerate it with `UPDATE_CAPABILITY_MATRIX=1 cargo test -p
+//! integration-tests --test capability_matrix`.
+
+use std::fmt::Write;
+
+use integration_tests::{Mcp, simctl, workspace};
+use serde_json::json;
+use sim_api::OPERATIONS;
+
+const MATRIX: &str = "docs/CAPABILITY_MATRIX.md";
+
+const API_SESSION: &str = "crates/sim-api/tests/session.rs";
+const API_FILES: &str = "crates/sim-api/tests/maps_files_scenarios.rs";
+const CLI: &str = "apps/cli/tests/cli.rs";
+const MCP: &str = "tests/integration/tests/mcp.rs";
+const G03: &str = "tests/integration/tests/equivalence.rs";
+
+/// One-shot `simctl` commands; every operation is also a `session` request.
+const COMMANDS: &[(&str, &[&str])] = &[
+    ("get_capabilities", &["capabilities"]),
+    ("run_diagnostics", &["doctor"]),
+    ("validate_map", &["map", "validate"]),
+    ("get_map_info", &["map", "info"]),
+    ("run_scenario", &["scenario", "run"]),
+];
+
+type Tests = &'static [(&'static str, &'static str)];
+
+const DRIVE: (&str, &str) = (API_SESSION, "a_vehicle_can_be_spawned_driven_and_observed");
+const AGENT: (&str, &str) = (MCP, "an_agent_can_create_drive_and_observe_a_world");
+const SAME: (&str, &str) = (G03, "the_same_requests_give_identical_snapshots_everywhere");
+
+fn tests_of(operation: &str) -> Tests {
+    match operation {
+        "get_capabilities" => &[(
+            API_SESSION,
+            "capabilities_list_exactly_the_implemented_operations",
+        )],
+        "run_diagnostics" => &[
+            (API_SESSION, "diagnostics_pass_here"),
+            (CLI, "one_shot_commands_answer_in_json"),
+        ],
+        "validate_map" => &[
+            (API_FILES, "bad_maps_are_rejected_with_a_stable_code"),
+            (MCP, "files_outside_the_configured_root_are_refused"),
+        ],
+        "get_map_info" => &[(API_FILES, "a_map_is_validated_and_described"), AGENT],
+        "create_world" => &[DRIVE, SAME],
+        "destroy_world" => &[
+            (
+                API_SESSION,
+                "sessions_are_isolated_and_their_ids_are_never_reused",
+            ),
+            AGENT,
+        ],
+        "spawn_actor" => &[(API_FILES, "a_world_with_a_map_spawns_on_its_lanes"), SAME],
+        "destroy_actor" | "list_actors" | "inspect_actor" => &[DRIVE, AGENT],
+        "control_vehicle" | "advance_simulation" | "get_world_snapshot" => &[DRIVE, SAME],
+        "run_scenario" => &[
+            (API_FILES, "a_scenario_runs_and_repeats_exactly"),
+            (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),
+        ],
+        other => panic!("{other} has no tests listed in the capability matrix"),
+    }
+}
+
+/// Core abilities that no interface offers yet: (name, core item, reason).
+const GAPS: &[(&str, &str, &str)] = &[
+    (
+        "especificación de vehículo propia",
+        "sim_physics::VehicleSpec",
+        "solo se usa la especificación por defecto",
+    ),
+    (
+        "muestreo de la línea central de un carril",
+        "sim_map::LaneGraph::centerline",
+        "`get_map_info` solo da el punto de entrada de cada carril",
+    ),
+    (
+        "generador aleatorio del mundo",
+        "sim_core::World::rng_mut",
+        "ninguna operación consume aleatoriedad todavía",
+    ),
+];
+
+fn render() -> String {
+    let mut mcp = Mcp::connected();
+    let tools: Vec<String> = mcp
+        .tools()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    let probes: Vec<_> = OPERATIONS.iter().map(|o| json!({"op": o.name})).collect();
+    let replies = simctl(&["session"], &probes);
+    assert_eq!(replies.len(), OPERATIONS.len());
+
+    let mut text = String::from(
+        "# Matriz de capacidades\n\n\
+         Archivo generado por `tests/integration/tests/capability_matrix.rs`. No se edita a mano:\n\n\
+         ```sh\n\
+         UPDATE_CAPABILITY_MATRIX=1 cargo test -p integration-tests --test capability_matrix\n\
+         ```\n\n\
+         Las columnas CLI y MCP se rellenan preguntando a los binarios reales. \
+         En CLI, `session` significa una petición JSON de `simctl session` con ese `op`. \
+         Todavía no existe interfaz gráfica.\n\n\
+         | CAPABILITY | CORE | CLI | MCP | GUI | TESTS |\n\
+         |---|---|---|---|---|---|\n",
+    );
+    for (operation, reply) in OPERATIONS.iter().zip(&replies) {
+        let name = operation.name;
+        assert_ne!(reply["error"]["code"], "unknown_operation", "{name}");
+        let mut cli = String::from("`session`");
+        if let Some((_, command)) = COMMANDS.iter().find(|(op, _)| *op == name) {
+            let mut args = command.to_vec();
+            args.push("--help");
+            let status = std::process::Command::new(integration_tests::binary("simctl"))
+                .args(&args)
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success(), "{command:?}");
+            cli = format!("`{}`, {cli}", command.join(" "));
+        }
+        let mcp = if tools.iter().any(|t| t == name) {
+            format!("`{name}`")
+        } else {
+            "NO".to_string()
+        };
+        let tests: Vec<String> = tests_of(name)
+            .iter()
+            .map(|(file, test)| {
+                let source = std::fs::read_to_string(workspace().join(file)).unwrap();
+                assert!(
+                    source.contains(&format!("fn {test}(")),
+                    "{file} has no test {test}"
+                );
+                format!("`{test}`")
+            })
+            .collect();
+        writeln!(
+            text,
+            "| `{name}` | `{}` | {cli} | {mcp} | NO | {} |",
+            operation.core,
+            tests.join(", ")
+        )
+        .unwrap();
+    }
+    text.push_str(
+        "\n## Gaps\n\nCapacidades del núcleo sin acceso desde CLI ni MCP.\n\n\
+         | CAPABILITY | CORE | CLI | MCP | GUI | MOTIVO |\n|---|---|---|---|---|---|\n",
+    );
+    for (name, core, reason) in GAPS {
+        writeln!(text, "| {name} | `{core}` | NO | NO | NO | {reason} |").unwrap();
+    }
+    text
+}
+
+#[test]
+fn the_capability_matrix_is_up_to_date() {
+    let path = workspace().join(MATRIX);
+    let expected = render();
+    if std::env::var_os("UPDATE_CAPABILITY_MATRIX").is_some() {
+        std::fs::write(&path, &expected).unwrap();
+    }
+    let actual = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(actual, expected, "{MATRIX} is out of date, see this test");
+}
