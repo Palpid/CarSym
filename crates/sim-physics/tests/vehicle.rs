@@ -294,20 +294,6 @@ fn a_destroyed_vehicle_no_longer_collides() {
 }
 
 #[test]
-fn a_hard_landing_reports_the_chassis_touching_the_ground() {
-    let mut sim = flat();
-    let pose = Pose {
-        z: 10.0,
-        ..Pose::default()
-    };
-    let id = spawn_at(&mut sim, pose);
-    let events = run(&mut sim, 5 * SECOND);
-    assert!(collisions(&events).contains(&(id, CollisionTarget::Ground)));
-    let car = entity(&sim, id);
-    assert!((car.pose.z - VehicleSpec::default().rest_height()).abs() < 0.05);
-}
-
-#[test]
 fn the_ground_extends_far_from_the_origin() {
     let mut sim = flat();
     let id = spawn(&mut sim, 250_000.0, -250_000.0, 0.0);
@@ -453,26 +439,6 @@ fn cornering_leans_the_body_only_slightly_outwards() {
     let roll = (2.0 * (q.w * q.x + q.y * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.y * q.y));
     // Turning left, the body rolls right side down: positive about +X.
     assert!((0.001..0.02).contains(&roll), "roll {roll}");
-}
-
-#[test]
-fn destroying_the_vehicle_under_another_leaves_no_stale_support() {
-    let spec = VehicleSpec::default();
-    let mut sim = flat();
-    let below = spawn(&mut sim, 0.0, 0.0, 0.0);
-    let above = spawn_at(
-        &mut sim,
-        Pose {
-            z: spec.rest_height() + 1.6,
-            ..Pose::default()
-        },
-    );
-    run(&mut sim, 2 * SECOND);
-    assert!(entity(&sim, above).pose.z > spec.rest_height() + 0.5);
-    sim.apply(Command::Destroy { actor_id: below }).unwrap();
-    run(&mut sim, 3 * SECOND);
-    let z = entity(&sim, above).pose.z;
-    assert!((z - spec.rest_height()).abs() < 0.05, "z {z}");
 }
 
 /// Drives a short swerve, which excites roll and pitch, then brakes and reports

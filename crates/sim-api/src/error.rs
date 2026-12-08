@@ -97,9 +97,9 @@ impl From<SimError> for ApiError {
             | SimError::InvalidPose
             | SimError::InvalidInput { .. } => ErrorCode::InvalidArgument,
             SimError::UnknownEntity(_) => ErrorCode::UnknownActor,
-            SimError::SpawnBelowGround { .. } | SimError::SpawnOverlaps { .. } => {
-                ErrorCode::InvalidSpawn
-            }
+            SimError::SpawnBelowGround { .. }
+            | SimError::SpawnUnsupported { .. }
+            | SimError::SpawnOverlaps { .. } => ErrorCode::InvalidSpawn,
             SimError::StaleInput { .. } => ErrorCode::StaleInput,
             SimError::InputQueueFull { .. } | SimError::EventQueueFull { .. } => {
                 ErrorCode::LimitExceeded

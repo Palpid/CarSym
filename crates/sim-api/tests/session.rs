@@ -334,13 +334,16 @@ fn extreme_but_valid_worlds_do_not_panic() {
     for i in 0..40 {
         spawn(&mut api, &session, 0.0, f64::from(i) * 1.801);
     }
-    for (x, z) in [(1.0e7, 1.0e7), (-1.0e7, 100.0), (50.0, 1.0e7)] {
+    for x in [1.0e7, -1.0e7, 50.0] {
         ok(
             &mut api,
             json!({"op": "spawn_actor", "session_id": session,
-                   "at": {"pose": {"x": x, "y": 0.0, "z": z, "yaw": 1e300}}}),
+                   "at": {"pose": {"x": x, "y": 0.0, "yaw": 1e300}}}),
         );
     }
+    let high = json!({"op": "spawn_actor", "session_id": session,
+                      "at": {"pose": {"x": 90.0, "y": 0.0, "z": 500.0, "yaw": 0.0}}});
+    assert_eq!(call(&mut api, high), Err("invalid_spawn".into()));
     ok(
         &mut api,
         json!({"op": "advance_simulation", "session_id": session, "ticks": 120}),

@@ -11,7 +11,7 @@ use sim_core::{
     SimError, Timestep,
 };
 
-use crate::vehicle::{apply_control, new_controller, pose, state};
+use crate::vehicle::{apply_control, mounts, new_controller, pose, state};
 use crate::{GRAVITY, Scene, VehicleSpec};
 
 /// A contact is a collision once the shapes are this close, in metres, or once
@@ -28,6 +28,10 @@ const APPROACH_PER_SUBSTEP: f64 = 0.5;
 /// Most collision substeps in one tick. With the default chassis it covers an
 /// approach of 25.6 m per tick; the tests go up to 300 m/s of closing speed.
 const MAX_SUBSTEPS: u32 = 128;
+
+/// Highest a vehicle may be spawned above where it rests, in metres: the drop
+/// is short enough that it lands on its wheels.
+const MAX_SPAWN_DROP: f64 = 1.0;
 
 /// Obstacles and the ground carry their identity in `Collider::user_data`.
 const GROUND_TAG: u128 = u128::MAX;
@@ -90,27 +94,40 @@ impl Engine {
         }
     }
 
-    /// Refuses a pose where the chassis would not fit: with its wheels buried
-    /// deeper than the suspension travels, or overlapping an obstacle or one of
-    /// `others`.
+    /// Refuses a pose where the vehicle would not stand: with its wheels buried
+    /// deeper than the suspension travels, with the chassis inside
+    /// an obstacle or one of `others`, or without a surface close below every
+    /// wheel.
     pub(crate) fn check_spawn(
         &self,
         at: sim_core::Pose,
         others: &[EntitySnapshot],
     ) -> Result<(), SimError> {
-        let spec = &self.spec;
-        let compressed = spec.suspension_rest_length - spec.max_suspension_travel
-            + spec.wheel_radius
-            - spec.mount_height;
-        let min_z = compressed.max(spec.chassis_half_extents[2]);
+        let orientation = sim_core::Orientation::from_yaw(at.yaw);
+        let here = pose([at.x, at.y, at.z], orientation);
+        let min_z = self.lowest_mount_distance() - self.spec.mount_height;
         if at.z < min_z {
             return Err(SimError::SpawnBelowGround { z: at.z, min_z });
         }
-        let chassis = Cuboid::new(Vector::from_array(spec.chassis_half_extents));
-        let here = pose([at.x, at.y, at.z], sim_core::Orientation::from_yaw(at.yaw));
+        self.check_overlap(&here, others)?;
+        self.check_support(&here, at.z)
+    }
+
+    /// How far below its mount the ground may be at the least: the suspension is
+    /// then fully compressed, or the chassis touches.
+    fn lowest_mount_distance(&self) -> f64 {
+        let spec = &self.spec;
+        let compressed =
+            spec.suspension_rest_length - spec.max_suspension_travel + spec.wheel_radius;
+        compressed.max(spec.chassis_half_extents[2] + spec.mount_height)
+    }
+
+    fn check_overlap(&self, here: &Pose, others: &[EntitySnapshot]) -> Result<(), SimError> {
+        let position = *here;
+        let shape = Cuboid::new(Vector::from_array(self.spec.chassis_half_extents));
         // A pair of boxes is always a supported query.
-        let overlaps = |position: &Pose, shape: &Cuboid| {
-            intersection_test(&here, &chassis, position, shape)
+        let overlaps = |other_position: &Pose, other: &Cuboid| {
+            intersection_test(&position, &shape, other_position, other)
                 .map_or(true, |found| found.intersecting)
         };
         let obstacle = self
@@ -124,8 +141,8 @@ impl Engine {
             return Err(SimError::SpawnOverlaps { other });
         }
         let actor = others.iter().find(|actor| {
-            let position = [actor.pose.x, actor.pose.y, actor.pose.z];
-            overlaps(&pose(position, actor.orientation), &chassis)
+            let at = [actor.pose.x, actor.pose.y, actor.pose.z];
+            overlaps(&pose(at, actor.orientation), &shape)
         });
         match actor {
             Some(actor) => Err(SimError::SpawnOverlaps {
@@ -133,6 +150,52 @@ impl Engine {
             }),
             None => Ok(()),
         }
+    }
+
+    /// Looks below every wheel for the ground or the top of an obstacle.
+    fn check_support(&self, here: &Pose, z: f64) -> Result<(), SimError> {
+        let spec = &self.spec;
+        let lowest = self.lowest_mount_distance();
+        let highest = spec.rest_height() + spec.mount_height + MAX_SPAWN_DROP;
+        for mount in mounts(spec) {
+            let down = here.rotation * -Vector::Z;
+            let mount = *here * mount;
+            let distance = self.distance_below(mount, down, highest);
+            match distance {
+                Some(distance) if distance < lowest => {
+                    let min_z = z + (lowest - distance);
+                    return Err(SimError::SpawnBelowGround { z, min_z });
+                }
+                Some(_) => {}
+                None => {
+                    return Err(SimError::SpawnUnsupported {
+                        max_drop: MAX_SPAWN_DROP,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Distance from `mount` along `down` to the nearest static surface, at most
+    /// `reach`. It looks from roof height, so a surface above the mount gives a
+    /// negative distance.
+    fn distance_below(&self, mount: Vector, down: Vector, reach: f64) -> Option<f64> {
+        let lift = (self.spec.chassis_half_extents[2] - self.spec.mount_height).max(0.0);
+        let ray = Ray::new(mount - down * lift, down);
+        let max = lift + reach;
+        // The ground is a plane at z = 0; a negative time is a surface above.
+        let ground = (down.z < 0.0).then(|| -ray.origin.z / down.z);
+        let obstacles = self
+            .obstacles
+            .iter()
+            .filter_map(|(position, shape)| shape.cast_ray(position, &ray, max, true));
+        ground
+            .filter(|&time| time <= max)
+            .into_iter()
+            .chain(obstacles)
+            .reduce(f64::min)
+            .map(|time| time - lift)
     }
 
     /// Creates and removes bodies so that they match the living actors.
@@ -335,5 +398,68 @@ impl Dynamics for Engine {
             })
             .collect();
         DynamicsStep { bodies, collisions }
+    }
+}
+
+/// Situations that a spawn check no longer lets anyone set up: the world is
+/// stepped directly, without asking the engine whether a pose is acceptable.
+#[cfg(test)]
+mod tests {
+    use sim_core::{Command, CommandOutcome, Event, Pose, World, WorldConfig};
+
+    use super::*;
+
+    const SECOND: u32 = 60;
+
+    fn engine() -> (World, Engine) {
+        let engine = Engine::new(VehicleSpec::default(), &Scene::default());
+        (World::new(WorldConfig::new(1)), engine)
+    }
+
+    fn drop_from(world: &mut World, z: f64) -> EntityId {
+        let pose = Pose {
+            z,
+            ..Pose::default()
+        };
+        match world.apply(Command::Spawn { pose }) {
+            Ok(CommandOutcome::Spawned { actor_id }) => actor_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn run(world: &mut World, engine: &mut Engine, ticks: u32) -> Vec<Event> {
+        (0..ticks).flat_map(|_| world.step_with(engine)).collect()
+    }
+
+    fn height(world: &World, id: EntityId) -> f64 {
+        let entities = world.entities();
+        entities.iter().find(|e| e.id == id).unwrap().pose.z
+    }
+
+    #[test]
+    fn a_hard_landing_reports_the_chassis_touching_the_ground() {
+        let (mut world, mut engine) = engine();
+        let id = drop_from(&mut world, 10.0);
+        let events = run(&mut world, &mut engine, 5 * SECOND);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            Event::Collision { actor_id, other: CollisionTarget::Ground, .. } if *actor_id == id
+        )));
+        let rest = VehicleSpec::default().rest_height();
+        assert!((height(&world, id) - rest).abs() < 0.05);
+    }
+
+    #[test]
+    fn destroying_the_vehicle_under_another_leaves_no_stale_support() {
+        let rest = VehicleSpec::default().rest_height();
+        let (mut world, mut engine) = engine();
+        let below = drop_from(&mut world, rest);
+        let above = drop_from(&mut world, rest + 1.6);
+        run(&mut world, &mut engine, 2 * SECOND);
+        assert!(height(&world, above) > rest + 0.5);
+        world.apply(Command::Destroy { actor_id: below }).unwrap();
+        run(&mut world, &mut engine, 3 * SECOND);
+        let z = height(&world, above);
+        assert!((z - rest).abs() < 0.05, "z {z}");
     }
 }

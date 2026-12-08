@@ -40,9 +40,44 @@ fn a_spawn_into_the_ground_is_refused() {
         );
     }
     assert!(sim.snapshot().entities.is_empty());
-    // Dropping from above is fine.
+}
+
+#[test]
+fn a_spawn_far_above_every_surface_is_refused() {
+    let mut sim = sim(Vec::new());
+    let rest = VehicleSpec::default().rest_height();
+    for z in [rest + 1.1, 3.0, 500.0, 1.0e6] {
+        let pose = Pose {
+            z,
+            ..Pose::default()
+        };
+        assert!(
+            matches!(
+                spawn_at(&mut sim, pose),
+                Err(SimError::SpawnUnsupported { .. })
+            ),
+            "{z}"
+        );
+    }
+    // A short drop is fine.
     let pose = Pose {
-        z: 3.0,
+        z: rest + 0.9,
+        ..Pose::default()
+    };
+    spawn_at(&mut sim, pose).unwrap();
+}
+
+#[test]
+fn the_top_of_an_obstacle_is_a_supporting_surface() {
+    let platform = BoxObstacle {
+        center: [0.0, 0.0, 2.5],
+        half_extents: [10.0, 10.0, 2.5],
+        yaw: 0.0,
+    };
+    let mut sim = sim(vec![platform]);
+    let rest = VehicleSpec::default().rest_height();
+    let pose = Pose {
+        z: 5.0 + rest,
         ..Pose::default()
     };
     spawn_at(&mut sim, pose).unwrap();
