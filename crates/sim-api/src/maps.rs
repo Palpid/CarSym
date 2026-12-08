@@ -16,17 +16,16 @@ pub(crate) fn list(maps: &MapStore, limits: &Limits) -> Result<MapList, ApiError
         .list(&package_limits(limits))?
         .into_iter()
         .map(|entry| {
-            let manifest = entry.package.as_ref().ok().map(Package::manifest);
+            let (summary, error) = match entry.summary {
+                Ok(summary) => (Some(summary), None),
+                Err(error) => (None, Some(error.to_string())),
+            };
             MapListing {
                 included: entry.included,
-                version: manifest.map(|m| m.version.clone()),
-                license: manifest.map(|m| m.license.clone()),
-                spawn_points: manifest
-                    .iter()
-                    .flat_map(|m| &m.spawn_points)
-                    .map(|point| point.name.clone())
-                    .collect(),
-                error: entry.package.as_ref().err().map(ToString::to_string),
+                version: summary.as_ref().map(|s| s.version.clone()),
+                license: summary.as_ref().map(|s| s.license.clone()),
+                spawn_points: summary.map(|s| s.spawn_points).unwrap_or_default(),
+                error,
                 id: entry.id,
             }
         })

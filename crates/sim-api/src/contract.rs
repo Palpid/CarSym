@@ -473,7 +473,8 @@ pub struct MapListing {
     pub license: Option<String>,
     /// Names, for `{"spawn_point": name}` of spawn_actor.
     pub spawn_points: Vec<String>,
-    /// Why an installed file cannot be used.
+    /// Why an installed file cannot be used. Listing checks the container, the
+    /// manifest and the hashes; the map itself is judged when it is loaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

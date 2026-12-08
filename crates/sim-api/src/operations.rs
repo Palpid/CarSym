@@ -122,7 +122,7 @@ operations! {
         "Describe the roads, driving lanes, connections and spawn points of a map.";
     ListMaps(NoArguments) -> MapList, "list_maps", false,
         "sim_assets::MapStore::list",
-        "List the included and installed map packages.";
+        "List the included and installed map packages, checking containers and hashes but not their maps.";
     GetMapPackage(PackageId) -> MapPackageInfo, "get_map_package", false,
         "sim_assets::MapStore::load",
         "Describe one map package: manifest, map and spawn points.";

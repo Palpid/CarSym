@@ -35,10 +35,9 @@ fn ids(store: &MapStore) -> Vec<(String, String, bool)> {
         .unwrap()
         .into_iter()
         .map(|entry| {
-            let version = entry.package.map_or_else(
-                |_| "broken".into(),
-                |package| package.manifest().version.clone(),
-            );
+            let version = entry
+                .summary
+                .map_or_else(|_| "broken".into(), |summary| summary.version);
             (entry.id, version, entry.included)
         })
         .collect()
@@ -204,4 +203,53 @@ fn installing_removes_old_partial_files_but_not_recent_ones() {
     // It may belong to an installation running now.
     assert!(recent.exists());
     assert!(unrelated.exists(), "only the store's own files are removed");
+}
+
+/// A ustar entry written independently of the crate.
+fn tar_entry(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut header = [0u8; 512];
+    header[..name.len()].copy_from_slice(name.as_bytes());
+    header[100..108].copy_from_slice(b"0000644\0");
+    header[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+    header[148..156].copy_from_slice(b"        ");
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    let sum: u32 = header.iter().map(|&b| u32::from(b)).sum();
+    header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let mut out = header.to_vec();
+    out.extend_from_slice(data);
+    out.resize(out.len().next_multiple_of(512), 0);
+    out
+}
+
+/// Listing reads the manifest and checks the hashes; the map is only imported,
+/// and fully judged, when it is loaded.
+#[test]
+fn listing_does_not_import_maps_and_loading_still_does() {
+    let directory = data("cheap");
+    let maps = directory.join("maps");
+    std::fs::create_dir_all(&maps).unwrap();
+    let broken_map = "<OpenDRIVE>";
+    let mut manifest = serde_json::to_value(package("1.0.0").manifest()).unwrap();
+    let digest: String = <sha2::Sha256 as sha2::Digest>::digest(broken_map)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    manifest["files"][0]["sha256"] = digest.into();
+    manifest["files"][0]["bytes"] = broken_map.len().into();
+    let mut bytes = [
+        tar_entry("manifest.json", manifest.to_string().as_bytes()),
+        tar_entry("map.xodr", broken_map.as_bytes()),
+        tar_entry("LICENSES", LICENSES.as_bytes()),
+    ]
+    .concat();
+    bytes.resize(bytes.len() + 1024, 0);
+    std::fs::write(maps.join("hill-junction.carsymmap"), bytes).unwrap();
+
+    let store = MapStore::new(&directory);
+    assert_eq!(ids(&store)[1], entry("hill-junction", "1.0.0", false));
+    let error = store
+        .load("hill-junction", &PackageLimits::default())
+        .unwrap_err();
+    assert!(matches!(error, AssetError::Map(_)), "{error}");
 }

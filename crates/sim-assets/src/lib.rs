@@ -10,7 +10,9 @@ mod package;
 mod store;
 
 pub use error::AssetError;
-pub use package::{Bounds, FileEntry, Manifest, Package, PackageLimits, SpawnPoint, included};
+pub use package::{
+    Bounds, FileEntry, Manifest, Package, PackageLimits, SpawnPoint, Summary, included,
+};
 pub use store::{Listing, MapStore, data_directory};
 
 /// Version of the manifest and of the archive layout.

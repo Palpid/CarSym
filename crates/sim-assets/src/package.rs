@@ -162,51 +162,63 @@ impl Package {
 
     /// Reads and validates a package file.
     pub fn read(bytes: &[u8], limits: &PackageLimits) -> Result<Self, AssetError> {
-        if bytes.len() > limits.max_package_bytes {
-            return Err(AssetError::Limit {
-                what: "bytes in a package",
-                limit: limits.max_package_bytes,
-            });
-        }
-        let [manifest, xodr, licenses] = archive::read(bytes)?;
-        check_sizes(manifest.len(), xodr.len(), licenses.len(), limits)?;
-        let utf8 = |name: &str, bytes: &[u8]| {
-            String::from_utf8(bytes.to_vec()).map_err(|_| AssetError::Entry {
-                name: name.to_string(),
-                reason: "is not UTF-8 text",
-            })
-        };
-        let manifest_json = utf8("manifest.json", manifest)?;
-        let xodr = utf8("map.xodr", xodr)?;
-        let licenses = utf8("LICENSES", licenses)?;
-        // The version decides how the rest is read.
-        let value: serde_json::Value = parse(&manifest_json)?;
-        check_schema_version(value.get("schema_version"))?;
-        let manifest: Manifest = parse(&manifest_json)?;
-        // Hashes first: nothing parses a file that is not the declared one.
-        let expected = [
-            ("map.xodr", xodr.as_bytes()),
-            ("LICENSES", licenses.as_bytes()),
-        ];
-        if manifest.files.len() != expected.len() {
-            return Err(AssetError::Manifest(
-                "`files` must list map.xodr and LICENSES".into(),
-            ));
-        }
-        for (name, data) in expected {
-            let declared = manifest.files.iter().find(|file| file.path == name);
-            let declared = declared
-                .ok_or_else(|| AssetError::Manifest(format!("`files` does not list {name}")))?;
-            if *declared != file_entry(name, data) {
-                return Err(AssetError::Hash {
-                    path: name.to_string(),
-                });
-            }
-        }
+        let (manifest, manifest_json, xodr, licenses) = read_files(bytes, limits)?;
         let graph = import(&xodr, limits)?;
         Self::check(manifest, manifest_json, xodr, licenses, graph, limits)
     }
+}
 
+/// The files of a package, as far as they can be judged without importing the
+/// map: the container, the manifest and the hashes it declares.
+fn read_files(
+    bytes: &[u8],
+    limits: &PackageLimits,
+) -> Result<(Manifest, String, String, String), AssetError> {
+    if bytes.len() > limits.max_package_bytes {
+        return Err(AssetError::Limit {
+            what: "bytes in a package",
+            limit: limits.max_package_bytes,
+        });
+    }
+    let [manifest, xodr, licenses] = archive::read(bytes)?;
+    check_sizes(manifest.len(), xodr.len(), licenses.len(), limits)?;
+    let utf8 = |name: &str, bytes: &[u8]| {
+        String::from_utf8(bytes.to_vec()).map_err(|_| AssetError::Entry {
+            name: name.to_string(),
+            reason: "is not UTF-8 text",
+        })
+    };
+    let manifest_json = utf8("manifest.json", manifest)?;
+    let xodr = utf8("map.xodr", xodr)?;
+    let licenses = utf8("LICENSES", licenses)?;
+    // The version decides how the rest is read.
+    let value: serde_json::Value = parse(&manifest_json)?;
+    check_schema_version(value.get("schema_version"))?;
+    let manifest: Manifest = parse(&manifest_json)?;
+    // Hashes first: nothing parses a file that is not the declared one.
+    let expected = [
+        ("map.xodr", xodr.as_bytes()),
+        ("LICENSES", licenses.as_bytes()),
+    ];
+    if manifest.files.len() != expected.len() {
+        return Err(AssetError::Manifest(
+            "`files` must list map.xodr and LICENSES".into(),
+        ));
+    }
+    for (name, data) in expected {
+        let declared = manifest.files.iter().find(|file| file.path == name);
+        let declared = declared
+            .ok_or_else(|| AssetError::Manifest(format!("`files` does not list {name}")))?;
+        if *declared != file_entry(name, data) {
+            return Err(AssetError::Hash {
+                path: name.to_string(),
+            });
+        }
+    }
+    Ok((manifest, manifest_json, xodr, licenses))
+}
+
+impl Package {
     fn check(
         manifest: Manifest,
         manifest_json: String,
@@ -215,37 +227,8 @@ impl Package {
         graph: LaneGraph,
         limits: &PackageLimits,
     ) -> Result<Self, AssetError> {
-        let invalid = |reason: String| AssetError::Manifest(reason);
-        check_schema_version(Some(&manifest.schema_version.into()))?;
-        if !valid_id(&manifest.id) {
-            return Err(invalid(format!(
-                "`id` must be 1 to {MAX_ID_BYTES} lowercase letters, digits or hyphens, \
-                 starting with a letter or digit, and not a device name"
-            )));
-        }
-        version("version", &manifest.version)?;
-        let needed = version("min_app_version", &manifest.min_app_version)?;
-        if needed > version("application version", APP_VERSION)? {
-            return Err(AssetError::Unsupported(format!(
-                "it needs application version {} or later, this is {APP_VERSION}",
-                manifest.min_app_version
-            )));
-        }
-        for (field, text) in [
-            ("source_commit", &manifest.source_commit),
-            ("license", &manifest.license),
-            ("attribution", &manifest.attribution),
-        ] {
-            if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
-                return Err(invalid(format!(
-                    "`{field}` must have 1 to {MAX_TEXT_BYTES} bytes"
-                )));
-            }
-        }
-        if licenses.trim().is_empty() {
-            return Err(invalid("LICENSES is empty".into()));
-        }
-        check_spawn_points(&manifest.spawn_points, &graph, limits)?;
+        check_metadata(&manifest, &licenses, limits)?;
+        check_spawn_points(&manifest.spawn_points, &graph)?;
         let actual = bounds(&graph, limits)?;
         let declared = manifest.bounds;
         // JSON numbers are finite, so the comparison cannot be unordered.
@@ -255,7 +238,9 @@ impl Package {
                 .any(|(a, b)| (a - b).abs() > BOUNDS_TOLERANCE)
         };
         if differs(declared.min, actual.min) || differs(declared.max, actual.max) {
-            return Err(invalid("`bounds` are not those of the road surface".into()));
+            return Err(AssetError::Manifest(
+                "`bounds` are not those of the road surface".into(),
+            ));
         }
         Ok(Self {
             manifest,
@@ -297,10 +282,84 @@ impl Package {
     }
 }
 
+/// What a manifest says about itself, whatever the map holds.
+fn check_metadata(
+    manifest: &Manifest,
+    licenses: &str,
+    limits: &PackageLimits,
+) -> Result<(), AssetError> {
+    let invalid = |reason: String| AssetError::Manifest(reason);
+    check_schema_version(Some(&manifest.schema_version.into()))?;
+    if !valid_id(&manifest.id) {
+        return Err(invalid(format!(
+            "`id` must be 1 to {MAX_ID_BYTES} lowercase letters, digits or hyphens, \
+                 starting with a letter or digit, and not a device name"
+        )));
+    }
+    version("version", &manifest.version)?;
+    let needed = version("min_app_version", &manifest.min_app_version)?;
+    if needed > version("application version", APP_VERSION)? {
+        return Err(AssetError::Unsupported(format!(
+            "it needs application version {} or later, this is {APP_VERSION}",
+            manifest.min_app_version
+        )));
+    }
+    for (field, text) in [
+        ("source_commit", &manifest.source_commit),
+        ("license", &manifest.license),
+        ("attribution", &manifest.attribution),
+    ] {
+        if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
+            return Err(invalid(format!(
+                "`{field}` must have 1 to {MAX_TEXT_BYTES} bytes"
+            )));
+        }
+    }
+    if licenses.trim().is_empty() {
+        return Err(invalid("LICENSES is empty".into()));
+    }
+    check_spawn_names(&manifest.spawn_points, limits)
+}
+
+/// The manifest of a package file, checked without importing its map: enough to
+/// list it. Only [`Package::read`] says that the map can be used.
+pub(crate) fn read_manifest(bytes: &[u8], limits: &PackageLimits) -> Result<Manifest, AssetError> {
+    let (manifest, _, _, licenses) = read_files(bytes, limits)?;
+    check_metadata(&manifest, &licenses, limits)?;
+    Ok(manifest)
+}
+
+/// What a list of maps shows of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub version: String,
+    pub license: String,
+    pub spawn_points: Vec<String>,
+}
+
+impl Summary {
+    pub(crate) fn new(version: String, license: String, points: &[SpawnPoint]) -> Self {
+        Self {
+            version,
+            license,
+            spawn_points: points.iter().map(|point| point.name.clone()).collect(),
+        }
+    }
+}
+
+const CIRCUIT_MANIFEST: &str = include_str!("../../../assets/maps/carsym-circuit/manifest.json");
+
+/// The ids and summaries of the included maps, without building them.
+pub(crate) fn included_summaries() -> Result<Vec<(String, Summary)>, AssetError> {
+    let source: SourceManifest = parse(CIRCUIT_MANIFEST)?;
+    let summary = Summary::new(source.version, source.license, &source.spawn_points);
+    Ok(vec![(source.id, summary)])
+}
+
 /// The maps that come inside the application.
 pub fn included(limits: &PackageLimits) -> Result<Vec<Package>, AssetError> {
     Ok(vec![Package::build(
-        include_str!("../../../assets/maps/carsym-circuit/manifest.json"),
+        CIRCUIT_MANIFEST,
         include_str!("../../../assets/maps/carsym-circuit/map.xodr").to_string(),
         include_str!("../../../assets/maps/carsym-circuit/LICENSES").to_string(),
         limits,
@@ -404,11 +463,20 @@ fn bounds(graph: &LaneGraph, limits: &PackageLimits) -> Result<Bounds, AssetErro
     Ok(bounds)
 }
 
-fn check_spawn_points(
-    points: &[SpawnPoint],
-    graph: &LaneGraph,
-    limits: &PackageLimits,
-) -> Result<(), AssetError> {
+fn check_spawn_points(points: &[SpawnPoint], graph: &LaneGraph) -> Result<(), AssetError> {
+    for point in points {
+        let lane = LaneId::new(point.road.clone(), point.section, point.lane);
+        graph.sample(&lane, point.s).map_err(|error| {
+            AssetError::Manifest(format!(
+                "spawn point `{}` is not on the map: {error}",
+                point.name
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+fn check_spawn_names(points: &[SpawnPoint], limits: &PackageLimits) -> Result<(), AssetError> {
     if points.is_empty() {
         return Err(AssetError::Manifest("there are no `spawn_points`".into()));
     }
@@ -428,10 +496,6 @@ fn check_spawn_points(
         if !names.insert(&point.name) {
             return Err(invalid("is declared twice"));
         }
-        let lane = LaneId::new(point.road.clone(), point.section, point.lane);
-        graph
-            .sample(&lane, point.s)
-            .map_err(|error| invalid(&format!("is not on the map: {error}")))?;
     }
     Ok(())
 }

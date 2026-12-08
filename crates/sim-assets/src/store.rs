@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use crate::package::valid_id;
-use crate::{AssetError, EXTENSION, Package, PackageLimits, included};
+use crate::package::{included_summaries, read_manifest, valid_id};
+use crate::{AssetError, EXTENSION, Package, PackageLimits, Summary, included};
 
 /// Most installed maps listed.
 const MAX_LISTED: usize = 1_000;
@@ -45,8 +45,9 @@ pub struct Listing {
     pub id: String,
     /// Part of the application rather than installed by the user.
     pub included: bool,
-    /// An installed file that no longer validates is listed with the reason.
-    pub package: Result<Package, AssetError>,
+    /// An installed file that is damaged is listed with the reason. A listed map
+    /// can still be refused when loaded: listing does not import maps.
+    pub summary: Result<Summary, AssetError>,
 }
 
 /// The included maps plus those of one data directory.
@@ -73,14 +74,15 @@ impl MapStore {
             .map_or_else(Self::unavailable, |directory| Self::new(&directory))
     }
 
-    /// Ordered by id, included maps first.
+    /// Ordered by id, included maps first. Cheap: it checks each container,
+    /// manifest and hash, and imports nothing.
     pub fn list(&self, limits: &PackageLimits) -> Result<Vec<Listing>, AssetError> {
-        let mut listed: Vec<Listing> = included(limits)?
+        let mut listed: Vec<Listing> = included_summaries()?
             .into_iter()
-            .map(|package| Listing {
-                id: package.manifest().id.clone(),
+            .map(|(id, summary)| Listing {
+                id,
                 included: true,
-                package: Ok(package),
+                summary: Ok(summary),
             })
             .collect();
         let mut installed: Vec<String> = Vec::new();
@@ -106,7 +108,7 @@ impl MapStore {
         installed.retain(|id| !listed.iter().any(|map| map.id == *id));
         installed.truncate(MAX_LISTED);
         listed.extend(installed.into_iter().map(|id| Listing {
-            package: self.load_installed(&id, limits),
+            summary: self.summarize(&id, limits),
             included: false,
             id,
         }));
@@ -118,13 +120,13 @@ impl MapStore {
         if !valid_id(id) {
             return Err(AssetError::NotFound(id.to_string()));
         }
-        let found = included(limits)?
-            .into_iter()
-            .find(|p| p.manifest().id == id);
-        match found {
-            Some(package) => Ok(package),
-            None => self.load_installed(id, limits),
+        if !is_included(id)? {
+            return self.load_installed(id, limits);
         }
+        included(limits)?
+            .into_iter()
+            .find(|p| p.manifest().id == id)
+            .ok_or_else(|| AssetError::NotFound(id.to_string()))
     }
 
     /// Installs `package`, replacing atomically an installed map of the same id,
@@ -135,16 +137,16 @@ impl MapStore {
         limits: &PackageLimits,
     ) -> Result<Option<String>, AssetError> {
         let id = &package.manifest().id;
-        if included(limits)?.iter().any(|p| p.manifest().id == *id) {
+        if is_included(id)? {
             return Err(AssetError::Reserved(id.clone()));
         }
         let maps = self.maps.as_ref().ok_or(AssetError::NoDataDirectory)?;
         std::fs::create_dir_all(maps).map_err(|error| io("create the map directory", &error))?;
         remove_stale_partials(maps);
         let replaced = self
-            .load_installed(id, limits)
+            .summarize(id, limits)
             .ok()
-            .map(|previous| previous.manifest().version.clone());
+            .map(|previous| previous.version);
 
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let partial = maps.join(format!(
@@ -163,7 +165,23 @@ impl MapStore {
         Ok(replaced)
     }
 
+    fn summarize(&self, id: &str, limits: &PackageLimits) -> Result<Summary, AssetError> {
+        let manifest = read_manifest(&self.installed_bytes(id, limits)?, limits)?;
+        same_id(id, &manifest.id)?;
+        Ok(Summary::new(
+            manifest.version,
+            manifest.license,
+            &manifest.spawn_points,
+        ))
+    }
+
     fn load_installed(&self, id: &str, limits: &PackageLimits) -> Result<Package, AssetError> {
+        let package = Package::read(&self.installed_bytes(id, limits)?, limits)?;
+        same_id(id, &package.manifest().id)?;
+        Ok(package)
+    }
+
+    fn installed_bytes(&self, id: &str, limits: &PackageLimits) -> Result<Vec<u8>, AssetError> {
         let missing = || AssetError::NotFound(id.to_string());
         let path = self.maps.as_ref().ok_or_else(missing)?.join(file_name(id));
         let metadata = std::fs::symlink_metadata(&path).map_err(|error| match error.kind() {
@@ -182,15 +200,22 @@ impl MapStore {
                     .read_to_end(&mut bytes)
             })
             .map_err(|error| io("read the installed map", &error))?;
-        let package = Package::read(&bytes, limits)?;
-        if package.manifest().id != id {
-            return Err(AssetError::Manifest(format!(
-                "the file of `{id}` holds the map `{}`",
-                package.manifest().id
-            )));
-        }
-        Ok(package)
+        Ok(bytes)
     }
+}
+
+fn is_included(id: &str) -> Result<bool, AssetError> {
+    Ok(included_summaries()?.iter().any(|(name, _)| name == id))
+}
+
+/// A package must be filed under its own id.
+fn same_id(file: &str, declared: &str) -> Result<(), AssetError> {
+    if file == declared {
+        return Ok(());
+    }
+    Err(AssetError::Manifest(format!(
+        "the file of `{file}` holds the map `{declared}`"
+    )))
 }
 
 /// Removes what interrupted installations left behind. Best effort: a file that
