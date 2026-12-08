@@ -18,8 +18,8 @@ Directivas D01–D12 y `AGENTS.md`. Test primero cuando exista un resultado comp
 - [x] H1-4 Godot: menú de mapa y vehículo, render de la carretera desde la geometría del núcleo, cámaras exterior e interior, HUD. Delegada.
 - [x] H1-5 Distribución offline Linux (plantillas de exportación de Godot). Windows queda pospuesto por decisión del propietario (2026-12-08).
 - [ ] H1-6 Critics independientes y pruebas G01, G02, G03, G07 (Linux), G08.
-- [ ] H1-7 Grabación y repetición (G08) por API, CLI, MCP y Godot. Delegada.
-- [ ] H1-8 Barreras y obstáculos en el circuito; coste de validación y listado de paquetes; FIFO, mapa sin carreteras, ids reservados y `.partial` huérfanos. Delegada.
+- [x] H1-7 Grabación y repetición (G08) por API, CLI, MCP y Godot. Delegada.
+- [x] H1-8 Barreras y obstáculos en el circuito; coste de validación y listado de paquetes; FIFO, mapa sin carreteras, ids reservados y `.partial` huérfanos. Delegada.
 
 ## Criterios de aceptación
 
@@ -69,6 +69,12 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - FAIL: G08 no existe. BLOCKED: G07 en máquina limpia.
 - Defectos: coste de validación y `list` (medio), sin barreras ni obstáculos (medio-bajo), FIFO, mapa sin carreteras válido, ids reservados, `.partial` (bajos).
 
+### H1-7 y H1-8 (730e4e5 … c70a10f)
+
+- `bash ci/check.sh` repetido por el coordinador: exit 0, "PASSED: every check ran". `dist/` regenerado y probado por el Builder.
+- G08: grabación en Godot reproducida por API, CLI y MCP con hashes idénticos, y a la inversa (misma compilación y plataforma).
+- Gaps: no se graban `.xodr` sueltos; máximo 36.000 ticks; dos compilaciones con la misma versión no se distinguen; sin prueba humana de barreras ni repetición.
+
 ## Siguiente paso
 
-H1-7 y H1-8, y segunda ronda del Critic.
+Segunda ronda del Critic.
