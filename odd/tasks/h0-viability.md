@@ -22,7 +22,7 @@ Directivas D01–D12 y `AGENTS.md`. Test primero cuando exista un resultado comp
 
 Ruta: "delegada" = un subagente escritor o explorador.
 
-- [ ] H0-1 Workspace Cargo, `sim-core` (reloj fijo, IDs, semillas, comandos, snapshots) y cortafuegos de dependencias (G09). Delegada.
+- [x] H0-1 Workspace Cargo, `sim-core` (reloj fijo, IDs, semillas, comandos, snapshots) y cortafuegos de dependencias (G09). Delegada.
 - [ ] H0-2 Auditoría de CARLA 1.0: commit fijado, matriz REUSE/WRAP/PORT/…, licencias. Delegada.
 - [ ] H0-3 `sim-map`: importar un OpenDRIVE a un grafo de carriles, con fixtures. Delegada.
 - [ ] H0-4 `sim-physics`: prototipo de vehículo por raycast con Rapier, headless y repetible. Delegada.
@@ -47,7 +47,15 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Evidencia
 
-(Se completa por tarea: comandos, resultados, commit y evaluación RDD.)
+### H0-1 (b5f092a, f5d0d27)
+
+- `bash ci/check.sh`: exit 0; 14 pruebas de `sim-core` y 6 del cortafuegos.
+- G09: una dependencia `godot` temporal hizo fallar CI (exit 101); revertida, exit 0.
+- RDD: riesgo alto, concedida y aprobada (`review-f679be7e364775f5`), sin hallazgos bloqueantes.
+- Seguimiento no bloqueante: R3-001 y R3-002 (dos pruebas que no demuestran lo que dicen), R3-003, R3-004, R2-001, R2-002.
+- Convenciones adoptadas: mundo diestro con Z arriba (OpenDRIVE), yaw antihorario desde +X, `steer` positivo = izquierda.
+- Límite pendiente: la cola de entradas futuras no tiene tope (G11).
+- Falta el Critic independiente que ejecute el artefacto (H0-10).
 
 ## Pendiente
 
@@ -56,4 +64,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-H0-1 y H0-2 en paralelo.
+Cerrar H0-2 y lanzar H0-3 (incluye corregir R3-001 y R3-002).
