@@ -1,0 +1,17 @@
+[package]
+name = "godot-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Declared here, not in the workspace, so that deleting this directory removes
+# every trace of Godot from the build (gauntlet G01).
+# `api-4-7`: the API level of the Godot this project targets.
+godot = { version = "0.5.6", features = ["api-4-7"] }
+serde_json.workspace = true
+sim-api.workspace = true

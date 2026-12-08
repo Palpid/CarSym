@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/godot-bridge",
     "crates/sim-api",
     "crates/sim-core",
     "crates/sim-map",

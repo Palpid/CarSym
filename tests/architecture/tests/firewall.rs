@@ -145,7 +145,17 @@ fn interfaces_depend_only_on_the_application_layer() {
         let member = graph.members.iter().find(|id| graph.names[*id] == name);
         member.unwrap_or_else(|| panic!("{name} is not a member"))
     };
-    for interface in ["simctl", "mcp-server"] {
+    let mut interfaces = vec!["simctl", "mcp-server"];
+    // Gauntlet G01 removes the bridge and expects the rest to keep passing.
+    if std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/godot-bridge"
+    ))
+    .exists()
+    {
+        interfaces.push("godot-bridge");
+    }
+    for interface in interfaces {
         let own: Vec<&str> = graph.deps[id_of(interface)]
             .iter()
             .filter(|dep| graph.members.contains(dep))
