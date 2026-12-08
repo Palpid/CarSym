@@ -100,6 +100,13 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 - Exportar un `.uasset` de CARLA requiere el editor de Unreal; no se encontró `UnrealEditor` en la máquina y la procedencia del arte sigue sin verificar. Desbloqueo: instalar UE 5.8 y confirmar licencia, o sustituir el criterio por una exportación desde la herramienta Digital Twin.
 
+### H0-10, ronda 1 de Critics (2026-12-08): FAIL
+
+- Críticos: el parser se cuelga con muchos atributos (3,1 MB, >90 s de CPU); dos coches de frente a alta velocidad se atraviesan.
+- Altos: una petición puede bloquear el servidor MCP ~70 min (extrapolado); eventos sin límite en `sim-core`; spawns inválidos aceptados.
+- Medios: eventos perdidos a partir de 1000; cortafuegos por lista negra (deja pasar `sdl3`, `gtk4`, …); campos desconocidos aceptados; peticiones MCP reordenadas; carriles de rampa ausentes; validación de mapa que no muestrea todo el carril; especificaciones que vuelcan el coche.
+- Pasan: G01, G02, G03, determinismo en la misma máquina, geometría OpenDRIVE, Godot sin autoridad.
+
 ## Decisiones del propietario
 
 - 2026-12-08: primero Godot de escritorio; las pruebas en Quest se hacen después. La compilación ARM64 (H0-8) se mantiene en H0. La prueba en dispositivo sigue BLOCKED y no cuenta como PASS.
@@ -111,4 +118,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-H0-10 (Critics).
+Corregir los hallazgos de H0-10 y volver a verificar con un Critic.
