@@ -38,7 +38,7 @@ Cada respuesta es una línea JSON en la salida estándar:
 | 0 | Correcto | |
 | 1 | Fallo interno o de entrada/salida; `doctor` con alguna comprobación fallida | `internal`, `io_error` |
 | 2 | Uso incorrecto o petición mal formada | `invalid_request`, `unsupported_version`, `unknown_operation` |
-| 3 | Valor, mapa o escenario no válido | `invalid_argument`, `invalid_map`, `unsupported_map`, `unsupported_elevation`, `invalid_scenario`, `unstable_timestep`, `stale_input`, `invalid_spawn` |
+| 3 | Valor, mapa o escenario no válido | `invalid_argument`, `invalid_map`, `unsupported_map`, `invalid_scenario`, `unstable_timestep`, `stale_input`, `invalid_spawn` |
 | 4 | No encontrado | `unknown_session`, `unknown_actor`, `unknown_lane`, `file_not_found` |
 | 5 | Límite de recursos | `limit_exceeded`, `deadline_exceeded` |
 | 6 | Acceso denegado | `path_not_allowed`, `file_access_disabled` |
@@ -63,6 +63,7 @@ END
 |---|---|
 | `get_capabilities`, `run_diagnostics` | ninguno |
 | `validate_map`, `get_map_info` | `map`: `{"path":…}` o `{"xodr":…}` |
+| `get_road_surface` | `session_id`, `from_patch?` (0) |
 | `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0}]` |
 | `destroy_world`, `list_actors`, `get_world_snapshot` | `session_id` |
 | `spawn_actor` | `session_id`, `at`: `{"pose":{"x","y","z?","yaw"}}` o `{"lane":{"road","section","lane","s?"}}` |
@@ -82,7 +83,9 @@ Los esquemas JSON completos de entrada y salida son los que publica el servidor 
 
 ## Apariciones, especificaciones y pasos de tiempo
 
-- `spawn_actor` y los escenarios rechazan con `invalid_spawn` un vehículo hundido en el suelo (por debajo de la altura con la suspensión comprimida o de la media altura del chasis), solapado con un obstáculo o con otro vehículo.
+- `spawn_actor` y los escenarios rechazan con `invalid_spawn` un vehículo hundido en la calzada o en el suelo, sin apoyo bajo alguna rueda (como máximo 1 m por debajo de la altura de reposo), o cuyo chasis o ruedas se solapan con un obstáculo o con otro vehículo.
+- Sin `z`, un vehículo se apoya en la superficie más alta bajo ese punto (la calzada o el suelo), con el cabeceo y el balanceo de la pendiente. En un puente hay que dar `z` para elegir el nivel inferior.
+- En un carril, sin `s`, aparece a media longitud de vehículo del extremo por donde entra el tráfico, y se apoya en la calzada de ese carril.
 - Una especificación de vehículo (solo accesible como biblioteca) se rechaza si la adherencia lateral o las fuerzas de motor, marcha atrás o freno pueden volcarlo en terreno llano.
 - `timestep_seconds` tiene un mínimo de 0,0001.
 - Se admiten como máximo 4 096 eventos pendientes entre dos pasos; después, crear o destruir actores devuelve `limit_exceeded`.
@@ -90,6 +93,16 @@ Los esquemas JSON completos de entrada y salida son los que publica el servidor 
 ## Mapas
 
 Entran en el grafo los carriles `driving`, `entry`, `exit`, `onRamp`, `offRamp`, `connectingRamp` y `bidirectional`; cada carril informa su `lane_type` y los `bidirectional` conectan en ambos sentidos. `validate_map` comprueba cada carril en toda su longitud, no solo en la entrada, con un máximo de 1 000 000 de pasos. Se rechazan las líneas de referencia discontinuas (más de 0,05 m o 0,01 rad), los bloques `planView`, `lanes`, `left`, `right` o `center` repetidos, un DTD, más de 64 atributos en un elemento, más de 64 declaraciones de espacios de nombres y más de 1 000 000 de atributos en total. La geometría `paramPoly3` no está soportada.
+
+## Superficie de calzada
+
+Al crear un mundo con mapa se genera una malla de triángulos con la elevación, los anchos de carril y el `laneOffset`. Es la misma que usa la física y la que devuelve `get_road_surface`; no hay otra geometría. `validate_map` también la genera y resume su tamaño en `surface`.
+
+- Cada parche (`patches`) lleva `source`, `vertices` (`[x,y,z]` en el sistema del mundo), `triangles` (índices locales al parche, sentido antihorario visto desde arriba) y `kinds`, uno por triángulo: `driving`, `shoulder`, `sidewalk`, `biking`, `parking`, `median`, `other` o `junction`.
+- La respuesta trae `surface_version` (hoy 1), los totales, `ground_z` (el suelo plano infinito bajo la malla) y `next_patch` mientras queden parches. Una respuesta contiene parches completos hasta 20 000 vértices, y al menos uno. Sin mapa la lista está vacía.
+- La calzada es horizontal en sentido transversal: no se aplican el peralte ni `<height>` de los carriles, así que los bordillos quedan a ras.
+- Las intersecciones se rellenan entre carriles solo si sus alturas difieren en 0,1 m como máximo; `validate_map` lista las demás en `unfilled_junctions`.
+- Se rechazan con `invalid_map` pendientes superiores al 100 % y con `limit_exceeded` los mapas de más de 500 000 triángulos.
 
 ## Escenarios
 
@@ -108,7 +121,7 @@ Entran en el grafo los carriles `driving`, `entry`, `exit`, `onRamp`, `offRamp`,
 }
 ```
 
-Los vehículos aparecen en el orden declarado antes del primer paso. Los `inputs` se refieren a ellos por `name`; si dos coinciden en actor y `tick`, gana el último. El resultado incluye la instantánea final, los eventos, el `actor_id` de cada nombre y los ticks completados. Hay un ejemplo en `tests/fixtures/scenarios/two_cars.json`.
+Los vehículos aparecen en el orden declarado antes del primer paso. Los `inputs` se refieren a ellos por `name`; si dos coinciden en actor y `tick`, gana el último. El resultado incluye la instantánea final, los eventos, el `actor_id` de cada nombre y los ticks completados. Hay ejemplos en `tests/fixtures/scenarios/two_cars.json` (suelo plano) y `hill_drive.json` (con mapa y pendiente).
 
 ## Archivos
 
@@ -130,11 +143,14 @@ La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño m
 | Eventos listados por respuesta | 1 000 (`events_total` indica el total) |
 | Eventos conservados por sesión | 20 000 |
 | Carreteras y carriles listados | 2 000 (`truncated` lo indica) |
+| Triángulos de calzada por mapa | 500 000 |
+| Vértices por respuesta de `get_road_surface` | 20 000 (parches completos, de 4 096 como máximo) |
 
 ## Limitaciones actuales
 
-- La física solo tiene suelo plano en `z = 0` y los obstáculos declarados.
-- Un mapa aporta datos de carriles y puntos de aparición; no añade superficie ni colisiones. No se puede aparecer en carriles con elevación.
+- Sin mapa el suelo es plano en `z = 0`; con mapa, bajo la calzada hay un suelo plano 0,1 m por debajo de su punto más bajo. No hay terreno; los únicos obstáculos son las cajas declaradas.
+- Sin peralte, bordillos con altura ni marcas viales. Donde se solapan carriles de una intersección en pendiente a distinta altura se pisa el más alto, lo que puede dejar pequeños escalones.
+- El controlador de vehículo de Rapier no retiene un coche en pendiente: solo se compensa cuando está frenado y casi parado (velocidad en el plano de 0,1 m/s como máximo). Sin freno rueda cuesta abajo; no hay freno motor.
 - Hay una sola especificación de vehículo, con valores provisionales no medidos de un coche real.
 - No hay tráfico, semáforos, sensores, meteorología, repetición ni benchmarks.
 - Una petición que supera su tiempo termina con `deadline_exceeded` y `completed_ticks`. En `advance_simulation` esos ticks quedan aplicados y la sesión sigue siendo utilizable; sus eventos se leen con `get_events`. Hasta dónde llega depende de la máquina. El tiempo se comprueba entre pasos: un paso en curso no se interrumpe.

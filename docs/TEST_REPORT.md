@@ -61,3 +61,64 @@ El banco de pruebas no incluye pares que se aproximan a gran velocidad: esos tic
 - Colisiones por encima de 300 m/s de aproximación o con pasos mayores de 1/30 s: sin probar.
 - Las claves repetidas se rechazan en `simctl session`, no en mensajes MCP.
 - `paramPoly3` sigue sin soporte.
+
+# H1: apariciones, instantáneas, cortafuegos y superficie de calzada
+
+Rama `feature/h1-first-simulator`.
+
+## Endurecimiento (H1-1)
+
+| Hallazgo | Corrección | Rojo observado | Commit |
+|---|---|---|---|
+| Altura de aparición sin límite | Apoyo bajo cada rueda, como máximo 1 m sobre el reposo (`invalid_spawn`) | `sim-physics --test spawn`: la aparición lejos de toda superficie se aceptaba | b24c8a7 |
+| La instantánea listaba hasta 4 096 eventos | Mismo máximo que cualquier respuesta, con `events_total` | `sim-api --test events`: 5 eventos con un máximo de 2 | 8aaf41a |
+| Ruedas dentro de una caja baja o de otro coche | La comprobación de solape llega hasta la parte baja de las ruedas | `sim-physics --test spawn`: ambas apariciones se aceptaban | 0434b85 |
+| El cortafuegos miraba solo el nombre del paquete | Exige además el registro de crates.io | `architecture-tests`: sin violaciones para otro origen | 71c85d1 |
+
+## Superficie de calzada (H1-2)
+
+Commits 584f443 (malla), ff13083 (física), f1ec648 (API) y 0f61f07 (sonda).
+
+| Comprobación | Tolerancia u observación | Test |
+|---|---|---|
+| Carriles de conducción sobre la malla, según el muestreo de `sim-map` | 0,012 m | `sim-map --test surface` (rojo: 6 de 6) |
+| Colina, curva con clotoides e intersecciones, siguiendo el eje del carril | Error de altura de 0,008 a 0,017 m; desvío lateral de hasta 0,62 m (giro en intersección); sin colisiones | `sim-physics --test road` |
+| Coche frenado en una pendiente del 8 % | Rapier solo: 1,04 m por minuto; compensación posterior al controlador: 0,31 m; anterior al controlador: menos de 0,01 m | `sim-physics --test road` |
+| Caída de 10 a 400 m sobre la malla | No la atraviesa | `sim-physics --lib` |
+| Paginación, límites y pendientes imposibles | | `sim-api --test maps_files_scenarios` |
+| Misma salida por API, CLI, MCP y Godot en un mapa con pendiente | Idéntica byte a byte | `integration-tests --test equivalence` |
+
+Los tests de `sim-api` e `integration-tests` de esta tarea se escribieron junto con el código: no se observó su rojo antes de implementar.
+
+La causa del deslizamiento: el controlador lee las velocidades antes de aplicar la gravedad, así que el freno responde un paso tarde.
+
+## Sonda local con Town01
+
+Mapa real de CARLA, no incluido en el repositorio. `cargo run --release -p sim-physics --example drive_map -- <Town01.xodr>`.
+
+- 122 carreteras, 12 intersecciones, 124 carriles de conducción.
+- 134 parches, 16 379 vértices, 23 725 triángulos; ninguna intersección sin rellenar.
+- Importación y validación: 15 a 24 ms. Generación de la malla: 5 a 14 ms. Creación del mundo físico: unos 15 ms.
+- 38 199 puntos de carril y rodadas sobre la malla: ninguno sin superficie; diferencia de altura menor de 0,0001 m.
+- 160 uniones entre carriles: salto máximo 0,0004 m.
+- 124 recorridos (72 por intersecciones), 24 362 m: error de altura máximo 0,008 m, desvío lateral máximo 0,69 m, sin colisiones ni fallos.
+- Town01 es plano: las pendientes solo se han probado con los mapas de `tests/fixtures`.
+
+La primera ejecución dio 9 fallos, por un defecto del controlador de la sonda: se atascaba en el punto de unión entre dos carriles, que retrocede una fracción de milímetro. La malla y la física no se cambiaron.
+
+## Rendimiento
+
+| Caso | 1 vehículo | 100 vehículos |
+|---|---|---|
+| Suelo plano (`--example throughput`) | 130 044 ticks/s | 2 532 ticks/s |
+| Town01 (`--example drive_map`) | 81 000 a 91 000 ticks/s | 1 050 a 1 220 ticks/s |
+
+Mapa sintético de 60 km con 4 carriles (240 000 triángulos), por `simctl session`: `validate_map` 31 ms, `create_world` 225 ms, unos 79 MB de memoria residente. Un mapa de 1 000 km se rechaza con `limit_exceeded` en unos 75 ms.
+
+## Pendiente
+
+- Peralte, altura de bordillos, terreno y marcas viales.
+- Intersecciones en pendiente con carriles solapados: sin mapa de prueba que lo mida.
+- Mapas reales con elevación: ninguno probado.
+- El dibujo de la malla en Godot.
+- El primer paso de un mundo tiene la fase amplia de colisiones vacía (anterior a esta tarea).

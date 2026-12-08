@@ -42,6 +42,7 @@ La salida estándar solo contiene mensajes del protocolo; los diagnósticos van 
 | `advance_simulation` | sí | Avanza un número de ticks y devuelve los eventos |
 | `get_events` | no | Pagina el historial de eventos e indica los descartados |
 | `get_world_snapshot` | no | Estado observable completo |
+| `get_road_surface` | no | Pagina la malla de calzada sobre la que circulan los vehículos de un mundo |
 | `run_scenario` | no | Ejecuta un escenario en un mundo temporal |
 
 Todas publican `inputSchema` y `outputSchema`. Los argumentos y el formato de escenario se describen en `docs/CLI_REFERENCE.md`.
@@ -76,4 +77,4 @@ Flujo habitual: `get_capabilities`, `create_world`, `spawn_actor`, `control_vehi
 
 ## Limitaciones actuales
 
-Las mismas de la CLI: suelo plano, mapas solo como datos de carriles, un tipo de vehículo, y sin tráfico, sensores, meteorología, repetición ni benchmarks. Tampoco hay recursos ni prompts MCP.
+Las mismas de la CLI: calzada sin peralte, bordillos ni terreno, un tipo de vehículo, y sin tráfico, sensores, meteorología, repetición ni benchmarks. Tampoco hay recursos ni prompts MCP.
