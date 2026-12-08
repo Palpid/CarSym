@@ -118,6 +118,7 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - Cumplidos: G01, G02, G03, G09, importación XODR contra valores conocidos y repetibilidad en esta plataforma. La matriz de CARLA la comprobó por muestreo el primer Critic.
 - Backlog para H1: altura de spawn sin límite real (medio); `get_world_snapshot` devuelve hasta 4096 eventos; el cortafuegos identifica paquetes solo por nombre; spawn con ruedas dentro de una caja baja; solape de hasta 0,72 m a 138 m/s; posible falso rechazo por límite de namespaces; claves JSON duplicadas en MCP.
 - `/tmp` se llena con varias compilaciones a la vez.
+- RDD de las correcciones: riesgo alto, revisión omitida por el propietario.
 
 ## Decisiones del propietario
 - 2026-12-08: el propietario autoriza la prueba de extracción de una malla del paquete oficial de CARLA 1.0, fuera del repositorio.
