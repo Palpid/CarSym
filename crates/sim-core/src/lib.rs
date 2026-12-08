@@ -20,5 +20,7 @@ pub use error::SimError;
 pub use event::Event;
 pub use rng::SimRng;
 pub use snapshot::{Control, EntitySnapshot, WorldSnapshot};
-pub use time::Timestep;
-pub use world::{EntityId, MAX_COORDINATE, MAX_QUEUED_INPUTS, World, WorldConfig};
+pub use time::{MIN_TIMESTEP, Timestep};
+pub use world::{
+    EntityId, MAX_COORDINATE, MAX_PENDING_EVENTS, MAX_QUEUED_INPUTS, World, WorldConfig,
+};

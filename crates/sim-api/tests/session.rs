@@ -297,13 +297,43 @@ fn a_cancelled_advance_stops_at_a_tick_boundary() {
 }
 
 #[test]
+fn a_vehicle_that_would_not_fit_is_refused() {
+    let mut api = api();
+    let wall = json!({"center": [20.0, 0.0, 1.0], "half_extents": [1.0, 1.0, 1.0]});
+    let created = ok(
+        &mut api,
+        json!({"op": "create_world", "seed": 1, "obstacles": [wall]}),
+    );
+    let session = created["session_id"].as_str().unwrap().to_string();
+    spawn(&mut api, &session, 0.0, 0.0);
+    for pose in [
+        json!({"x": 0.0, "y": 0.0, "yaw": 0.0}),
+        json!({"x": 20.0, "y": 0.0, "yaw": 0.0}),
+        json!({"x": 50.0, "y": 0.0, "z": -100.0, "yaw": 0.0}),
+    ] {
+        let request = json!({"op": "spawn_actor", "session_id": session, "at": {"pose": pose}});
+        assert_eq!(
+            call(&mut api, request),
+            Err("invalid_spawn".into()),
+            "{pose}"
+        );
+    }
+    let listed = ok(
+        &mut api,
+        json!({"op": "list_actors", "session_id": session}),
+    );
+    assert_eq!(listed["actors"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn extreme_but_valid_worlds_do_not_panic() {
     let mut api = api();
     let session = world(&mut api);
-    for _ in 0..40 {
-        spawn(&mut api, &session, 0.0, 0.0);
+    // Packed side by side, as close as spawning allows.
+    for i in 0..40 {
+        spawn(&mut api, &session, 0.0, f64::from(i) * 1.801);
     }
-    for (x, z) in [(1.0e7, 1.0e7), (-1.0e7, -1.0e7), (0.0, -100.0)] {
+    for (x, z) in [(1.0e7, 1.0e7), (-1.0e7, 100.0), (50.0, 1.0e7)] {
         ok(
             &mut api,
             json!({"op": "spawn_actor", "session_id": session,

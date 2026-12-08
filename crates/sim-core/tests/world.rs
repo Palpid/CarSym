@@ -430,3 +430,50 @@ fn absurdly_distant_poses_are_rejected() {
         Err(SimError::InvalidPose)
     );
 }
+
+/// The Critic's case: lifecycle commands without ever stepping.
+#[test]
+fn unreported_events_are_bounded() {
+    let mut world = world();
+    let mut refused = None;
+    for _ in 0..100_000 {
+        match world.apply(Command::Spawn {
+            pose: Pose::default(),
+        }) {
+            Ok(CommandOutcome::Spawned { actor_id }) => {
+                if let Err(error) = world.apply(Command::Destroy { actor_id }) {
+                    refused = Some(error);
+                    break;
+                }
+            }
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => {
+                refused = Some(error);
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        refused,
+        Some(SimError::EventQueueFull {
+            limit: sim_core::MAX_PENDING_EVENTS
+        })
+    );
+    // Stepping hands the events over and makes room again.
+    assert_eq!(world.step().len(), sim_core::MAX_PENDING_EVENTS);
+    spawn(&mut world);
+}
+
+#[test]
+fn timesteps_below_the_minimum_are_rejected() {
+    for seconds in [5e-324, 1e-300, 1e-9, 0.99 * sim_core::MIN_TIMESTEP] {
+        assert!(
+            matches!(
+                Timestep::from_seconds(seconds),
+                Err(SimError::InvalidTimestep(_))
+            ),
+            "{seconds}"
+        );
+    }
+    Timestep::from_seconds(sim_core::MIN_TIMESTEP).unwrap();
+}

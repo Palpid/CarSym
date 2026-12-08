@@ -31,7 +31,12 @@ impl Simulation {
         })
     }
 
+    /// A spawn is also refused where the vehicle would not fit in the scene.
     pub fn apply(&mut self, command: Command) -> Result<CommandOutcome, SimError> {
+        if let Command::Spawn { pose } = command {
+            self.world.check_spawn(pose)?;
+            self.engine.check_spawn(pose, &self.world.entities())?;
+        }
         self.world.apply(command)
     }
 

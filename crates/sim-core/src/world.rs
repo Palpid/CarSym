@@ -10,6 +10,9 @@ use crate::{
 /// Most inputs a world holds for ticks it has not reached yet, over all actors.
 pub const MAX_QUEUED_INPUTS: usize = 65_536;
 
+/// Most spawn and destroy events a world holds between two steps.
+pub const MAX_PENDING_EVENTS: usize = 4_096;
+
 /// Largest absolute spawn coordinate accepted, in metres.
 pub const MAX_COORDINATE: f64 = 1.0e7;
 
@@ -147,6 +150,32 @@ impl World {
         self.step_events.clone()
     }
 
+    /// The living actors, ordered by id.
+    pub fn entities(&self) -> Vec<EntitySnapshot> {
+        self.entity_snapshots()
+    }
+
+    /// Whether the world itself would accept a spawn at `pose`. A [`Dynamics`]
+    /// implementation with a scene checks this before its own geometry.
+    pub fn check_spawn(&self, pose: Pose) -> Result<(), SimError> {
+        let in_range = [pose.x, pose.y, pose.z]
+            .iter()
+            .all(|v| v.abs() <= MAX_COORDINATE);
+        if !in_range || !pose.yaw.is_finite() {
+            return Err(SimError::InvalidPose);
+        }
+        self.check_event_room()
+    }
+
+    fn check_event_room(&self) -> Result<(), SimError> {
+        if self.pending_events.len() >= MAX_PENDING_EVENTS {
+            return Err(SimError::EventQueueFull {
+                limit: MAX_PENDING_EVENTS,
+            });
+        }
+        Ok(())
+    }
+
     pub fn snapshot(&self) -> WorldSnapshot {
         WorldSnapshot {
             tick: self.tick,
@@ -172,12 +201,7 @@ impl World {
     }
 
     fn spawn(&mut self, pose: Pose) -> Result<CommandOutcome, SimError> {
-        let in_range = [pose.x, pose.y, pose.z]
-            .iter()
-            .all(|v| v.abs() <= MAX_COORDINATE);
-        if !in_range || !pose.yaw.is_finite() {
-            return Err(SimError::InvalidPose);
-        }
+        self.check_spawn(pose)?;
         let actor_id = EntityId(self.next_id);
         self.next_id += 1;
         let control = Control::default();
@@ -198,6 +222,9 @@ impl World {
     }
 
     fn destroy(&mut self, actor_id: EntityId) -> Result<CommandOutcome, SimError> {
+        if self.entities.contains_key(&actor_id) {
+            self.check_event_room()?;
+        }
         self.entities
             .remove(&actor_id)
             .ok_or(SimError::UnknownEntity(actor_id))?;

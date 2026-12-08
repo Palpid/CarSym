@@ -21,6 +21,8 @@ pub enum ErrorCode {
     /// The input is for a tick the world has already passed.
     StaleInput,
     LimitExceeded,
+    /// The vehicle would not fit at the requested spawn pose.
+    InvalidSpawn,
     InvalidMap,
     /// Valid OpenDRIVE using a feature the importer does not implement.
     UnsupportedMap,
@@ -77,8 +79,13 @@ impl From<SimError> for ApiError {
             | SimError::InvalidPose
             | SimError::InvalidInput { .. } => ErrorCode::InvalidArgument,
             SimError::UnknownEntity(_) => ErrorCode::UnknownActor,
+            SimError::SpawnBelowGround { .. } | SimError::SpawnOverlaps { .. } => {
+                ErrorCode::InvalidSpawn
+            }
             SimError::StaleInput { .. } => ErrorCode::StaleInput,
-            SimError::InputQueueFull { .. } => ErrorCode::LimitExceeded,
+            SimError::InputQueueFull { .. } | SimError::EventQueueFull { .. } => {
+                ErrorCode::LimitExceeded
+            }
         };
         Self::new(code, error.to_string())
     }

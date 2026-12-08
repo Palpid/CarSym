@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rapier3d_f64::control::DynamicRayCastVehicleController;
 use rapier3d_f64::na::Unit;
+use rapier3d_f64::parry::query::intersection_test;
 use rapier3d_f64::prelude::*;
 use sim_core::{
     BodyState, Collision, CollisionTarget, Dynamics, DynamicsStep, EntityId, EntitySnapshot,
-    Timestep,
+    SimError, Timestep,
 };
 
 use crate::vehicle::{apply_control, new_controller, pose, state};
@@ -34,6 +35,8 @@ const ACTOR_TAG: u128 = 1 << 64;
 
 pub(crate) struct Engine {
     spec: VehicleSpec,
+    /// The boxes of the scene, in its order, to check spawns against.
+    obstacles: Vec<(Pose, Cuboid)>,
     pipeline: PhysicsPipeline,
     islands: IslandManager,
     broad_phase: BroadPhaseBvh,
@@ -57,17 +60,21 @@ impl Engine {
         colliders.insert(
             ColliderBuilder::halfspace(Unit::new_unchecked(Vector::Z)).user_data(GROUND_TAG),
         );
+        let mut obstacles = Vec::new();
         for (index, obstacle) in scene.obstacles.iter().enumerate() {
             let [x, y, z] = obstacle.half_extents;
             let orientation = sim_core::Orientation::from_yaw(obstacle.yaw);
+            let position = pose(obstacle.center, orientation);
+            obstacles.push((position, Cuboid::new(Vector::new(x, y, z))));
             colliders.insert(
                 ColliderBuilder::cuboid(x, y, z)
-                    .position(pose(obstacle.center, orientation))
+                    .position(position)
                     .user_data(index as u128),
             );
         }
         Self {
             spec,
+            obstacles,
             pipeline: PhysicsPipeline::new(),
             islands: IslandManager::new(),
             broad_phase: BroadPhaseBvh::new(),
@@ -80,6 +87,51 @@ impl Engine {
             ccd: CCDSolver::new(),
             vehicles: BTreeMap::new(),
             touching: BTreeSet::new(),
+        }
+    }
+
+    /// Refuses a pose where the chassis would not fit: with its wheels buried
+    /// deeper than the suspension travels, or overlapping an obstacle or one of
+    /// `others`.
+    pub(crate) fn check_spawn(
+        &self,
+        at: sim_core::Pose,
+        others: &[EntitySnapshot],
+    ) -> Result<(), SimError> {
+        let spec = &self.spec;
+        let compressed = spec.suspension_rest_length - spec.max_suspension_travel
+            + spec.wheel_radius
+            - spec.mount_height;
+        let min_z = compressed.max(spec.chassis_half_extents[2]);
+        if at.z < min_z {
+            return Err(SimError::SpawnBelowGround { z: at.z, min_z });
+        }
+        let chassis = Cuboid::new(Vector::from_array(spec.chassis_half_extents));
+        let here = pose([at.x, at.y, at.z], sim_core::Orientation::from_yaw(at.yaw));
+        // A pair of boxes is always a supported query.
+        let overlaps = |position: &Pose, shape: &Cuboid| {
+            intersection_test(&here, &chassis, position, shape)
+                .map_or(true, |found| found.intersecting)
+        };
+        let obstacle = self
+            .obstacles
+            .iter()
+            .position(|(position, shape)| overlaps(position, shape));
+        if let Some(index) = obstacle {
+            let other = CollisionTarget::Obstacle {
+                index: index as u32,
+            };
+            return Err(SimError::SpawnOverlaps { other });
+        }
+        let actor = others.iter().find(|actor| {
+            let position = [actor.pose.x, actor.pose.y, actor.pose.z];
+            overlaps(&pose(position, actor.orientation), &chassis)
+        });
+        match actor {
+            Some(actor) => Err(SimError::SpawnOverlaps {
+                other: CollisionTarget::Actor { actor_id: actor.id },
+            }),
+            None => Ok(()),
         }
     }
 
