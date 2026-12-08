@@ -122,3 +122,37 @@ Mapa sintético de 60 km con 4 carriles (240 000 triángulos), por `simctl sessi
 - Mapas reales con elevación: ninguno probado.
 - El dibujo de la malla en Godot.
 - El primer paso de un mundo tiene la fase amplia de colisiones vacía (anterior a esta tarea).
+
+## Paquetes de mapa (H1-3)
+
+Commits 6d7e8c8 (`sim-assets`) y a4866b8 (API, CLI y MCP).
+
+| Comprobación | Observación | Test |
+|---|---|---|
+| Formato, hashes, límites, rutas, enlaces, ejecutables y archivos desconocidos | Rojo con implementación vacía: 10 de 10 | `sim-assets --test package` |
+| Instalación atómica y directorio de datos | Rojo con implementación vacía: 7 de 7 | `sim-assets --test store` |
+| Operaciones y reglas de `--root` por API, CLI y MCP | El rojo de `sim-api` fue solo de compilación; los tests de CLI y MCP se escribieron después del código | `sim-api --test packages`, `simctl`, `integration-tests --test mcp` |
+| `carsym-circuit`: vuelta completa en ambos sentidos y los 4 giros, con los 3 vehículos | Desvío lateral menor de 1 m, error de altura menor de 0,08 m, sin colisiones | `sim-api --test circuit` |
+| Sonda del circuito (`--example drive_map`) | 4 377 triángulos, 0 puntos sin superficie, 18 recorridos (2 822 m), altura 0,012 m, lateral 0,49 m | |
+
+## Godot (H1-4)
+
+Commit 95942c6. `bash ci/godot-smoke.sh`:
+
+- Del menú a la conducción; la malla dibujada tiene los mismos triángulos que `get_road_surface`.
+- Una vuelta guiada (3 296 fotogramas) sobre la malla dibujada: error de altura 0,008 m, desvío lateral 0,35 m, cota máxima 8,00 m.
+- Cámaras, teclado, mando, fallo y reinicio, vuelta al menú, instalación de un paquete y conducción en él.
+- G03 sobre `carsym-circuit`: instantánea idéntica por API, CLI, MCP, peticiones de Godot y bucle de dibujo.
+
+El puente (`driver.rs`) tuvo un rojo solo de compilación; las escenas y el test de humo se escribieron juntos, sin rojo previo.
+
+Capturas con ventana (menú, exterior e interior), no incluidas en el repositorio. Defectos que se ven:
+
+- El coche son cajas; las ruedas casi no se ven desde atrás.
+- El interior es esquemático: sin puertas ni retrovisores, el capó es una losa roja y la cabecera ocupa buena parte de arriba.
+- Sin marcas viales: los dos sentidos no se distinguen y el aparcamiento azul puede parecer agua.
+- La calzada elevada flota sobre el césped, sin terraplén ni barreras.
+- Las aceras terminan en corte recto en la intersección.
+- Los puntos de salida se muestran por su nombre interno.
+
+No probado: un mando físico, el diálogo de archivos con el ratón, ni que una persona conduzca.

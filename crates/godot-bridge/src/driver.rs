@@ -668,10 +668,11 @@ mod tests {
         }
         for surface in &stage.road {
             assert_eq!(surface.normals.len(), surface.vertices.len());
-            for (corners, normal) in surface.vertices.chunks_exact(3).zip(&surface.normals) {
+            let (triangles, _) = surface.vertices.as_chunks::<3>();
+            for (corners, normal) in triangles.iter().zip(surface.normals.iter().step_by(3)) {
                 // Godot draws the side from which a triangle winds clockwise:
                 // seen from above (+Y), looking down on the X-Z plane.
-                let [a, b, c] = [corners[0], corners[1], corners[2]];
+                let [a, b, c] = *corners;
                 let up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
                 assert!(up < 0.0 && normal[1] > 0.9, "{corners:?} {normal:?}");
             }
