@@ -1,0 +1,20 @@
+//! Authoritative, headless simulation state.
+//!
+//! Units are metres, radians and seconds. The world frame is right-handed with
+//! Z up (the OpenDRIVE convention); presentation adapters convert from it.
+
+mod command;
+mod error;
+mod event;
+mod rng;
+mod snapshot;
+mod time;
+mod world;
+
+pub use command::{Command, CommandOutcome, InputCommand, Pose};
+pub use error::SimError;
+pub use event::Event;
+pub use rng::SimRng;
+pub use snapshot::{Control, EntitySnapshot, WorldSnapshot};
+pub use time::Timestep;
+pub use world::{EntityId, World, WorldConfig};

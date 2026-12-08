@@ -1,0 +1,32 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{EntityId, Event, Pose, Timestep};
+
+/// The input currently held by an actor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Control {
+    pub throttle: f64,
+    pub brake: f64,
+    pub steer: f64,
+    pub gear: i8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EntitySnapshot {
+    pub id: EntityId,
+    pub pose: Pose,
+    pub control: Control,
+}
+
+/// A self-contained copy of the observable world state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldSnapshot {
+    pub tick: u64,
+    pub timestep: Timestep,
+    pub seed: u64,
+    pub rng_state: u64,
+    /// Ordered by id.
+    pub entities: Vec<EntitySnapshot>,
+    /// Events returned by the step that produced `tick`.
+    pub events: Vec<Event>,
+}
