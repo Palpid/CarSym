@@ -1,7 +1,7 @@
 //! One world and the bookkeeping that enforces its limits. Interactive requests
 //! and scenarios both go through here.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use sim_core::{
@@ -26,6 +26,10 @@ pub(crate) struct Session {
     timestep: Timestep,
     /// Every living actor, with the ticks of its inputs not yet applied.
     actors: BTreeMap<EntityId, BTreeSet<u64>>,
+    /// The most recent events, oldest first.
+    history: VecDeque<Event>,
+    /// Events dropped from the front of `history`.
+    dropped: u64,
 }
 
 pub(crate) struct Advance {
@@ -70,8 +74,19 @@ impl<'a> Watch<'a> {
 /// The events of one or more steps, listing at most a fixed number of them.
 #[derive(Default)]
 pub(crate) struct EventLog {
+    /// Events passed over before listing starts.
+    pub skip: usize,
     pub events: Vec<Event>,
     pub total: usize,
+}
+
+/// A part of the history of a session, addressed by the position of each event
+/// since the session began.
+pub(crate) struct EventPage {
+    pub events: Vec<Event>,
+    pub from: u64,
+    pub total: u64,
+    pub dropped: u64,
 }
 
 impl Session {
@@ -97,6 +112,8 @@ impl Session {
             spec,
             timestep,
             actors: BTreeMap::new(),
+            history: VecDeque::new(),
+            dropped: 0,
         })
     }
 
@@ -178,6 +195,26 @@ impl Session {
         Ok((entity.ok_or_else(unknown)?, queued))
     }
 
+    /// Up to `limit` events starting at position `from`, or at the oldest one
+    /// still held.
+    pub fn events(&self, from: u64, limit: usize) -> EventPage {
+        let total = self.dropped + self.history.len() as u64;
+        let from = from.clamp(self.dropped, total);
+        let skip = (from - self.dropped) as usize;
+        EventPage {
+            events: self
+                .history
+                .iter()
+                .skip(skip)
+                .take(limit)
+                .copied()
+                .collect(),
+            from,
+            total,
+            dropped: self.dropped,
+        }
+    }
+
     /// Steps up to `ticks` times, asking `watch` before each step.
     pub fn advance(
         &mut self,
@@ -194,9 +231,18 @@ impl Session {
                 break;
             }
             let events = self.simulation.step();
+            let skipped = log.skip.saturating_sub(log.total).min(events.len());
             log.total += events.len();
             let room = limits.max_events_per_response - log.events.len();
-            log.events.extend(events.into_iter().take(room));
+            log.events
+                .extend(events.iter().skip(skipped).take(room).copied());
+            self.history.extend(events);
+            let excess = self
+                .history
+                .len()
+                .saturating_sub(limits.max_retained_events);
+            self.history.drain(..excess);
+            self.dropped += excess as u64;
             completed += 1;
         }
         let now = self.simulation.tick();

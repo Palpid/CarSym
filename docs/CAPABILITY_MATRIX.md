@@ -22,6 +22,7 @@ Las columnas CLI y MCP se rellenan preguntando a los binarios reales. En CLI, `s
 | `inspect_actor` | `sim_core::World::snapshot` | `session` | `inspect_actor` | NO | `a_vehicle_can_be_spawned_driven_and_observed`, `an_agent_can_create_drive_and_observe_a_world` |
 | `control_vehicle` | `sim_core::Command::Input` | `session` | `control_vehicle` | juego | `a_vehicle_can_be_spawned_driven_and_observed`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
 | `advance_simulation` | `sim_physics::Simulation::step` | `session` | `advance_simulation` | juego | `a_vehicle_can_be_spawned_driven_and_observed`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
+| `get_events` | `sim_core::Event` | `session` | `get_events` | NO | `events_beyond_one_reply_are_paged`, `the_history_is_bounded_and_reports_what_it_dropped`, `an_agent_can_create_drive_and_observe_a_world` |
 | `get_world_snapshot` | `sim_core::World::snapshot` | `session` | `get_world_snapshot` | juego | `a_vehicle_can_be_spawned_driven_and_observed`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
 | `run_scenario` | `sim_physics::Simulation` | `scenario run`, `session` | `run_scenario` | NO | `a_scenario_runs_and_repeats_exactly`, `the_same_scenario_gives_identical_outcomes_everywhere` |
 

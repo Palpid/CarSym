@@ -7,8 +7,8 @@ use sim_core::InputCommand;
 use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
-    Capabilities, ControlQueued, ErrorCode, FileAccess, Limits, MapValidation, OPERATIONS,
-    OperationSummary, Request, Response, WorldCreated, WorldDestroyed, WorldState,
+    Capabilities, ControlQueued, ErrorCode, EventPage, FileAccess, Limits, MapValidation,
+    OPERATIONS, OperationSummary, Request, Response, WorldCreated, WorldDestroyed, WorldState,
 };
 use crate::{diagnostics, map, scenario};
 
@@ -259,6 +259,21 @@ impl Api {
                     events_total: log.total,
                 }))
             }
+            Request::GetEvents(request) => {
+                let max = limits.max_events_per_response;
+                let limit = request.limit.map_or(max, |wanted| max.min(wanted as usize));
+                let page = self
+                    .session(&request.session_id)?
+                    .events(request.from, limit);
+                Response::GetEvents(Box::new(EventPage {
+                    session_id: request.session_id,
+                    next: page.from + page.events.len() as u64,
+                    events: page.events,
+                    from: page.from,
+                    total: page.total,
+                    dropped: page.dropped,
+                }))
+            }
             Request::GetWorldSnapshot(request) => {
                 let snapshot = self.session(&request.session_id)?.snapshot();
                 Response::GetWorldSnapshot(Box::new(WorldState {
@@ -268,6 +283,7 @@ impl Api {
             }
             Request::RunScenario(request) => Response::RunScenario(Box::new(scenario::run(
                 request.scenario,
+                request.events_from,
                 &self.files,
                 &limits,
                 cancel,

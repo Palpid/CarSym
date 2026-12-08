@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::{
     ActorDestroyed, ActorList, ActorRef, ActorSpawned, ActorState, AdvanceSimulation, Advanced,
     ApiError, Capabilities, ControlQueued, ControlVehicle, CreateWorld, Diagnostics, ErrorCode,
-    MapInfo, MapQuery, MapValidation, NoArguments, RunScenario, ScenarioResult, SessionRef,
-    SpawnActor, WorldCreated, WorldDestroyed, WorldState,
+    EventPage, GetEvents, MapInfo, MapQuery, MapValidation, NoArguments, RunScenario,
+    ScenarioResult, SessionRef, SpawnActor, WorldCreated, WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -142,6 +142,9 @@ operations! {
     AdvanceSimulation(AdvanceSimulation) -> Advanced, "advance_simulation", true,
         "sim_physics::Simulation::step",
         "Advance a world by a number of fixed timesteps and return the events.";
+    GetEvents(GetEvents) -> EventPage, "get_events", false,
+        "sim_core::Event",
+        "Page through the recorded events of a world, saying how many were dropped.";
     GetWorldSnapshot(SessionRef) -> WorldState, "get_world_snapshot", false,
         "sim_core::World::snapshot",
         "Get the complete observable state of a world.";

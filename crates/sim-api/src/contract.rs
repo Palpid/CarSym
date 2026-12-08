@@ -127,6 +127,19 @@ pub struct ControlVehicle {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct GetEvents {
+    pub session_id: String,
+    /// Position of the first event wanted, counted from the start of the
+    /// session; `next` of the previous reply.
+    #[serde(default)]
+    pub from: u64,
+    /// Defaults to, and cannot exceed, the limit of events in a response.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AdvanceSimulation {
     pub session_id: String,
     pub ticks: u32,
@@ -189,6 +202,10 @@ pub enum ScenarioSource {
 #[serde(deny_unknown_fields)]
 pub struct RunScenario {
     pub scenario: ScenarioSource,
+    /// How many events to pass over before listing them. A run repeats exactly,
+    /// so this pages through a long one.
+    #[serde(default)]
+    pub events_from: u32,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -329,6 +346,22 @@ pub struct Advanced {
     pub cancelled: bool,
     pub events: Vec<Event>,
     pub events_total: usize,
+}
+
+/// Events are recorded by the step that follows them.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EventPage {
+    pub session_id: String,
+    pub events: Vec<Event>,
+    /// Position of the first listed event. Larger than asked when older events
+    /// had been dropped.
+    pub from: u64,
+    /// Where to continue.
+    pub next: u64,
+    /// Events recorded since the session began.
+    pub total: u64,
+    /// The oldest of them, no longer held.
+    pub dropped: u64,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

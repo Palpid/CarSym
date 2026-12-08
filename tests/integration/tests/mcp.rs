@@ -94,6 +94,8 @@ fn an_agent_can_create_drive_and_observe_a_world() {
         json!({"session_id": session, "actor_id": actor}),
     );
     assert!(inspected["actor"]["pose"]["x"].as_f64().unwrap() > 1.0);
+    let events = tool(&mut mcp, "get_events", json!({"session_id": session}));
+    assert_eq!(events["events"][0]["type"], "spawned");
     let snapshot = tool(
         &mut mcp,
         "get_world_snapshot",

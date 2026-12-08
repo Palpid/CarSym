@@ -12,6 +12,7 @@ const MATRIX: &str = "docs/CAPABILITY_MATRIX.md";
 
 const API_SESSION: &str = "crates/sim-api/tests/session.rs";
 const API_FILES: &str = "crates/sim-api/tests/maps_files_scenarios.rs";
+const API_EVENTS: &str = "crates/sim-api/tests/events.rs";
 const CLI: &str = "apps/cli/tests/cli.rs";
 const MCP: &str = "tests/integration/tests/mcp.rs";
 const G03: &str = "tests/integration/tests/equivalence.rs";
@@ -63,6 +64,14 @@ fn tests_of(operation: &str) -> Tests {
         ],
         "destroy_actor" | "list_actors" | "inspect_actor" => &[DRIVE, AGENT],
         "control_vehicle" | "advance_simulation" | "get_world_snapshot" => &[DRIVE, SAME, GODOT],
+        "get_events" => &[
+            (API_EVENTS, "events_beyond_one_reply_are_paged"),
+            (
+                API_EVENTS,
+                "the_history_is_bounded_and_reports_what_it_dropped",
+            ),
+            AGENT,
+        ],
         "run_scenario" => &[
             (API_FILES, "a_scenario_runs_and_repeats_exactly"),
             (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),

@@ -20,6 +20,9 @@ pub struct Limits {
     pub max_request_bytes: usize,
     /// Events listed in one response; the total is always reported.
     pub max_events_per_response: usize,
+    /// Events a session keeps for get_events; older ones are dropped and
+    /// counted.
+    pub max_retained_events: usize,
     /// Roads and lanes listed by get_map_info.
     pub max_listed_map_items: usize,
     /// Wall-clock time one request may spend simulating, checked before every
@@ -41,6 +44,7 @@ impl Default for Limits {
             max_map_attributes: 1_000_000,
             max_request_bytes: 8 << 20,
             max_events_per_response: 1_000,
+            max_retained_events: 20_000,
             max_listed_map_items: 2_000,
             max_request_millis: 60_000,
         }

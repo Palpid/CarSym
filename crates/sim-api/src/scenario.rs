@@ -8,6 +8,7 @@ use crate::{ScenarioResult, ScenarioSource, map};
 
 pub(crate) fn run(
     source: ScenarioSource,
+    events_from: u32,
     files: &FileAccess,
     limits: &Limits,
     cancel: &dyn Fn() -> bool,
@@ -41,7 +42,10 @@ pub(crate) fn run(
     let mut inputs = scenario.inputs;
     inputs.sort_by_key(|input| input.tick);
     let mut pending = inputs.into_iter().peekable();
-    let mut log = EventLog::default();
+    let mut log = EventLog {
+        skip: events_from as usize,
+        ..EventLog::default()
+    };
     let (mut completed, mut cancelled) = (0, false);
     while completed < scenario.ticks && !cancelled {
         let tick = session.tick();

@@ -59,7 +59,12 @@ enum MapCommand {
 #[derive(Subcommand)]
 enum ScenarioCommand {
     /// Run a scenario file and print the final state and events.
-    Run { file: String },
+    Run {
+        file: String,
+        /// Pass over this many events, to page through a long run.
+        #[arg(long, default_value_t = 0, value_name = "N")]
+        events_from: u32,
+    },
 }
 
 fn exit_status(code: ErrorCode) -> u8 {
@@ -128,9 +133,10 @@ fn run(command: Command) -> io::Result<u8> {
             ("validate_map", json!({"map": {"path": file}}))
         }
         Command::Map(MapCommand::Info { file }) => ("get_map_info", json!({"map": {"path": file}})),
-        Command::Scenario(ScenarioCommand::Run { file }) => {
-            ("run_scenario", json!({"scenario": {"path": file}}))
-        }
+        Command::Scenario(ScenarioCommand::Run { file, events_from }) => (
+            "run_scenario",
+            json!({"scenario": {"path": file}, "events_from": events_from}),
+        ),
     };
     let outcome = Request::parse(op, arguments).and_then(|request| api.execute(request));
     let unhealthy = matches!(&outcome, Ok(Response::RunDiagnostics(report)) if !report.healthy);

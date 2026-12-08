@@ -29,6 +29,7 @@ fn capabilities_list_exactly_the_implemented_operations() {
         "inspect_actor",
         "control_vehicle",
         "advance_simulation",
+        "get_events",
         "get_world_snapshot",
         "run_scenario",
     ];
