@@ -16,7 +16,7 @@ Directivas D01–D12 y `AGENTS.md`. Test primero cuando exista un resultado comp
 - [x] H1-2 Superficie de carretera desde OpenDRIVE (con elevación) como geometría y colisión en Rust; el coche conduce sobre ella. `Town01.xodr` como prueba local, fuera del repo. Delegada.
 - [x] H1-3 `sim-assets`: paquete de mapa versionado (manifiesto, hashes, puntos de aparición), validación e instalación local, vía CLI y MCP. Mapa pequeño propio. Delegada.
 - [x] H1-4 Godot: menú de mapa y vehículo, render de la carretera desde la geometría del núcleo, cámaras exterior e interior, HUD. Delegada.
-- [ ] H1-5 Distribución offline Linux (plantillas de exportación de Godot). Windows queda pospuesto por decisión del propietario (2026-12-08).
+- [x] H1-5 Distribución offline Linux (plantillas de exportación de Godot). Windows queda pospuesto por decisión del propietario (2026-12-08).
 - [ ] H1-6 Critics independientes y pruebas G01, G02, G03, G07 (Linux), G08.
 
 ## Criterios de aceptación
@@ -54,6 +54,12 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - Capturas revisadas: menú, vista exterior e interior. Gráficos esquemáticos: coche de cajas, sin marcas viales ni barreras.
 - Pendiente: licencia propia del código y contenido sin elegir; mando físico, diálogo de archivo y conducción por una persona sin probar.
 
+### H1-5 (d62ce47 … 039c630)
+
+- `dist/carsym-0.1.0-linux-x86_64.tar.gz` (37 MB), glibc 2.35 o superior. `bash ci/dist-smoke.sh` repetido por el coordinador: "PASSED: clean environment (not a clean machine)".
+- Pendiente: máquina limpia real (G07), grabación y repetición (G08, no existe todavía), licencia propia.
+- Prueba humana (2026-12-08): el propietario condujo con la versión de desarrollo: "Las cajas feas se sienten bien".
+
 ## Siguiente paso
 
-H1-5 (distribución Linux).
+H1-6 (Critics).
