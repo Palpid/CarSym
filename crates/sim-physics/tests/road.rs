@@ -231,11 +231,13 @@ fn follow(sim: &mut Simulation, id: EntityId, route: &[Pose], speed: f64) -> Dri
     let distance = |a: &Pose, b: &Pose| (a.x - b.x).hypot(a.y - b.y);
     while drive.ticks < 120 * SECOND {
         let car = entity(sim, id);
-        while nearest + 1 < route.len()
-            && distance(&route[nearest + 1], &car.pose) <= distance(&route[nearest], &car.pose)
-        {
-            nearest += 1;
-        }
+        // The closest of the next few points: where two lanes meet, the points
+        // may step back by a fraction of a millimetre.
+        nearest = (nearest..route.len().min(nearest + 20))
+            .min_by(|&a, &b| {
+                distance(&route[a], &car.pose).total_cmp(&distance(&route[b], &car.pose))
+            })
+            .unwrap_or(nearest);
         // Stop short of the end, where the road itself ends.
         if nearest + 40 >= route.len() {
             drive.finished = true;
