@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{EntityId, Event, Pose, Timestep};
+use crate::{EntityId, Event, Orientation, Pose, Timestep, Velocity};
 
 /// The input currently held by an actor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -14,7 +14,10 @@ pub struct Control {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
     pub id: EntityId,
+    /// Position and heading; `pose.yaw` always agrees with `orientation`.
     pub pose: Pose,
+    pub orientation: Orientation,
+    pub velocity: Velocity,
     pub control: Control,
 }
 

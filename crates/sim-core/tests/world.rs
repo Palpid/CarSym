@@ -1,6 +1,7 @@
 use sim_core::{
-    Command, CommandOutcome, Control, EntityId, Event, InputCommand, MAX_QUEUED_INPUTS, Pose,
-    SimError, SimRng, Timestep, World, WorldConfig, WorldSnapshot,
+    BodyState, Collision, CollisionTarget, Command, CommandOutcome, Control, Dynamics,
+    DynamicsStep, EntityId, EntitySnapshot, Event, InputCommand, MAX_COORDINATE, MAX_QUEUED_INPUTS,
+    Orientation, Pose, SimError, SimRng, Timestep, Velocity, World, WorldConfig, WorldSnapshot,
 };
 
 fn world() -> World {
@@ -333,4 +334,99 @@ fn the_future_input_queue_is_bounded() {
     // Consuming one frees one slot.
     world.step();
     assert_eq!(world.apply(overflow), Ok(CommandOutcome::InputQueued));
+}
+
+/// Moves every actor to a fixed place and reports what it was given.
+#[derive(Default)]
+struct Scripted {
+    seen: Vec<(f64, Vec<EntitySnapshot>)>,
+}
+
+impl Dynamics for Scripted {
+    fn step(&mut self, timestep: Timestep, actors: &[EntitySnapshot]) -> DynamicsStep {
+        self.seen.push((timestep.seconds(), actors.to_vec()));
+        DynamicsStep {
+            bodies: actors
+                .iter()
+                .map(|actor| BodyState {
+                    actor_id: actor.id,
+                    position: [1.0, 2.0, 3.0],
+                    orientation: Orientation::from_yaw(0.5),
+                    velocity: Velocity {
+                        linear: [4.0, 0.0, 0.0],
+                        angular: [0.0, 0.0, 5.0],
+                    },
+                })
+                .collect(),
+            collisions: actors
+                .iter()
+                .map(|actor| Collision {
+                    actor_id: actor.id,
+                    other: CollisionTarget::Obstacle { index: 0 },
+                })
+                .collect(),
+        }
+    }
+}
+
+#[test]
+fn dynamics_receive_due_controls_and_their_results_enter_the_snapshot() {
+    let mut world = world();
+    let actor = spawn(&mut world);
+    world.apply(Command::Input(input(0, actor))).unwrap();
+    let mut dynamics = Scripted::default();
+    let events = world.step_with(&mut dynamics);
+
+    let (dt, seen) = &dynamics.seen[0];
+    assert_eq!(*dt, 1.0 / 60.0);
+    assert_eq!(seen[0].control.throttle, 0.5);
+
+    let entity = world.snapshot().entities[0];
+    assert_eq!(
+        (entity.pose.x, entity.pose.y, entity.pose.z),
+        (1.0, 2.0, 3.0)
+    );
+    assert!((entity.pose.yaw - 0.5).abs() < 1e-12);
+    assert_eq!(entity.orientation, Orientation::from_yaw(0.5));
+    assert_eq!(entity.velocity.linear, [4.0, 0.0, 0.0]);
+    assert_eq!(entity.velocity.angular, [0.0, 0.0, 5.0]);
+
+    let collision = Event::Collision {
+        tick: 0,
+        actor_id: actor,
+        other: CollisionTarget::Obstacle { index: 0 },
+    };
+    assert_eq!(events.last(), Some(&collision));
+    assert_eq!(world.snapshot().events, events);
+    let json = serde_json::to_string(&world.snapshot()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<WorldSnapshot>(&json).unwrap(),
+        world.snapshot()
+    );
+}
+
+#[test]
+fn a_spawned_actor_is_oriented_by_its_yaw_and_at_rest() {
+    let mut world = world();
+    let pose = Pose {
+        yaw: 1.25,
+        ..Pose::default()
+    };
+    world.apply(Command::Spawn { pose }).unwrap();
+    let entity = world.snapshot().entities[0];
+    assert!((entity.orientation.yaw() - 1.25).abs() < 1e-12);
+    assert_eq!(entity.velocity, Velocity::default());
+}
+
+#[test]
+fn absurdly_distant_poses_are_rejected() {
+    let mut world = world();
+    let pose = Pose {
+        x: MAX_COORDINATE * 2.0,
+        ..Pose::default()
+    };
+    assert_eq!(
+        world.apply(Command::Spawn { pose }),
+        Err(SimError::InvalidPose)
+    );
 }

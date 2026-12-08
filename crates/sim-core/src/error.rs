@@ -5,7 +5,7 @@ use crate::EntityId;
 pub enum SimError {
     #[error("timestep must be a finite number of seconds greater than zero, got {0}")]
     InvalidTimestep(f64),
-    #[error("pose components must be finite")]
+    #[error("pose components must be finite and coordinates within MAX_COORDINATE")]
     InvalidPose,
     #[error("input field `{field}` is out of range: {value}")]
     InvalidInput { field: &'static str, value: f64 },

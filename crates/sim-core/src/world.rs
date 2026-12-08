@@ -3,12 +3,15 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Command, CommandOutcome, Control, EntitySnapshot, Event, InputCommand, Pose, SimError, SimRng,
-    Timestep, WorldSnapshot,
+    Command, CommandOutcome, Control, Dynamics, DynamicsStep, EntitySnapshot, Event, InputCommand,
+    Orientation, Pose, SimError, SimRng, Timestep, Velocity, WorldSnapshot,
 };
 
 /// Most inputs a world holds for ticks it has not reached yet, over all actors.
 pub const MAX_QUEUED_INPUTS: usize = 65_536;
+
+/// Largest absolute spawn coordinate accepted, in metres.
+pub const MAX_COORDINATE: f64 = 1.0e7;
 
 /// Identifies an entity for the lifetime of a world; never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -40,6 +43,8 @@ impl WorldConfig {
 #[derive(Debug, Clone, Copy)]
 struct Entity {
     pose: Pose,
+    orientation: Orientation,
+    velocity: Velocity,
     control: Control,
 }
 
@@ -97,9 +102,18 @@ impl World {
         }
     }
 
-    /// Applies the inputs due at the current tick, advances one tick and returns
-    /// the events recorded since the previous step.
+    /// [`World::step_with`] for a world in which nothing moves.
     pub fn step(&mut self) -> Vec<Event> {
+        self.step_with(&mut Frozen)
+    }
+
+    /// Applies the inputs due at the current tick, lets `dynamics` move the
+    /// actors by one timestep, advances one tick and returns the events recorded
+    /// since the previous step.
+    ///
+    /// The same `dynamics` must be passed on every step of a world: it holds the
+    /// state of the bodies it moves.
+    pub fn step_with(&mut self, dynamics: &mut dyn Dynamics) -> Vec<Event> {
         while let Some(due) = self.queued_inputs.first_entry() {
             let (tick, actor_id) = *due.key();
             if tick != self.tick {
@@ -109,6 +123,23 @@ impl World {
             if let Some(entity) = self.entities.get_mut(&actor_id) {
                 entity.control = control;
             }
+        }
+        let moved = dynamics.step(self.config.timestep, &self.entity_snapshots());
+        for body in moved.bodies {
+            if let Some(entity) = self.entities.get_mut(&body.actor_id) {
+                let [x, y, z] = body.position;
+                let yaw = body.orientation.yaw();
+                entity.pose = Pose { x, y, z, yaw };
+                entity.orientation = body.orientation;
+                entity.velocity = body.velocity;
+            }
+        }
+        for collision in moved.collisions {
+            self.pending_events.push(Event::Collision {
+                tick: self.tick,
+                actor_id: collision.actor_id,
+                other: collision.other,
+            });
         }
         self.tick += 1;
         self.step_events = std::mem::take(&mut self.pending_events);
@@ -121,30 +152,43 @@ impl World {
             timestep: self.config.timestep,
             seed: self.config.seed,
             rng_state: self.rng.state(),
-            entities: self
-                .entities
-                .iter()
-                .map(|(&id, entity)| EntitySnapshot {
-                    id,
-                    pose: entity.pose,
-                    control: entity.control,
-                })
-                .collect(),
+            entities: self.entity_snapshots(),
             events: self.step_events.clone(),
         }
     }
 
-    fn spawn(&mut self, pose: Pose) -> Result<CommandOutcome, SimError> {
-        if ![pose.x, pose.y, pose.z, pose.yaw]
+    fn entity_snapshots(&self) -> Vec<EntitySnapshot> {
+        self.entities
             .iter()
-            .all(|v| v.is_finite())
-        {
+            .map(|(&id, entity)| EntitySnapshot {
+                id,
+                pose: entity.pose,
+                orientation: entity.orientation,
+                velocity: entity.velocity,
+                control: entity.control,
+            })
+            .collect()
+    }
+
+    fn spawn(&mut self, pose: Pose) -> Result<CommandOutcome, SimError> {
+        let in_range = [pose.x, pose.y, pose.z]
+            .iter()
+            .all(|v| v.abs() <= MAX_COORDINATE);
+        if !in_range || !pose.yaw.is_finite() {
             return Err(SimError::InvalidPose);
         }
         let actor_id = EntityId(self.next_id);
         self.next_id += 1;
         let control = Control::default();
-        self.entities.insert(actor_id, Entity { pose, control });
+        self.entities.insert(
+            actor_id,
+            Entity {
+                pose,
+                orientation: Orientation::from_yaw(pose.yaw),
+                velocity: Velocity::default(),
+                control,
+            },
+        );
         self.pending_events.push(Event::Spawned {
             tick: self.tick,
             actor_id,
@@ -190,6 +234,14 @@ impl World {
         }
         self.queued_inputs.insert(key, control);
         Ok(CommandOutcome::InputQueued)
+    }
+}
+
+struct Frozen;
+
+impl Dynamics for Frozen {
+    fn step(&mut self, _: Timestep, _: &[EntitySnapshot]) -> DynamicsStep {
+        DynamicsStep::default()
     }
 }
 
