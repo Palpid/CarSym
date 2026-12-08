@@ -58,6 +58,7 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 
 - `dist/carsym-0.1.0-linux-x86_64.tar.gz` (37 MB), glibc 2.35 o superior. `bash ci/dist-smoke.sh` repetido por el coordinador: "PASSED: clean environment (not a clean machine)".
 - Pendiente: máquina limpia real (G07), grabación y repetición (G08, no existe todavía), licencia propia.
+- RDD (4 revisores): aprobada y reconocida (review-c0009d38d38e4ff7). Sin bloqueos; para más adelante, 2 avisos (`ci/dist-smoke.sh:113`, `ci/dist-assets/smoke_dist.gd:17`) y 10 sugerencias.
 - Prueba humana (2026-12-08): el propietario condujo con la versión de desarrollo: "Las cajas feas se sienten bien".
 
 ## Siguiente paso
