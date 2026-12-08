@@ -25,7 +25,7 @@ Ruta: "delegada" = un subagente escritor o explorador.
 - [x] H0-1 Workspace Cargo, `sim-core` (reloj fijo, IDs, semillas, comandos, snapshots) y cortafuegos de dependencias (G09). Delegada.
 - [x] H0-2 Auditoría de CARLA 1.0: commit fijado, matriz REUSE/WRAP/PORT/…, licencias. Delegada.
 - [x] H0-3 `sim-map`: importar un OpenDRIVE a un grafo de carriles, con fixtures. Delegada.
-- [ ] H0-4 `sim-physics`: prototipo de vehículo por raycast con Rapier, headless y repetible. Delegada.
+- [x] H0-4 `sim-physics`: prototipo de vehículo por raycast con Rapier, headless y repetible. Delegada.
 - [ ] H0-5 `sim-api` y CLI `simctl` mínima con salida JSON. Delegada.
 - [ ] H0-6 Servidor MCP mínimo por stdio sobre los mismos servicios (G05 parcial). Delegada.
 - [ ] H0-7 `godot-bridge` (GDExtension) y escena con el vehículo controlado desde Rust. Delegada.
@@ -70,6 +70,14 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - Falta Critic independiente (H0-10) y entrada de roxmltree en los avisos de terceros.
 - RDD: riesgo medio, revisión omitida por el propietario.
 
+### H0-4 (d9776f4, 8450b9f, 3a8924e)
+
+- `bash ci/check.sh`: exit 0 (74 pruebas). `rapier3d-f64` 0.36.1; `sim-core` sigue sin depender de Rapier.
+- Rendimiento (Xeon E5-2680 v4, un hilo, máquina con carga, sin contactos): ~120 000 ticks/s con 1 vehículo, ~2 750 con 100.
+- Gravedad aplicada como impulso por paso: la gravedad normal de Rapier sesgaba la suspensión. Cualquier cuerpo dinámico futuro necesitará la suya.
+- Sin curva de par, marchas reales, diferencial, resistencias ni pendientes. Repetibilidad comprobada solo en esta máquina.
+- Falta Critic independiente (H0-10) y entrada de Rapier en los avisos de terceros.
+
 ## Pendiente
 
 - Espejo en Engram (`odd/h0-viability/tasks`): pendiente; el hook `engram hook claude-pre-tool-use` impide guardar en auto mode.
@@ -77,4 +85,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-H0-4 (física Rapier).
+H0-5 (sim-api y CLI) y H0-6 (MCP).
