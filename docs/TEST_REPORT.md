@@ -156,3 +156,43 @@ Capturas con ventana (menú, exterior e interior), no incluidas en el repositori
 - Los puntos de salida se muestran por su nombre interno.
 
 No probado: un mando físico, el diálogo de archivos con el ratón, ni que una persona conduzca.
+
+## Distribución Linux sin conexión (H1-5)
+
+```sh
+bash ci/package-linux.sh   # dist/carsym-0.1.0-linux-x86_64.tar.gz y su .sha256
+bash ci/dist-smoke.sh      # extrae el paquete y lo prueba aislado
+```
+
+Para jugar: extraer el paquete y ejecutar `./carsym.x86_64` (instrucciones en su `LEEME.txt`).
+
+El paquete (37 MB, 95 MB extraído) lleva el juego (`carsym.x86_64`, `carsym.pck`, `libgodot_bridge.so`), `simctl`, `sim-mcp-server`, el mapa incluido como paquete, un mapa de ejemplo para instalar, `LEEME.txt`, licencias, SBOM y `SHA256SUMS`. El empaquetado falla si un binario conserva símbolos o depuración, si aparece una ruta de la máquina de compilación o un fichero inesperado, o si una crate no cumple la política de licencias.
+
+| Comprobación | Resultado |
+|---|---|
+| `ci/check.sh` | `PASSED: every check ran`, incluidos el humo de Godot y G01 |
+| Dos empaquetados seguidos | Mismo SHA-256 del `.tar.gz`, tras fijar `uid` y `unique_id` en `main.tscn`; no probado desde una caché de cargo vacía ni en otra máquina |
+| Aislamiento | `bwrap`: sin red (solo `lo`), entorno vacío, HOME y XDG temporales, sin cargo, rustc ni godot en PATH; ocultos el HOME real, el repositorio, `/tmp` y el directorio de compilación |
+| Juego `--headless` | Arranca y sale sin errores; del menú al circuito, conduce (16 m en 3 s), vuelve, instala `hill-junction`, conduce en él y se cierra con el botón Salir |
+| `simctl` y MCP | `doctor` sano; la misma instantánea en `carsym-circuit` por ambos; cada uno instala el mapa de ejemplo en su directorio temporal |
+| Con pantalla (X11, Radeon RX 580) | Capturas del menú y de la conducción revisadas: correctas, con los gráficos esquemáticos ya descritos |
+
+El juego se conduce añadiendo a la copia extraída un `override.cfg` que carga `ci/dist-assets/smoke_dist.gd`, porque la plantilla oficial ignora `--script`. Ese fichero no se distribuye. El diálogo de archivos se sustituye por su señal.
+
+### Requisitos de glibc
+
+| Binario | glibc mínima |
+|---|---|
+| `carsym.x86_64` (plantilla oficial) | 2.28 |
+| `libgodot_bridge.so`, `simctl`, `sim-mcp-server` | 2.35 |
+
+El mínimo del paquete es 2.35 (Ubuntu 22.04, Debian 12). Quedan fuera las distribuciones con 2.34 o anterior.
+
+### Límites de esta evidencia y pendiente
+
+- Es un **entorno limpio, no una máquina limpia**: mismo núcleo y mismas bibliotecas del sistema que la compilación. G07 queda pendiente de una máquina sin herramientas de desarrollo, y no se ha probado ninguna otra distribución.
+- Sin paquete para Windows (pospuesto).
+- Sin firma: las sumas detectan daños, no el origen.
+- Sin probar: mando físico, diálogo de archivos con el ratón, conducción por una persona, Wayland nativo.
+- Como cualquier juego de Godot, un `override.cfg` junto al ejecutable cambia su configuración y puede cargar scripts.
+- Licencia propia sin elegir: el paquete no se puede redistribuir todavía.
