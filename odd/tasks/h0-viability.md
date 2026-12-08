@@ -30,7 +30,7 @@ Ruta: "delegada" = un subagente escritor o explorador.
 - [x] H0-6 Servidor MCP mínimo por stdio sobre los mismos servicios (G05 parcial). Delegada.
 - [x] H0-7 `godot-bridge` (GDExtension) y escena con el vehículo controlado desde Rust. Delegada.
 - [ ] H0-8 Compilación ARM64 Android del puente; prueba en Quest (BLOCKED sin hardware).
-- [ ] H0-9 Exportar un recurso de CARLA autorizado (depende de H0-2).
+- [x] H0-9 Exportar un recurso de CARLA autorizado (depende de H0-2).
 - [ ] H0-10 Critics independientes y pruebas G01, G02, G09.
 
 ## Criterios de aceptación
@@ -96,7 +96,7 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - El toolchain fijado no incluye el target Android; se compiló con `stable`.
 - RDD: riesgo alto, revisión omitida por el propietario. Lo cubrirán los Critics de H0-10.
 
-### H0-9: BLOCKED
+### H0-9: bloqueo inicial (resuelto, ver `docs/ASSET_EXPORT_SPIKE.md`)
 
 - Exportar un `.uasset` de CARLA requiere el editor de Unreal; no se encontró `UnrealEditor` en la máquina y la procedencia del arte sigue sin verificar. Desbloqueo: instalar UE 5.8 y confirmar licencia, o sustituir el criterio por una exportación desde la herramienta Digital Twin.
 
