@@ -14,6 +14,8 @@ pub struct Limits {
     pub max_map_bytes: usize,
     /// XML nodes of a map, including text and comments.
     pub max_map_nodes: u32,
+    /// Attributes of all elements of a map; one element may have 64.
+    pub max_map_attributes: usize,
     /// Size of one request line, and of a scenario file.
     pub max_request_bytes: usize,
     /// Events listed in one response; the total is always reported.
@@ -33,6 +35,7 @@ impl Default for Limits {
             max_scenario_inputs: 10_000,
             max_map_bytes: 4 << 20,
             max_map_nodes: 200_000,
+            max_map_attributes: 1_000_000,
             max_request_bytes: 8 << 20,
             max_events_per_response: 1_000,
             max_listed_map_items: 2_000,

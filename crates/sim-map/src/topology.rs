@@ -1,4 +1,4 @@
-//! Turns road, lane and junction links into directed edges between driving lanes.
+//! Turns road, lane and junction links into directed edges between drivable lanes.
 //!
 //! Links say which lane ends touch. The driving direction of each lane then
 //! decides which of the two is the successor.
@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use crate::parse::{ParsedMap, RoadData, RoadLink};
-use crate::{Connection, ContactPoint, DrivingDirection, LaneId, MapError, TrafficRule};
+use crate::{Connection, ContactPoint, DrivingDirection, LaneId, LaneType, MapError, TrafficRule};
 
 /// In right-hand traffic the lanes right of the reference line (negative ids)
 /// run along `s`; left-hand traffic mirrors that.
@@ -38,17 +38,21 @@ impl LaneEnd<'_> {
             .contains_key(&self.lane)
     }
 
-    fn driving(self) -> bool {
+    fn lane_type(self) -> Option<LaneType> {
         self.road.sections[self.section]
             .lanes
             .get(&self.lane)
-            .is_some_and(|l| l.driving)
+            .and_then(|l| l.drivable)
     }
 
-    /// Whether traffic leaves the lane through this end.
-    fn is_exit(self) -> bool {
+    /// Whether traffic can leave and can enter the lane through this end.
+    fn flow(self) -> (bool, bool) {
+        if self.lane_type() == Some(LaneType::Bidirectional) {
+            return (true, true);
+        }
         let forward = direction(self.road.road.rule, self.lane) == DrivingDirection::Forward;
-        forward == (self.end == ContactPoint::End)
+        let exit = forward == (self.end == ContactPoint::End);
+        (exit, !exit)
     }
 }
 
@@ -95,7 +99,7 @@ fn check_road_references(map: &ParsedMap, road: &RoadData) -> Result<(), MapErro
 fn lane_links(map: &ParsedMap, road: &RoadData, edges: &mut Edges) -> Result<(), MapError> {
     for (index, section) in road.sections.iter().enumerate() {
         // Links of other lane types can never produce an edge.
-        for (&lane, data) in section.lanes.iter().filter(|(_, l)| l.driving) {
+        for (&lane, data) in section.lanes.iter().filter(|(_, l)| l.drivable.is_some()) {
             let here = |end| LaneEnd {
                 road,
                 section: index,
@@ -236,22 +240,26 @@ fn incoming_end(
     }
 }
 
-/// Adds the edge between two touching ends; links to non-driving lanes are
-/// outside the graph.
+/// Adds the edges between two touching ends; links to lanes that are not
+/// drivable are outside the graph.
 fn connect(a: LaneEnd, b: LaneEnd, edges: &mut Edges) -> Result<(), MapError> {
-    if !(a.driving() && b.driving()) {
+    if a.lane_type().is_none() || b.lane_type().is_none() {
         return Ok(());
     }
-    match (a.is_exit(), b.is_exit()) {
-        (true, false) => edges.insert((a.id(), b.id())),
-        (false, true) => edges.insert((b.id(), a.id())),
-        _ => {
-            return Err(MapError::Invalid {
-                context: format!("lane {}", a.id()),
-                reason: format!("linked head-on with lane {}", b.id()),
-            });
-        }
-    };
+    let ((a_exit, a_entry), (b_exit, b_entry)) = (a.flow(), b.flow());
+    let (ab, ba) = (a_exit && b_entry, b_exit && a_entry);
+    if ab {
+        edges.insert((a.id(), b.id()));
+    }
+    if ba {
+        edges.insert((b.id(), a.id()));
+    }
+    if !(ab || ba) {
+        return Err(MapError::Invalid {
+            context: format!("lane {}", a.id()),
+            reason: format!("linked head-on with lane {}", b.id()),
+        });
+    }
     Ok(())
 }
 

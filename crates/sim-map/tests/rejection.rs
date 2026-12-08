@@ -37,6 +37,7 @@ fn input_size_and_node_count_are_bounded() {
             ImportLimits {
                 max_bytes,
                 max_nodes,
+                ..ImportLimits::default()
             },
         )
         .map(drop)

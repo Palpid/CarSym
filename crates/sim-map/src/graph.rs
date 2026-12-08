@@ -3,6 +3,7 @@ use std::f64::consts::{PI, TAU};
 
 use sim_core::Pose;
 
+use crate::check;
 use crate::geometry::{active, evaluate};
 use crate::parse::{self, ParsedMap};
 use crate::topology;
@@ -16,7 +17,7 @@ pub const MAX_SAMPLES: usize = 100_000;
 /// Slack on `s` for rounding in callers, in metres.
 const S_SLACK: f64 = 1e-9;
 /// Narrowest negative width treated as a rounded zero, in metres.
-const WIDTH_SLACK: f64 = 1e-6;
+pub(crate) const WIDTH_SLACK: f64 = 1e-6;
 
 struct Node {
     lane: Lane,
@@ -24,7 +25,8 @@ struct Node {
     successors: Vec<LaneId>,
 }
 
-/// The driving lanes of a map and how they connect.
+/// The drivable lanes of a map and how they connect. A bidirectional lane lists
+/// the neighbours of both of its ends.
 pub struct LaneGraph {
     map: ParsedMap,
     nodes: BTreeMap<LaneId, Node>,
@@ -53,10 +55,14 @@ impl LaneGraph {
             let ends = road.sections.iter().skip(1).map(|s| s.s);
             let ends = ends.chain([road.road.length]);
             for ((index, section), s_end) in (0u32..).zip(&road.sections).zip(ends) {
-                for (&lane, _) in section.lanes.iter().filter(|(_, l)| l.driving) {
+                for (&lane, data) in &section.lanes {
+                    let Some(lane_type) = data.drivable else {
+                        continue;
+                    };
                     let id = LaneId::new(road.road.id.clone(), index, lane);
                     let lane = Lane {
                         id: id.clone(),
+                        lane_type,
                         direction: topology::direction(road.road.rule, lane),
                         s_start: section.s,
                         s_end,
@@ -100,7 +106,7 @@ impl LaneGraph {
         self.map.junctions.values()
     }
 
-    /// Driving lanes, ordered by id.
+    /// Drivable lanes, ordered by id.
     pub fn lanes(&self) -> impl Iterator<Item = &Lane> {
         self.nodes.values().map(|n| &n.lane)
     }
@@ -117,6 +123,12 @@ impl LaneGraph {
     /// Lanes that traffic can come from, ordered by id.
     pub fn predecessors(&self, id: &LaneId) -> Result<&[LaneId], MapError> {
         self.node(id).map(|n| n.predecessors.as_slice())
+    }
+
+    /// Checks that every drivable lane can be sampled along its whole length,
+    /// which importing does not.
+    pub fn validate(&self) -> Result<(), MapError> {
+        check::lanes(&self.map)
     }
 
     /// The centerline at road coordinate `s`, which must lie within the lane's

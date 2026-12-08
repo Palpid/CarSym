@@ -3,7 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use sim_core::Pose;
 
-/// A driving lane, named by its OpenDRIVE ids.
+/// A drivable lane, named by its OpenDRIVE ids.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LaneId {
@@ -29,6 +29,37 @@ impl LaneId {
 impl fmt::Display for LaneId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}/{}", self.road, self.section, self.lane)
+    }
+}
+
+/// The OpenDRIVE lane types that vehicles drive on, with their names in the file.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LaneType {
+    Driving,
+    Entry,
+    Exit,
+    OnRamp,
+    OffRamp,
+    ConnectingRamp,
+    /// Open to traffic in both directions; [`Lane::direction`] is then only the
+    /// direction its side of the road suggests.
+    Bidirectional,
+}
+
+impl LaneType {
+    pub(crate) fn from_attribute(name: &str) -> Option<Self> {
+        Some(match name {
+            "driving" => Self::Driving,
+            "entry" => Self::Entry,
+            "exit" => Self::Exit,
+            "onRamp" => Self::OnRamp,
+            "offRamp" => Self::OffRamp,
+            "connectingRamp" => Self::ConnectingRamp,
+            "bidirectional" => Self::Bidirectional,
+            _ => return None,
+        })
     }
 }
 
@@ -64,6 +95,7 @@ pub enum ContactPoint {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Lane {
     pub id: LaneId,
+    pub lane_type: LaneType,
     pub direction: DrivingDirection,
     /// Start of the lane section along the road, in metres.
     pub s_start: f64,

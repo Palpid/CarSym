@@ -19,7 +19,7 @@ pub enum MapError {
     Invalid { context: String, reason: String },
     #[error("{context} refers to missing {target}")]
     DanglingReference { context: String, target: String },
-    #[error("unknown driving lane {0}")]
+    #[error("unknown drivable lane {0}")]
     UnknownLane(LaneId),
     #[error("s = {s} is outside lane {lane}")]
     OutOfRange { lane: LaneId, s: f64 },

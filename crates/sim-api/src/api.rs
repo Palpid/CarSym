@@ -134,7 +134,6 @@ impl Api {
             Request::RunDiagnostics(_) => Response::RunDiagnostics(Box::new(diagnostics::run())),
             Request::ValidateMap(query) => {
                 let graph = map::load(&query.map, &self.files, None, &limits)?;
-                map::check_lanes(&graph)?;
                 Response::ValidateMap(Box::new(MapValidation {
                     valid: true,
                     summary: map::summary(&graph),

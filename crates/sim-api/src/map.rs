@@ -24,8 +24,12 @@ pub(crate) fn load(
     let import = ImportLimits {
         max_bytes: limits.max_map_bytes,
         max_nodes: limits.max_map_nodes,
+        max_attributes: limits.max_map_attributes,
     };
-    Ok(LaneGraph::from_xodr_with_limits(xml, import)?)
+    let graph = LaneGraph::from_xodr_with_limits(xml, import)?;
+    // So that an accepted map does not fail later, part way along a lane.
+    graph.validate()?;
+    Ok(graph)
 }
 
 /// The road coordinate at which traffic enters `lane`.
@@ -47,14 +51,6 @@ pub(crate) fn summary(graph: &LaneGraph) -> MapSummary {
     }
 }
 
-/// Import alone does not evaluate geometry, so every lane is sampled once.
-pub(crate) fn check_lanes(graph: &LaneGraph) -> Result<(), ApiError> {
-    for lane in graph.lanes() {
-        graph.sample(&lane.id, entry(lane))?;
-    }
-    Ok(())
-}
-
 pub(crate) fn info(graph: &LaneGraph, limits: &Limits) -> Result<MapInfo, ApiError> {
     let max = limits.max_listed_map_items;
     let lanes = graph
@@ -64,6 +60,7 @@ pub(crate) fn info(graph: &LaneGraph, limits: &Limits) -> Result<MapInfo, ApiErr
             let sample = graph.sample(&lane.id, entry(lane))?;
             Ok(LaneInfo {
                 id: lane.id.clone(),
+                lane_type: lane.lane_type,
                 direction: lane.direction,
                 s_start: lane.s_start,
                 s_end: lane.s_end,

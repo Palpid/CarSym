@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sim_core::{EntityId, EntitySnapshot, Event, Pose, WorldSnapshot};
-use sim_map::{DrivingDirection, LaneId, Road};
+use sim_map::{DrivingDirection, LaneId, LaneType, Road};
 use sim_physics::BoxObstacle;
 
 use crate::Limits;
@@ -247,6 +247,8 @@ pub struct MapValidation {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LaneInfo {
     pub id: LaneId,
+    /// The OpenDRIVE lane type, kept as imported.
+    pub lane_type: LaneType,
     pub direction: DrivingDirection,
     pub s_start: f64,
     pub s_end: f64,

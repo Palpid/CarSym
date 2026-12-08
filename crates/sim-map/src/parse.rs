@@ -2,12 +2,13 @@
 //! fetched or opened.
 
 use std::collections::BTreeMap;
+use std::f64::consts::{PI, TAU};
 
 use roxmltree::{Document, Node, ParsingOptions};
 
 use crate::geometry::{Cubic, Geometry, MAX_TURN, Shape};
 use crate::{
-    Connection, ContactPoint, GeoOffset, Header, ImportLimits, Junction, MapError, Road,
+    Connection, ContactPoint, GeoOffset, Header, ImportLimits, Junction, LaneType, MapError, Road,
     TrafficRule,
 };
 
@@ -20,6 +21,13 @@ const MAX_LANES_PER_SIDE: usize = 128;
 const MAX_ID_BYTES: usize = 64;
 /// Gap tolerated between consecutive reference line elements, in metres.
 const S_TOLERANCE: f64 = 1e-3;
+/// Jump tolerated where one element of a reference line meets the next, in
+/// metres and radians.
+const POSITION_TOLERANCE: f64 = 0.05;
+const HEADING_TOLERANCE: f64 = 0.01;
+/// Largest total heading change of all reference lines of a map, in radians. It
+/// bounds the work of integrating spirals over a whole document.
+const MAX_MAP_TURN: f64 = 100_000.0;
 
 pub(crate) struct ParsedMap {
     pub header: Header,
@@ -50,7 +58,8 @@ pub(crate) struct Section {
 }
 
 pub(crate) struct LaneData {
-    pub driving: bool,
+    /// `None` for a lane that vehicles do not drive on.
+    pub drivable: Option<LaneType>,
     /// Record starts are offsets from the section start.
     pub width: Vec<Cubic>,
     pub predecessors: Vec<i32>,
@@ -64,6 +73,7 @@ pub(crate) fn parse(xml: &str, limits: ImportLimits) -> Result<ParsedMap, MapErr
             limit: limits.max_bytes,
         });
     }
+    crate::prescan::bound_attributes(xml, limits.max_attributes)?;
     // DTDs, and with them entity expansion, stay disabled.
     let options = ParsingOptions {
         nodes_limit: limits.max_nodes,
@@ -86,8 +96,20 @@ pub(crate) fn parse(xml: &str, limits: ImportLimits) -> Result<ParsedMap, MapErr
 
     let header = header(child(root, "header").ok_or_else(|| invalid("document", "no <header>"))?)?;
     let mut roads = BTreeMap::new();
+    let mut turn = 0.0;
     for node in children(root, "road") {
         let data = road(node)?;
+        for piece in &data.geometry {
+            turn += piece.max_curvature() * piece.length;
+        }
+        // Checked as roads are read: continuity below integrates them.
+        if turn > MAX_MAP_TURN {
+            return Err(MapError::TooLarge {
+                what: "radian of reference line turn",
+                limit: MAX_MAP_TURN as usize,
+            });
+        }
+        check_continuity(&data.geometry, &data.road.id)?;
         let id = data.road.id.clone();
         if roads.insert(id.clone(), data).is_some() {
             return Err(invalid(&format!("road {id}"), "duplicate road id"));
@@ -163,7 +185,7 @@ fn road(node: Node) -> Result<RoadData, MapError> {
         Some(profile) => cubics(profile, "elevation", "s", &context)?,
         None => Vec::new(),
     };
-    let lanes = child(node, "lanes").ok_or_else(|| invalid(&context, "no <lanes>"))?;
+    let lanes = only(node, "lanes", &context)?.ok_or_else(|| invalid(&context, "no <lanes>"))?;
 
     Ok(RoadData {
         predecessor: road_link("predecessor")?,
@@ -230,7 +252,7 @@ fn contact_point(node: Node, context: &str) -> Result<ContactPoint, MapError> {
 }
 
 fn plan_view(road: Node, length: f64, context: &str) -> Result<Vec<Geometry>, MapError> {
-    let plan = child(road, "planView").ok_or_else(|| invalid(context, "no <planView>"))?;
+    let plan = only(road, "planView", context)?.ok_or_else(|| invalid(context, "no <planView>"))?;
     let mut geometry: Vec<Geometry> = Vec::new();
     let mut covered = 0.0;
     for node in children(plan, "geometry") {
@@ -245,6 +267,22 @@ fn plan_view(road: Node, length: f64, context: &str) -> Result<Vec<Geometry>, Ma
         return Err(invalid(context, "geometry does not cover the road length"));
     }
     Ok(geometry)
+}
+
+/// The reference line may not jump or kink between its elements.
+fn check_continuity(geometry: &[Geometry], road: &str) -> Result<(), MapError> {
+    for pair in geometry.windows(2) {
+        let (end, next) = (pair[0].at(pair[0].length), &pair[1]);
+        let gap = (end.x - next.x).hypot(end.y - next.y);
+        let kink = (end.heading - next.heading + PI).rem_euclid(TAU) - PI;
+        if gap > POSITION_TOLERANCE || kink.abs() > HEADING_TOLERANCE {
+            return Err(invalid(
+                &format!("road {road}"),
+                &format!("reference line is discontinuous at s = {}", next.s),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn piece(node: Node, context: &str) -> Result<Geometry, MapError> {
@@ -318,6 +356,7 @@ fn sections(lanes: Node, length: f64, context: &str) -> Result<Vec<Section>, Map
                 "lane sections must start at 0 and increase within the road",
             ));
         }
+        only(node, "center", context)?;
         let mut found = BTreeMap::new();
         for (side, sign) in [("left", 1), ("right", -1)] {
             side_lanes(node, side, sign, &mut found, context)?;
@@ -339,7 +378,7 @@ fn side_lanes(
     found: &mut BTreeMap<i32, LaneData>,
     context: &str,
 ) -> Result<(), MapError> {
-    let Some(side) = child(section, side) else {
+    let Some(side) = only(section, side, context)? else {
         return Ok(());
     };
     let mut ids = Vec::new();
@@ -367,7 +406,7 @@ fn side_lanes(
 }
 
 fn lane(node: Node, context: &str) -> Result<LaneData, MapError> {
-    let driving = text(node, "type", context)? == "driving";
+    let drivable = LaneType::from_attribute(text(node, "type", context)?);
     if !matches!(node.attribute("direction"), None | Some("standard")) {
         return Err(unsupported("non-standard lane direction", context));
     }
@@ -380,7 +419,7 @@ fn lane(node: Node, context: &str) -> Result<LaneData, MapError> {
         }
         None => return Err(invalid(context, "lane without width")),
     }
-    if driving {
+    if drivable.is_some() {
         for height in children(node, "height") {
             if number(height, "inner", context)? != 0.0 || number(height, "outer", context)? != 0.0
             {
@@ -396,7 +435,7 @@ fn lane(node: Node, context: &str) -> Result<LaneData, MapError> {
             .collect::<Result<Vec<i32>, _>>()
     };
     Ok(LaneData {
-        driving,
+        drivable,
         width,
         predecessors: linked("predecessor")?,
         successors: linked("successor")?,
@@ -443,6 +482,21 @@ fn children<'a, 'input>(
 
 fn child<'a, 'input>(node: Node<'a, 'input>, tag: &str) -> Option<Node<'a, 'input>> {
     node.children().find(|n| is(n, tag))
+}
+
+/// The single `tag` child, if any. Reading just the first of several would drop
+/// the others without a word.
+fn only<'a, 'input>(
+    node: Node<'a, 'input>,
+    tag: &str,
+    context: &str,
+) -> Result<Option<Node<'a, 'input>>, MapError> {
+    let mut found = node.children().filter(|n| is(n, tag));
+    let first = found.next();
+    match found.next() {
+        Some(_) => Err(invalid(context, &format!("more than one <{tag}>"))),
+        None => Ok(first),
+    }
 }
 
 fn text<'a>(node: Node<'a, '_>, name: &str, context: &str) -> Result<&'a str, MapError> {
