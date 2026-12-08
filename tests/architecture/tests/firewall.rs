@@ -32,13 +32,10 @@ fn rejects_a_direct_forbidden_dependency() {
 
 #[test]
 fn rejects_a_transitive_forbidden_dependency() {
-    let graph = graph(
-        &["sim-map"],
-        &[("sim-map", "helper"), ("helper", "bevy_ecs")],
-    );
+    let graph = graph(&["sim-map"], &[("sim-map", "serde"), ("serde", "bevy_ecs")]);
     assert_eq!(
         violations(&graph),
-        [path(&["sim-map", "helper", "bevy_ecs"])]
+        [path(&["sim-map", "serde", "bevy_ecs"])]
     );
 }
 
@@ -63,21 +60,16 @@ fn rejects_every_forbidden_family() {
         "sdl2",
         "godot-bridge",
     ] {
-        let graph = graph(&["sim-core"], &[("sim-core", forbidden)]);
+        let graph = graph(&["sim-core", "godot-bridge"], &[("sim-core", forbidden)]);
         assert_eq!(violations(&graph).len(), 1, "{forbidden}");
     }
 }
 
 #[test]
-fn accepts_unrelated_dependencies_and_cycles() {
+fn accepts_allowed_dependencies_and_cycles() {
     let graph = graph(
         &["sim-core"],
-        &[
-            ("sim-core", "serde"),
-            ("serde", "helper"),
-            ("helper", "serde"),
-            ("sim-core", "godotenv"),
-        ],
+        &[("sim-core", "serde"), ("serde", "libm"), ("libm", "serde")],
     );
     assert_eq!(violations(&graph), []);
 }
@@ -175,5 +167,30 @@ fn interfaces_depend_only_on_the_application_layer() {
     }
     for interface in ["clap", "rmcp", "tokio"] {
         assert!(!seen.contains(interface), "sim-api reaches {interface}");
+    }
+}
+
+/// Presentation toolkits that no list of forbidden names had thought of.
+#[test]
+fn rejects_anything_that_is_not_allowed() {
+    for unknown in ["sdl3", "sdl3-sys", "gtk4", "gtk4-sys", "slint", "godotenv"] {
+        let direct = graph(&["sim-core"], &[("sim-core", unknown)]);
+        assert_eq!(violations(&direct), [path(&["sim-core", unknown])]);
+        let transitive = graph(&["sim-map"], &[("sim-map", "serde"), ("serde", unknown)]);
+        assert_eq!(
+            violations(&transitive),
+            [path(&["sim-map", "serde", unknown])]
+        );
+    }
+}
+
+#[test]
+fn the_allowlist_names_no_presentation_technology() {
+    let families = [
+        "godot", "gdext", "gdnative", "bevy", "pyo3", "winit", "wgpu", "egui", "eframe", "openxr",
+        "sdl", "gtk",
+    ];
+    for name in architecture_tests::ALLOWED_EXTERNAL {
+        assert!(!families.iter().any(|f| name.starts_with(f)), "{name}");
     }
 }

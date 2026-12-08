@@ -7,11 +7,35 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cargo_metadata::{CargoOpt, MetadataCommand};
 
-/// Presentation or foreign-runtime crate families the core must never reach.
-/// A family covers the crate itself and any `<family>-*` / `<family>_*` crate.
-const FORBIDDEN_FAMILIES: &[&str] = &[
-    "godot", "gdext", "gdnative", "bevy", "pyo3", "winit", "wgpu", "egui", "eframe", "openxr",
-    "sdl2",
+/// Every external package the core may reach, directly or through others, on any
+/// platform. Adding a dependency means adding its whole closure here, which makes
+/// it a reviewed change: a presentation toolkit or a foreign runtime cannot slip
+/// in under a name nobody thought of forbidding.
+#[rustfmt::skip]
+pub const ALLOWED_EXTERNAL: &[&str] = &[
+    "allocator-api2", "anstream", "anstyle", "anstyle-parse", "anstyle-query",
+    "anstyle-wincon", "approx", "arrayvec", "autocfg", "bitflags", "block-buffer", "bumpalo",
+    "bytemuck", "byteorder", "bytes", "camino", "cargo-platform", "cargo_metadata", "cfg-if",
+    "clap", "clap_builder", "clap_derive", "clap_lex", "colorchoice", "const-oid",
+    "cpufeatures", "crypto-common", "digest", "downcast-rs", "dyn-clone", "either", "ena",
+    "equivalent", "foldhash", "futures", "futures-channel", "futures-core", "futures-executor",
+    "futures-io", "futures-macro", "futures-sink", "futures-task", "futures-util", "getrandom",
+    "glam", "glamx", "hash32", "hashbrown", "heapless", "heck", "hybrid-array", "indexmap",
+    "is_terminal_polyfill", "itoa", "jiff", "jiff-core", "jiff-static", "js-sys", "libc",
+    "libm", "log", "matrixmultiply", "memchr", "nalgebra", "nalgebra-macros", "num-bigint",
+    "num-complex", "num-derive", "num-integer", "num-rational", "num-traits", "once_cell",
+    "once_cell_polyfill", "ordered-float", "parry3d-f64", "pastey", "percent-encoding",
+    "pin-project-lite", "portable-atomic", "portable-atomic-util", "proc-macro2", "profiling",
+    "profiling-procmacros", "quote", "r-efi", "rapier3d-f64", "rawpointer", "ref-cast",
+    "ref-cast-impl", "rmcp", "robust", "roxmltree", "rstar", "rustversion", "safe_arch",
+    "schemars", "schemars_derive", "semver", "serde", "serde_core", "serde_derive",
+    "serde_derive_internals", "serde_json", "sha2", "simba", "slab", "smallvec", "spade",
+    "stable_deref_trait", "static_assertions", "strsim", "syn", "thiserror", "thiserror-impl",
+    "tinyvec", "tokio", "tokio-macros", "tokio-util", "tracing", "tracing-attributes",
+    "tracing-core", "typenum", "unicode-general-category", "unicode-ident",
+    "unicode-normalization", "utf8parse", "uuid", "wasm-bindgen", "wasm-bindgen-macro",
+    "wasm-bindgen-macro-support", "wasm-bindgen-shared", "wide", "windows-link", "windows-sys",
+    "zmij",
 ];
 
 /// Workspace members allowed to depend on presentation technology.
@@ -25,8 +49,8 @@ pub struct DepGraph {
     pub deps: BTreeMap<String, Vec<String>>,
 }
 
-/// A core crate reaching a forbidden one; `path` lists package names from the
-/// core crate to the forbidden dependency.
+/// A core crate reaching a package it may not; `path` lists package names from
+/// the core crate to that dependency.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Violation {
     pub path: Vec<String>,
@@ -37,11 +61,10 @@ pub fn core_crates(graph: &DepGraph) -> Vec<&str> {
     core_members(graph).map(|(_, name)| name).collect()
 }
 
-/// The forbidden packages each core crate runs into, each with a shortest path.
+/// The packages each core crate runs into but may not, each with a shortest path.
 ///
-/// The search stops at a forbidden package: one that is reachable only through
-/// another forbidden package is not reported separately, because removing the
-/// first removes the path.
+/// The search stops at such a package: what is reachable only through it is not
+/// reported separately, because removing it removes the path.
 pub fn violations(graph: &DepGraph) -> Vec<Violation> {
     let mut found = Vec::new();
     for (root, root_name) in core_members(graph) {
@@ -55,7 +78,7 @@ pub fn violations(graph: &DepGraph) -> Vec<Violation> {
                 let name = &graph.names[dep];
                 let mut next = path.clone();
                 next.push(name.clone());
-                if is_forbidden(name) {
+                if !is_allowed(graph, dep, name) {
                     found.push(Violation { path: next });
                 } else {
                     queue.push_back((dep, next));
@@ -106,10 +129,11 @@ fn core_members(graph: &DepGraph) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(_, name)| !PRESENTATION_CRATES.contains(name))
 }
 
-fn is_forbidden(name: &str) -> bool {
-    PRESENTATION_CRATES.contains(&name)
-        || FORBIDDEN_FAMILIES.iter().any(|family| {
-            name.strip_prefix(family)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']))
-        })
+/// A workspace member that is not presentation, or an allowed external package.
+fn is_allowed(graph: &DepGraph, id: &str, name: &str) -> bool {
+    if graph.members.iter().any(|member| member == id) {
+        !PRESENTATION_CRATES.contains(&name)
+    } else {
+        ALLOWED_EXTERNAL.contains(&name)
+    }
 }
