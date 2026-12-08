@@ -317,3 +317,19 @@ fn the_included_package_is_valid() {
     }
     panic!("the loop does not close");
 }
+
+#[test]
+fn device_names_of_windows_are_not_ids() {
+    for id in ["con", "prn", "aux", "nul", "com1", "lpt9", "com0"] {
+        let mut manifest = full_manifest();
+        manifest["id"] = id.into();
+        let error = refused(&with_manifest(&manifest));
+        assert!(matches!(error, AssetError::Manifest(_)), "{id}: {error}");
+    }
+    // Only the exact names are devices.
+    for id in ["console", "com10", "nul-1"] {
+        let mut manifest = full_manifest();
+        manifest["id"] = id.into();
+        Package::read(&with_manifest(&manifest), &limits()).unwrap();
+    }
+}

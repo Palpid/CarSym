@@ -176,3 +176,32 @@ fn the_data_directory_follows_the_platform_convention() {
     // A relative directory would depend on where the program was started.
     assert_eq!(at(&[("CARSYM_DATA_DIR", "maps"), ("HOME", "")]), None);
 }
+
+#[test]
+fn installing_removes_old_partial_files_but_not_recent_ones() {
+    let directory = data("partials");
+    let maps = directory.join("maps");
+    std::fs::create_dir_all(&maps).unwrap();
+    let old = maps.join(".hill-junction.4242.0.partial");
+    let recent = maps.join(".hill-junction.4242.1.partial");
+    let unrelated = maps.join("keep.partial");
+    for path in [&old, &recent, &unrelated] {
+        std::fs::write(path, b"half").unwrap();
+    }
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
+    for path in [&old, &unrelated] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+    MapStore::new(&directory)
+        .install(&package("1.0.0"), &PackageLimits::default())
+        .unwrap();
+    assert!(!old.exists(), "the stale partial file stays");
+    // It may belong to an installation running now.
+    assert!(recent.exists());
+    assert!(unrelated.exists(), "only the store's own files are removed");
+}

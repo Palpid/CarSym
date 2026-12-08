@@ -6,12 +6,16 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use crate::package::valid_id;
 use crate::{AssetError, EXTENSION, Package, PackageLimits, included};
 
 /// Most installed maps listed.
 const MAX_LISTED: usize = 1_000;
+/// Age after which a temporary file of an installation is taken to be abandoned.
+/// A younger one may belong to an installation running in another process.
+const STALE_PARTIAL: Duration = Duration::from_secs(3600);
 
 /// The user data directory of the application: `CARSYM_DATA_DIR`, or the
 /// platform's. Only absolute directories count. `variable` reads the
@@ -136,6 +140,7 @@ impl MapStore {
         }
         let maps = self.maps.as_ref().ok_or(AssetError::NoDataDirectory)?;
         std::fs::create_dir_all(maps).map_err(|error| io("create the map directory", &error))?;
+        remove_stale_partials(maps);
         let replaced = self
             .load_installed(id, limits)
             .ok()
@@ -186,6 +191,38 @@ impl MapStore {
         }
         Ok(package)
     }
+}
+
+/// Removes what interrupted installations left behind. Best effort: a file that
+/// cannot be removed does not stop an installation.
+fn remove_stale_partials(maps: &Path) {
+    let Ok(entries) = std::fs::read_dir(maps) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let ours = entry.file_name().to_str().is_some_and(is_partial);
+        // `metadata` of an entry does not follow links.
+        let stale = || {
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some(modified.elapsed().ok()? > STALE_PARTIAL)
+        };
+        if ours && stale() == Some(true) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `.<id>.<process>.<count>.partial`, as [`MapStore::install`] names them.
+fn is_partial(name: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let Some(name) = name
+        .strip_prefix('.')
+        .and_then(|name| name.strip_suffix(".partial"))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = name.split('.').collect();
+    matches!(parts[..], [id, process, count] if valid_id(id) && digits(process) && digits(count))
 }
 
 fn file_name(id: &str) -> String {

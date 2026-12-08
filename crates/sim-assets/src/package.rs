@@ -220,7 +220,7 @@ impl Package {
         if !valid_id(&manifest.id) {
             return Err(invalid(format!(
                 "`id` must be 1 to {MAX_ID_BYTES} lowercase letters, digits or hyphens, \
-                 starting with a letter or digit"
+                 starting with a letter or digit, and not a device name"
             )));
         }
         version("version", &manifest.version)?;
@@ -307,10 +307,20 @@ pub fn included(limits: &PackageLimits) -> Result<Vec<Package>, AssetError> {
     )?])
 }
 
+/// Names that Windows keeps for devices, with any extension.
+fn device_name(id: &str) -> bool {
+    let numbered = |prefix: &str| {
+        id.strip_prefix(prefix)
+            .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    matches!(id, "con" | "prn" | "aux" | "nul") || numbered("com") || numbered("lpt")
+}
+
 /// Safe as a file name on every platform.
 pub(crate) fn valid_id(id: &str) -> bool {
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    id.len() <= MAX_ID_BYTES
+    !device_name(id)
+        && id.len() <= MAX_ID_BYTES
         && id.bytes().next().is_some_and(plain)
         && id.bytes().all(|b| plain(b) || b == b'-')
 }
