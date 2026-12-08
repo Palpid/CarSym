@@ -38,6 +38,10 @@ pub const ALLOWED_EXTERNAL: &[&str] = &[
     "zmij",
 ];
 
+/// The only source an external package may come from, as `cargo metadata`
+/// writes it.
+pub const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
 /// Workspace members allowed to depend on presentation technology.
 pub const PRESENTATION_CRATES: &[&str] = &["godot-bridge"];
 
@@ -47,6 +51,8 @@ pub struct DepGraph {
     pub members: Vec<String>,
     pub names: BTreeMap<String, String>,
     pub deps: BTreeMap<String, Vec<String>>,
+    /// Where each package comes from; a path package has no entry.
+    pub sources: BTreeMap<String, String>,
 }
 
 /// A core crate reaching a package it may not; `path` lists package names from
@@ -100,6 +106,11 @@ pub fn workspace_graph() -> Result<DepGraph, cargo_metadata::Error> {
         .resolve
         .expect("cargo metadata resolves dependencies unless --no-deps");
     Ok(DepGraph {
+        sources: metadata
+            .packages
+            .iter()
+            .filter_map(|p| Some((p.id.repr.clone(), p.source.as_ref()?.repr.clone())))
+            .collect(),
         members: metadata
             .workspace_members
             .into_iter()
@@ -129,11 +140,16 @@ fn core_members(graph: &DepGraph) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(_, name)| !PRESENTATION_CRATES.contains(name))
 }
 
-/// A workspace member that is not presentation, or an allowed external package.
+/// A workspace member that is not presentation, or an allowed external package
+/// taken from crates.io and not from a substitute of the same name.
 fn is_allowed(graph: &DepGraph, id: &str, name: &str) -> bool {
     if graph.members.iter().any(|member| member == id) {
         !PRESENTATION_CRATES.contains(&name)
     } else {
         ALLOWED_EXTERNAL.contains(&name)
+            && graph
+                .sources
+                .get(id)
+                .is_some_and(|source| source == CRATES_IO)
     }
 }

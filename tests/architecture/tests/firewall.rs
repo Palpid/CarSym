@@ -1,4 +1,4 @@
-use architecture_tests::{DepGraph, Violation, core_crates, violations};
+use architecture_tests::{CRATES_IO, DepGraph, Violation, core_crates, violations};
 
 /// Builds a graph where each package id equals its name.
 fn graph(members: &[&str], edges: &[(&str, &str)]) -> DepGraph {
@@ -14,6 +14,12 @@ fn graph(members: &[&str], edges: &[(&str, &str)]) -> DepGraph {
         graph.names.insert(to.to_string(), to.to_string());
         let deps = graph.deps.entry(from.to_string()).or_default();
         deps.push(to.to_string());
+        for name in [from, to] {
+            if !members.contains(&name) {
+                let source = CRATES_IO.to_string();
+                graph.sources.insert(name.to_string(), source);
+            }
+        }
     }
     graph
 }
@@ -192,5 +198,29 @@ fn the_allowlist_names_no_presentation_technology() {
     ];
     for name in architecture_tests::ALLOWED_EXTERNAL {
         assert!(!families.iter().any(|f| name.starts_with(f)), "{name}");
+    }
+}
+
+/// An allowed name says nothing about the code behind it: a `[patch]`, a path or
+/// a git dependency can put anything under it.
+#[test]
+fn rejects_an_allowed_name_from_another_source() {
+    for source in [
+        None,
+        Some("git+https://example.invalid/serde#0123456"),
+        Some("registry+https://example.invalid/index"),
+    ] {
+        let mut graph = graph(&["sim-core"], &[("sim-core", "serde")]);
+        match source {
+            Some(source) => graph
+                .sources
+                .insert("serde".to_string(), source.to_string()),
+            None => graph.sources.remove("serde"),
+        };
+        assert_eq!(
+            violations(&graph),
+            [path(&["sim-core", "serde"])],
+            "{source:?}"
+        );
     }
 }
