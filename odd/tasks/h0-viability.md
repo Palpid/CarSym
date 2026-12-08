@@ -68,6 +68,7 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - `bash ci/check.sh`: exit 0 (firewall 6, sim-core 17, sim-map 28). R3-001..004 y R2-001..002 corregidos.
 - Sin probar con mapas reales o de CARLA. Solo carriles `driving`; `poly3`/`paramPoly3` se rechazan.
 - Falta Critic independiente (H0-10) y entrada de roxmltree en los avisos de terceros.
+- RDD: riesgo medio, revisión omitida por el propietario.
 
 ## Pendiente
 
@@ -76,4 +77,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-Revisión de H0-3 y lanzar H0-4 (física Rapier).
+H0-4 (física Rapier).
