@@ -14,8 +14,8 @@ Directivas D01–D12 y `AGENTS.md`. Test primero cuando exista un resultado comp
 
 - [x] H1-1 Backlog de H0: altura de spawn, límite de eventos del snapshot, spawn con ruedas dentro de obstáculos, cortafuegos por origen del paquete. Delegada.
 - [x] H1-2 Superficie de carretera desde OpenDRIVE (con elevación) como geometría y colisión en Rust; el coche conduce sobre ella. `Town01.xodr` como prueba local, fuera del repo. Delegada.
-- [ ] H1-3 `sim-assets`: paquete de mapa versionado (manifiesto, hashes, puntos de aparición), validación e instalación local, vía CLI y MCP. Mapa pequeño propio. Delegada.
-- [ ] H1-4 Godot: menú de mapa y vehículo, render de la carretera desde la geometría del núcleo, cámaras exterior e interior, HUD. Delegada.
+- [x] H1-3 `sim-assets`: paquete de mapa versionado (manifiesto, hashes, puntos de aparición), validación e instalación local, vía CLI y MCP. Mapa pequeño propio. Delegada.
+- [x] H1-4 Godot: menú de mapa y vehículo, render de la carretera desde la geometría del núcleo, cámaras exterior e interior, HUD. Delegada.
 - [ ] H1-5 Distribución offline Linux (plantillas de exportación de Godot). Windows queda pospuesto por decisión del propietario (2026-12-08).
 - [ ] H1-6 Critics independientes y pruebas G01, G02, G03, G07 (Linux), G08.
 
@@ -46,6 +46,12 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - RDD: riesgo medio, revisión omitida por el propietario.
 - Gaps: sin peralte, bordillos, terreno ni marcas; fuera de la carretera hay un plano 0,1 m bajo el punto más bajo; pendientes solo probadas con fixtures; Godot aún no dibuja la superficie.
 
+### H1-3 y H1-4 (6d7e8c8 … 65ed9c7)
+
+- `bash ci/check.sh`: exit 0, "PASSED: every check ran" (incluye smoke de Godot y G01).
+- Capturas revisadas: menú, vista exterior e interior. Gráficos esquemáticos: coche de cajas, sin marcas viales ni barreras.
+- Pendiente: licencia propia del código y contenido sin elegir; mando físico, diálogo de archivo y conducción por una persona sin probar.
+
 ## Siguiente paso
 
-H1-3 (paquetes de mapa) y H1-4 (Godot).
+H1-5 (distribución Linux).
