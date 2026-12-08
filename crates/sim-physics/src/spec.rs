@@ -184,15 +184,67 @@ impl VehicleSpec {
                 "leaves the chassis touching the ground at rest",
             ));
         }
+        self.validate_tyre_stability()
+    }
+
+    /// Rapier 0.36.1 sizes each wheel's sideways impulse from the chassis mass
+    /// almost alone (its rotational term uses `|I^-1 a|^2`), so every step the
+    /// four wheels together remove `0.8 * side_friction_stiffness * factor` of a
+    /// yaw or lateral velocity. Above 2 that overshoots and chatters, whatever
+    /// the timestep; 1.8 is used for margin, hence a factor of at most 2.25.
+    fn validate_tyre_stability(&self) -> Result<(), PhysicsError> {
+        /// Share of the roll arm at which Rapier applies the sideways impulse.
+        const ROLL_INFLUENCE: f64 = 0.1;
+        const MAX_FACTOR: f64 = 2.25;
+
+        let [half_x, half_y, half_z] = self.chassis_half_extents;
+        let stiffness = self.side_friction_stiffness;
+        let gyration_squared = |a: f64, b: f64| (a * a + b * b) / 3.0;
+
+        let arm = self.wheelbase / 2.0;
+        let yaw = arm * arm / gyration_squared(half_x, half_y);
+        if stiffness * yaw > MAX_FACTOR {
+            return Err(invalid(
+                "wheelbase",
+                "is too long for the yaw inertia of the chassis, the tyres would chatter",
+            ));
+        }
+        let depth = self.rest_height();
+        let roll = 1.0 + ROLL_INFLUENCE * depth * depth / gyration_squared(half_y, half_z);
+        if stiffness * roll > MAX_FACTOR {
+            return Err(invalid(
+                "chassis_half_extents",
+                "are too small across for the ride height, the tyres would chatter",
+            ));
+        }
         Ok(())
     }
 
     /// The controller applies suspension impulses explicitly, once per step, so
     /// long steps make the spring or the damper overshoot and diverge.
+    ///
+    /// For a mode with natural frequency `w` and damping rate `c`, that explicit
+    /// scheme is stable while `(w*dt)^2 + 2*c*dt < 4`; 3 is used for margin.
     pub(crate) fn max_timestep(&self) -> f64 {
+        let ratio = self.fastest_mode_ratio();
         let damping = self.damping_compression.max(self.damping_relaxation);
-        let spring = 1.0 / (4.0 * self.suspension_stiffness).sqrt();
-        spring.min(1.0 / (4.0 * damping)).min(0.05)
+        let rate = 4.0 * damping * ratio;
+        let frequency_squared = 4.0 * self.suspension_stiffness * ratio;
+        // The positive root of `w^2 dt^2 + 2 c dt - 3 = 0`.
+        let root = (rate * rate + 3.0 * frequency_squared).sqrt();
+        ((root - rate) / frequency_squared).min(0.05)
+    }
+
+    /// How much stiffer and more damped the fastest of heave, roll and pitch is
+    /// than heave. For roll and pitch that is the square of the wheels' lever arm
+    /// over the squared radius of gyration of the chassis box.
+    fn fastest_mode_ratio(&self) -> f64 {
+        let [half_x, half_y, half_z] = self.chassis_half_extents;
+        let mode =
+            |arm: f64, half_side: f64| 3.0 * arm * arm / (half_side * half_side + half_z * half_z);
+        let roll = mode(self.track / 2.0, half_y);
+        let pitch = mode(self.wheelbase / 2.0, half_x);
+        roll.max(pitch).max(1.0)
     }
 }
 

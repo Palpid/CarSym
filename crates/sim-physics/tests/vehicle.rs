@@ -6,7 +6,7 @@ use sim_core::{
     CollisionTarget, Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose,
     Timestep, WorldConfig,
 };
-use sim_physics::{BoxObstacle, PhysicsError, Scene, Simulation, VehicleSpec};
+use sim_physics::{BoxObstacle, DriveLayout, PhysicsError, Scene, Simulation, VehicleSpec};
 
 const SECOND: u32 = 60;
 
@@ -473,4 +473,168 @@ fn destroying_the_vehicle_under_another_leaves_no_stale_support() {
     run(&mut sim, 3 * SECOND);
     let z = entity(&sim, above).pose.z;
     assert!((z - spec.rest_height()).abs() < 0.05, "z {z}");
+}
+
+/// Drives a short swerve, which excites roll and pitch, then brakes and reports
+/// the largest linear and angular speeds seen during the last two seconds.
+fn residual_motion_after_a_swerve(spec: VehicleSpec, timestep: f64) -> (f64, f64) {
+    let mut config = WorldConfig::new(0);
+    config.timestep = Timestep::from_seconds(timestep).unwrap();
+    let mut sim = Simulation::new(config, spec, &Scene::default()).unwrap();
+    let second = (1.0 / timestep).round() as u32;
+    let pose = Pose {
+        z: spec.rest_height() + 0.05,
+        ..Pose::default()
+    };
+    let id = spawn_at(&mut sim, pose);
+    let swerve = Drive {
+        throttle: 0.5,
+        steer: 0.4,
+        ..FORWARD
+    };
+    drive(&mut sim, id, swerve);
+    run(&mut sim, second);
+    let stop = Drive {
+        brake: 0.6,
+        ..FORWARD
+    };
+    drive(&mut sim, id, stop);
+    run(&mut sim, 6 * second);
+    let mut worst = (0.0_f64, 0.0_f64);
+    for _ in 0..2 * second {
+        sim.step();
+        let car = entity(&sim, id);
+        let [x, y, z] = car.velocity.angular;
+        worst.0 = worst.0.max(speed(&car));
+        worst.1 = worst.1.max((x * x + y * y + z * z).sqrt());
+    }
+    worst
+}
+
+/// Roll and pitch react faster than heave when the wheels sit far from the
+/// centre of mass compared with the size of the chassis.
+#[test]
+fn wheel_layouts_that_oscillate_at_this_timestep_are_rejected() {
+    type Widen = fn(&mut VehicleSpec);
+    let cases: [Widen; 3] = [
+        |s| s.track = 4.0,
+        |s| s.track = 5.0,
+        // Short and wide, so that pitch is the fastest mode.
+        |s| {
+            s.chassis_half_extents = [0.5, 3.0, 0.1];
+            s.wheelbase = 5.0;
+        },
+    ];
+    for widen in cases {
+        let mut spec = VehicleSpec::default();
+        widen(&mut spec);
+        let result = Simulation::new(WorldConfig::new(0), spec, &Scene::default());
+        assert!(
+            matches!(result.err(), Some(PhysicsError::UnstableTimestep { .. })),
+            "track {} wheelbase {}",
+            spec.track,
+            spec.wheelbase
+        );
+    }
+}
+
+/// The tyre model corrects a fixed share of the sideways speed on every step, so
+/// these chatter at any timestep.
+#[test]
+fn wheel_layouts_whose_tyres_chatter_are_rejected() {
+    type Corrupt = fn(&mut VehicleSpec);
+    let cases: [(&str, Corrupt); 3] = [
+        ("wheelbase", |s| s.wheelbase = 5.0),
+        ("wheelbase", |s| s.chassis_half_extents[0] = 0.9),
+        ("chassis_half_extents", |s| {
+            s.chassis_half_extents = [2.2, 0.2, 0.1];
+        }),
+    ];
+    for (expected, corrupt) in cases {
+        let mut spec = VehicleSpec::default();
+        corrupt(&mut spec);
+        match spec.validate() {
+            Err(PhysicsError::InvalidSpec { field, .. }) => assert_eq!(field, expected),
+            other => panic!("{expected}: {other:?}"),
+        }
+    }
+}
+
+/// The longest timestep accepted for `spec`, as reported by the rejection.
+fn longest_accepted_timestep(spec: VehicleSpec) -> f64 {
+    let mut config = WorldConfig::new(0);
+    config.timestep = Timestep::from_seconds(1.0).unwrap();
+    match Simulation::new(config, spec, &Scene::default()) {
+        Err(PhysicsError::UnstableTimestep { max_seconds, .. }) => max_seconds,
+        other => panic!("{:?}", other.err()),
+    }
+}
+
+#[test]
+fn every_accepted_timestep_comes_to_rest_after_a_swerve() {
+    type Shape = fn(&mut VehicleSpec);
+    let shapes: [Shape; 7] = [
+        |_| {},
+        |s| s.track = 4.0,
+        |s| s.track = 5.0,
+        |s| {
+            s.chassis_half_extents = [0.5, 3.0, 0.1];
+            s.wheelbase = 5.0;
+        },
+        // Close to the limits of the tyre rule.
+        |s| s.wheelbase = 4.0,
+        |s| s.chassis_half_extents = [2.2, 0.5, 0.3],
+        |s| {
+            s.wheelbase = 7.0;
+            s.side_friction_stiffness = 0.3;
+        },
+    ];
+    for shape in shapes {
+        let mut spec = VehicleSpec::default();
+        shape(&mut spec);
+        let timestep = longest_accepted_timestep(spec).min(1.0 / 60.0);
+        let (linear, angular) = residual_motion_after_a_swerve(spec, timestep);
+        assert!(
+            linear < 0.01 && angular < 0.01,
+            "track {} wheelbase {} chassis {:?} dt {timestep}: {linear} m/s, {angular} rad/s",
+            spec.track,
+            spec.wheelbase,
+            spec.chassis_half_extents
+        );
+    }
+}
+
+/// Metres covered in three seconds of full throttle on slippery tyres, where
+/// the load on the driven wheels limits the drive.
+fn slippery_launch(drive_layout: DriveLayout) -> f64 {
+    let spec = VehicleSpec {
+        tyre_friction: 0.2,
+        max_engine_force: 20_000.0,
+        drive: drive_layout,
+        ..VehicleSpec::default()
+    };
+    let mut sim = Simulation::new(WorldConfig::new(1), spec, &Scene::default()).unwrap();
+    let pose = Pose {
+        z: spec.rest_height(),
+        ..Pose::default()
+    };
+    let id = spawn_at(&mut sim, pose);
+    run(&mut sim, SECOND);
+    drive(&mut sim, id, FORWARD);
+    run(&mut sim, 3 * SECOND);
+    let car = entity(&sim, id);
+    assert!(car.pose.y.abs() < 0.05, "y {}", car.pose.y);
+    car.pose.x
+}
+
+#[test]
+fn each_drive_layout_pushes_through_its_own_wheels() {
+    let front = slippery_launch(DriveLayout::Front);
+    let rear = slippery_launch(DriveLayout::Rear);
+    let all = slippery_launch(DriveLayout::All);
+    // Accelerating moves load from the front axle to the rear one.
+    assert!(front > 1.0, "front {front}");
+    assert!(rear > 1.05 * front, "rear {rear} front {front}");
+    // Two axles grip about twice as much as one.
+    assert!(all > 1.5 * rear, "all {all} rear {rear}");
 }
