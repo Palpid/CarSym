@@ -16,4 +16,6 @@ pub enum SimError {
         command_tick: u64,
         current_tick: u64,
     },
+    #[error("input queue is full ({limit} entries); step the world before queuing more")]
+    InputQueueFull { limit: usize },
 }

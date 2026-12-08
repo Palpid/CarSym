@@ -17,4 +17,4 @@ pub use event::Event;
 pub use rng::SimRng;
 pub use snapshot::{Control, EntitySnapshot, WorldSnapshot};
 pub use time::Timestep;
-pub use world::{EntityId, World, WorldConfig};
+pub use world::{EntityId, MAX_QUEUED_INPUTS, World, WorldConfig};

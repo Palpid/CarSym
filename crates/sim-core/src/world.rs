@@ -7,6 +7,9 @@ use crate::{
     Timestep, WorldSnapshot,
 };
 
+/// Most inputs a world holds for ticks it has not reached yet, over all actors.
+pub const MAX_QUEUED_INPUTS: usize = 65_536;
+
 /// Identifies an entity for the lifetime of a world; never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -179,8 +182,13 @@ impl World {
             steer: input.steer,
             gear: input.gear,
         };
-        self.queued_inputs
-            .insert((input.tick, input.actor_id), control);
+        let key = (input.tick, input.actor_id);
+        if self.queued_inputs.len() >= MAX_QUEUED_INPUTS && !self.queued_inputs.contains_key(&key) {
+            return Err(SimError::InputQueueFull {
+                limit: MAX_QUEUED_INPUTS,
+            });
+        }
+        self.queued_inputs.insert(key, control);
         Ok(CommandOutcome::InputQueued)
     }
 }

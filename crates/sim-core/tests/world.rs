@@ -1,6 +1,6 @@
 use sim_core::{
-    Command, CommandOutcome, Control, EntityId, Event, InputCommand, Pose, SimError, SimRng,
-    Timestep, World, WorldConfig, WorldSnapshot,
+    Command, CommandOutcome, Control, EntityId, Event, InputCommand, MAX_QUEUED_INPUTS, Pose,
+    SimError, SimRng, Timestep, World, WorldConfig, WorldSnapshot,
 };
 
 fn world() -> World {
@@ -309,4 +309,28 @@ fn snapshots_and_commands_round_trip_through_json() {
     let json = serde_json::to_string(&command).unwrap();
     assert!(json.contains(r#""type":"input""#), "{json}");
     assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
+}
+
+#[test]
+fn the_future_input_queue_is_bounded() {
+    let mut world = world();
+    let actor = spawn(&mut world);
+    for tick in 0..MAX_QUEUED_INPUTS as u64 {
+        world.apply(Command::Input(input(tick, actor))).unwrap();
+    }
+    let overflow = Command::Input(input(MAX_QUEUED_INPUTS as u64, actor));
+    assert_eq!(
+        world.apply(overflow),
+        Err(SimError::InputQueueFull {
+            limit: MAX_QUEUED_INPUTS
+        })
+    );
+    // Replacing a queued input needs no room.
+    assert_eq!(
+        world.apply(Command::Input(input(0, actor))),
+        Ok(CommandOutcome::InputQueued)
+    );
+    // Consuming one frees one slot.
+    world.step();
+    assert_eq!(world.apply(overflow), Ok(CommandOutcome::InputQueued));
 }
