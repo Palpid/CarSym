@@ -82,6 +82,12 @@ impl FileAccess {
             Self::Unrestricted => directory.join(path),
             Self::Root(RootDir(root)) => confine(root, directory, path)?,
         };
+        // Opening a pipe or a device could block or never end, so nothing but
+        // a regular file is opened, whatever the access.
+        let metadata = std::fs::metadata(&resolved).map_err(|error| io_error(path, &error))?;
+        if !metadata.is_file() {
+            return Err(not_a_file(path));
+        }
         let file = File::open(resolved).map_err(|error| io_error(path, &error))?;
         let mut bytes = Vec::new();
         file.take(max_bytes as u64 + 1)
@@ -100,6 +106,13 @@ fn disabled() -> ApiError {
         "this server was started without a file root",
     )
     .with_hint("send the content inline, or configure a root directory")
+}
+
+fn not_a_file(path: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::PathNotAllowed,
+        format!("`{path}` is not a regular file"),
+    )
 }
 
 /// Messages quote only what the caller sent.
@@ -154,10 +167,6 @@ fn confine(root: &Path, directory: &Path, path: &str) -> Result<PathBuf, ApiErro
         .map_err(|error| io_error(path, &error))?;
     if !resolved.starts_with(root) {
         return Err(refuse("leaves the root directory"));
-    }
-    // Opening a pipe or a device could block or never end.
-    if !resolved.is_file() {
-        return Err(refuse("is not a regular file"));
     }
     Ok(resolved)
 }

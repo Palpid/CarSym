@@ -173,9 +173,21 @@ fn the_command_line_reads_files_outside_the_working_directory() {
 }
 
 #[test]
-fn an_endless_file_is_refused() {
-    let (code, reply) = one(&["map", "validate", "/dev/zero"]);
+fn a_device_and_an_oversized_file_are_refused() {
+    // Endless: nothing but a regular file is opened.
+    #[cfg(unix)]
+    {
+        let (code, reply) = one(&["map", "validate", "/dev/zero"]);
+        assert_eq!(code, 6, "{reply}");
+    }
+    let big = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("oversized.xodr");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(1 << 30)
+        .unwrap();
+    let (code, reply) = one(&["map", "validate", big.to_str().unwrap()]);
     assert_eq!(code, 5, "{reply}");
+    std::fs::remove_file(big).unwrap();
 }
 
 #[test]
@@ -224,4 +236,40 @@ fn map_packages_are_managed_from_the_command_line() {
         (code, &reply["error"]["code"]),
         (3, &json!("invalid_package"))
     );
+}
+
+/// Reading a pipe would block for ever, so only regular files are read.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_refused_instead_of_waited_for() {
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fifo");
+    std::fs::create_dir_all(&directory).unwrap();
+    let pipe = directory.join("pipe.carsymmap");
+    let _ = std::fs::remove_file(&pipe);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    for command in [["map", "install"], ["map", "validate"], ["scenario", "run"]] {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_simctl"))
+            .args(command)
+            .arg(&pipe)
+            .env("CARSYM_DATA_DIR", directory.join("data"))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > std::time::Duration::from_secs(10) {
+                child.kill().unwrap();
+                panic!("{command:?} hangs on a pipe");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().unwrap();
+        let reply = String::from_utf8(output.stdout).unwrap();
+        assert!(reply.contains("path_not_allowed"), "{command:?}: {reply}");
+        assert_eq!(output.status.code(), Some(6), "{command:?}");
+    }
 }
