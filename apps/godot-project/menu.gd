@@ -1,0 +1,147 @@
+extends Control
+## The start menu. It only shows what the core lists and reports the choices.
+
+signal drive_requested(map_id: String, vehicle_id: String, spawn_point: String)
+signal install_requested(path: String)
+signal quit_requested
+
+## Display names; an id without one is shown as it is.
+const MAP_NAMES := {"carsym-circuit": "Circuito CarSym"}
+const VEHICLE_NAMES := {"sedan": "Berlina", "compact": "Compacto", "van": "Furgoneta"}
+
+var map_option := OptionButton.new()
+var vehicle_option := OptionButton.new()
+var spawn_option := OptionButton.new()
+var drive_button := Button.new()
+var install_button := Button.new()
+var quit_button := Button.new()
+var file_dialog := FileDialog.new()
+
+var _status := Label.new()
+var _maps: Array = []
+
+
+func _init() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var background := ColorRect.new()
+	background.color = Color(0.08, 0.10, 0.14)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(background)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var column := VBoxContainer.new()
+	column.custom_minimum_size = Vector2(560.0, 0.0)
+	column.add_theme_constant_override("separation", 10)
+	center.add_child(column)
+
+	column.add_child(_label("CarSym", 40))
+	column.add_child(_label("Mapa", 18))
+	column.add_child(map_option)
+	column.add_child(_label("Vehículo (valores provisionales)", 18))
+	column.add_child(vehicle_option)
+	column.add_child(_label("Punto de salida", 18))
+	column.add_child(spawn_option)
+	drive_button.text = "Conducir"
+	column.add_child(drive_button)
+	install_button.text = "Instalar mapa desde archivo…"
+	column.add_child(install_button)
+	quit_button.text = "Salir"
+	column.add_child(quit_button)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size = Vector2(560.0, 60.0)
+	column.add_child(_status)
+
+	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	file_dialog.title = "Instalar un mapa"
+	file_dialog.filters = PackedStringArray(["*.carsymmap ; Mapas de CarSym"])
+	file_dialog.size = Vector2i(900, 560)
+	add_child(file_dialog)
+
+	map_option.item_selected.connect(func(_index: int) -> void: _show_spawn_points())
+	drive_button.pressed.connect(_request_drive)
+	install_button.pressed.connect(func() -> void: file_dialog.popup_centered())
+	quit_button.pressed.connect(func() -> void: quit_requested.emit())
+	file_dialog.file_selected.connect(func(path: String) -> void: install_requested.emit(path))
+
+
+## Fills the lists from `SimBridge.catalog`, keeping the previous choices.
+func show_catalog(catalog: Dictionary, select_map: String) -> void:
+	var wanted := select_map if select_map else map_id()
+	var vehicle := vehicle_id()
+	_maps = catalog.maps
+	map_option.clear()
+	for map: Dictionary in _maps:
+		var title: String = MAP_NAMES.get(map.id, map.id)
+		if map.included:
+			title += " (incluido)"
+		if map.error:
+			title += " (dañado)"
+		map_option.add_item(title)
+		var index := map_option.item_count - 1
+		map_option.set_item_disabled(index, not map.error.is_empty())
+		if map.id == wanted and map.error.is_empty():
+			map_option.select(index)
+	vehicle_option.clear()
+	for id: String in catalog.vehicles:
+		vehicle_option.add_item(VEHICLE_NAMES.get(id, id))
+		vehicle_option.set_item_metadata(vehicle_option.item_count - 1, id)
+		if id == vehicle:
+			vehicle_option.select(vehicle_option.item_count - 1)
+	_show_spawn_points()
+	show_status("", false)
+
+
+func show_status(message: String, is_error: bool) -> void:
+	_status.text = message
+	_status.modulate = Color(1.0, 0.5, 0.45) if is_error else Color(0.7, 0.95, 0.7)
+
+
+func status() -> String:
+	return _status.text
+
+
+func take_focus() -> void:
+	if is_inside_tree():
+		drive_button.grab_focus.call_deferred()
+
+
+func map_ids() -> Array:
+	return _maps.map(func(map: Dictionary) -> String: return map.id)
+
+
+func map_id() -> String:
+	var index := map_option.selected
+	return _maps[index].id if index >= 0 and index < _maps.size() else ""
+
+
+func vehicle_id() -> String:
+	var index := vehicle_option.selected
+	return vehicle_option.get_item_metadata(index) if index >= 0 else ""
+
+
+func spawn_point() -> String:
+	var index := spawn_option.selected
+	return spawn_option.get_item_text(index) if index >= 0 else ""
+
+
+func _show_spawn_points() -> void:
+	spawn_option.clear()
+	var index := map_option.selected
+	if index >= 0 and index < _maps.size():
+		for point: String in _maps[index].spawn_points:
+			spawn_option.add_item(point)
+	drive_button.disabled = spawn_option.item_count == 0
+
+
+func _request_drive() -> void:
+	drive_requested.emit(map_id(), vehicle_id(), spawn_point())
+
+
+func _label(text: String, size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", size)
+	return label

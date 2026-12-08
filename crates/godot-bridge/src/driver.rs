@@ -6,8 +6,9 @@
 
 use serde_json::{Value, json};
 use sim_api::{
-    AdvanceSimulation, Api, BoxObstacle, ControlVehicle, EntityId, Event, FileAccess, Limits,
-    Request, Response, SessionRef, WorldSnapshot, vehicle_spec,
+    AdvanceSimulation, Api, BoxObstacle, ControlVehicle, DEFAULT_VEHICLE, EntityId, Event,
+    FileAccess, GetRoadSurface, Limits, MapStore, NoArguments, PackageFile, Request, Response,
+    SessionRef, SurfacePatch, VehicleSpec, WorldSnapshot, vehicle,
 };
 
 use crate::frame::sim_to_godot;
@@ -36,9 +37,42 @@ pub struct DrawnBox {
     pub yaw: f64,
 }
 
+/// The road triangles of one surface kind, in the Godot frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnSurface {
+    /// The name of the kind in the application contract.
+    pub kind: String,
+    /// Three per triangle, wound as Godot draws a front face.
+    pub vertices: Vec<[f64; 3]>,
+    /// One per vertex.
+    pub normals: Vec<[f64; 3]>,
+}
+
+/// A map the menu can offer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapChoice {
+    pub id: String,
+    pub included: bool,
+    pub spawn_points: Vec<String>,
+    /// Why it cannot be used.
+    pub error: Option<String>,
+}
+
+/// What the player can choose from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Catalog {
+    pub maps: Vec<MapChoice>,
+    /// Vehicle ids, the default first.
+    pub vehicles: Vec<String>,
+}
+
 /// What does not change while a world runs, in the Godot frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stage {
+    /// The road surface that physics collides with; empty without a map.
+    pub road: Vec<DrawnSurface>,
+    /// Height of the flat ground of the simulation.
+    pub ground_height: f64,
     pub obstacles: Vec<DrawnBox>,
     pub chassis_size: [f64; 3],
     /// Resting wheel centres relative to the chassis: two front, then two rear.
@@ -71,6 +105,7 @@ pub struct Frame {
 
 pub struct Driver {
     api: Api,
+    maps: MapStore,
     world: Option<World>,
 }
 
@@ -78,6 +113,8 @@ pub struct Driver {
 struct World {
     session_id: String,
     player: EntityId,
+    /// Of the chosen vehicle.
+    spec: VehicleSpec,
     /// Render time not yet turned into ticks, in seconds.
     pending: f64,
     /// The snapshots one tick apart that frames are drawn between.
@@ -88,9 +125,70 @@ struct World {
 
 impl Driver {
     pub fn new(files: FileAccess) -> Self {
+        let maps = MapStore::from_environment();
         Self {
-            api: Api::new(Limits::default(), files),
+            api: Api::new(Limits::default(), files).with_map_store(maps.clone()),
+            maps,
             world: None,
+        }
+    }
+
+    /// Replaces where map packages are installed.
+    #[must_use]
+    pub fn with_map_store(mut self, maps: MapStore) -> Self {
+        self.api = self.api.with_map_store(maps.clone());
+        self.maps = maps;
+        self
+    }
+
+    pub fn catalog(&mut self) -> Result<Catalog, String> {
+        let Response::ListMaps(list) = self.execute(Request::ListMaps(NoArguments {}))? else {
+            return Err(unexpected());
+        };
+        let Response::ListVehicles(vehicles) =
+            self.execute(Request::ListVehicles(NoArguments {}))?
+        else {
+            return Err(unexpected());
+        };
+        Ok(Catalog {
+            maps: list
+                .maps
+                .into_iter()
+                .map(|map| MapChoice {
+                    id: map.id,
+                    included: map.included,
+                    spawn_points: map.spawn_points,
+                    error: map.error,
+                })
+                .collect(),
+            vehicles: vehicles
+                .vehicles
+                .iter()
+                .map(|vehicle| vehicle.id.to_string())
+                .collect(),
+        })
+    }
+
+    /// Installs a package file that the player picked, and returns its id. The
+    /// choice is the user's own, so this one request may name any file; other
+    /// requests keep the file access of the driver.
+    pub fn install_map(&mut self, path: &str) -> Result<String, String> {
+        let mut api =
+            Api::new(Limits::default(), FileAccess::Unrestricted).with_map_store(self.maps.clone());
+        let request = Request::InstallMapPackage(PackageFile {
+            path: path.to_string(),
+        });
+        match api.execute(request).map_err(|error| error.to_string())? {
+            Response::InstallMapPackage(installed) => Ok(installed.id),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Ends the running world, if any.
+    pub fn stop(&mut self) -> Result<(), String> {
+        match self.world.take() {
+            Some(world) => self.destroy(world.session_id),
+            None => Ok(()),
         }
     }
 
@@ -112,26 +210,30 @@ impl Driver {
         let Request::CreateWorld(create) = parse("create_world", arguments)? else {
             return Err(unexpected());
         };
-        let stage = stage(&create.obstacles);
+        let spec = vehicle(create.vehicle.as_deref().unwrap_or(DEFAULT_VEHICLE))
+            .map_err(|error| error.to_string())?;
+        let obstacles = create.obstacles.clone();
 
-        if let Some(old) = self.world.take() {
-            self.destroy(old.session_id)?;
-        }
+        self.stop()?;
         let Response::CreateWorld(created) = self.execute(Request::CreateWorld(create))? else {
             return Err(unexpected());
         };
         let session_id = created.session_id.clone();
-        match self.populate(&session_id, spawn) {
-            Ok((player, snapshot)) => {
+        let prepared = self
+            .road(&session_id)
+            .and_then(|road| Ok((road, self.populate(&session_id, spawn)?)));
+        match prepared {
+            Ok(((road, ground_height), (player, snapshot))) => {
                 self.world = Some(World {
                     session_id,
                     player,
+                    spec,
                     pending: 0.0,
                     previous: snapshot.clone(),
                     current: snapshot,
                     collisions: 0,
                 });
-                Ok(stage)
+                Ok(stage(&spec, &obstacles, road, ground_height))
             }
             Err(error) => {
                 self.destroy(session_id)?;
@@ -154,6 +256,28 @@ impl Driver {
     pub fn snapshot(&self) -> Result<&WorldSnapshot, String> {
         let world = self.world.as_ref().ok_or_else(not_started)?;
         Ok(&world.current)
+    }
+
+    /// The whole road surface of a world, by kind, and the ground height.
+    fn road(&mut self, session_id: &str) -> Result<(Vec<DrawnSurface>, f64), String> {
+        let mut surfaces: Vec<DrawnSurface> = Vec::new();
+        let mut from_patch = 0;
+        loop {
+            let request = Request::GetRoadSurface(GetRoadSurface {
+                session_id: session_id.to_string(),
+                from_patch,
+            });
+            let Response::GetRoadSurface(page) = self.execute(request)? else {
+                return Err(unexpected());
+            };
+            for patch in &page.patches {
+                draw_patch(patch, &mut surfaces);
+            }
+            match page.next_patch {
+                Some(next) => from_patch = next,
+                None => return Ok((surfaces, page.ground_z)),
+            }
+        }
     }
 
     fn run(&mut self, world: &mut World, delta: f64, controls: Controls) -> Result<(), String> {
@@ -251,13 +375,52 @@ fn unexpected() -> String {
     "the application layer answered with another operation".into()
 }
 
-fn stage(obstacles: &[BoxObstacle]) -> Stage {
-    let spec = vehicle_spec();
+/// Appends the triangles of `patch` to the surface of their kind.
+fn draw_patch(patch: &SurfacePatch, surfaces: &mut Vec<DrawnSurface>) {
+    for (triangle, kind) in patch.triangles.iter().zip(&patch.kinds) {
+        let kind = serde_json::to_value(kind)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| "other".to_string());
+        let index = surfaces.iter().position(|s| s.kind == kind);
+        let index = index.unwrap_or_else(|| {
+            surfaces.push(DrawnSurface {
+                kind,
+                vertices: Vec::new(),
+                normals: Vec::new(),
+            });
+            surfaces.len() - 1
+        });
+        let [a, b, c] = triangle.map(|i| sim_to_godot(patch.vertices[i as usize]));
+        let edge = |to: [f64; 3]| [to[0] - a[0], to[1] - a[1], to[2] - a[2]];
+        let (u, v) = (edge(b), edge(c));
+        let normal = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let length = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
+        let surface = &mut surfaces[index];
+        // The core winds counter-clockwise seen from above; Godot's front face
+        // is clockwise.
+        surface.vertices.extend([a, c, b]);
+        surface.normals.extend([normal.map(|n| n / length); 3]);
+    }
+}
+
+fn stage(
+    spec: &VehicleSpec,
+    obstacles: &[BoxObstacle],
+    road: Vec<DrawnSurface>,
+    ground_height: f64,
+) -> Stage {
     // Edge lengths are magnitudes: the rotation only reorders the axes.
     let size = |half: [f64; 3]| sim_to_godot(half).map(|v| 2.0 * v.abs());
     let (front, left) = (spec.wheelbase / 2.0, spec.track / 2.0);
     let height = spec.wheel_radius - spec.rest_height();
     Stage {
+        road,
+        ground_height,
         obstacles: obstacles
             .iter()
             .map(|o| DrawnBox {
@@ -281,7 +444,7 @@ fn stage(obstacles: &[BoxObstacle]) -> Stage {
 fn draw(world: &World) -> Frame {
     let timestep = world.current.timestep.seconds();
     let alpha = (world.pending / timestep).clamp(0.0, 1.0);
-    let max_steer = vehicle_spec().max_steer_angle;
+    let max_steer = world.spec.max_steer_angle;
     let actors = world
         .current
         .entities
@@ -311,6 +474,8 @@ fn draw(world: &World) -> Frame {
 
 #[cfg(test)]
 mod tests {
+    use sim_api::MapStore;
+
     use super::*;
 
     const DT: f64 = 1.0 / 60.0;
@@ -475,5 +640,101 @@ mod tests {
         assert!(driver.start(r#"{"seed": 1}"#).is_err());
         let reply = driver.request(r#"{"op": "nope"}"#);
         assert!(reply.contains("unknown_operation"), "{reply}");
+    }
+
+    fn circuit(vehicle: &str) -> String {
+        json!({"seed": 1, "map": {"package": "carsym-circuit"}, "vehicle": vehicle,
+               "spawn": {"spawn_point": "salida"}})
+        .to_string()
+    }
+
+    fn drivable() -> Driver {
+        Driver::new(FileAccess::Disabled).with_map_store(MapStore::unavailable())
+    }
+
+    #[test]
+    fn the_road_to_draw_is_every_triangle_of_the_core_facing_up() {
+        let mut driver = drivable();
+        let stage = driver.start(&circuit("sedan")).unwrap();
+        let triangles: usize = stage.road.iter().map(|r| r.vertices.len() / 3).sum();
+        let reply: Value = serde_json::from_str(
+            &driver.request(r#"{"op": "get_road_surface", "session_id": "s-1"}"#),
+        )
+        .unwrap();
+        assert_eq!(reply["result"]["triangles_total"], triangles);
+        let kinds: Vec<&str> = stage.road.iter().map(|r| r.kind.as_str()).collect();
+        for kind in ["driving", "junction", "parking", "shoulder", "sidewalk"] {
+            assert!(kinds.contains(&kind), "{kinds:?}");
+        }
+        for surface in &stage.road {
+            assert_eq!(surface.normals.len(), surface.vertices.len());
+            for (corners, normal) in surface.vertices.chunks_exact(3).zip(&surface.normals) {
+                // Godot draws the side from which a triangle winds clockwise:
+                // seen from above (+Y), looking down on the X-Z plane.
+                let [a, b, c] = [corners[0], corners[1], corners[2]];
+                let up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+                assert!(up < 0.0 && normal[1] > 0.9, "{corners:?} {normal:?}");
+            }
+        }
+        assert!(
+            (stage.ground_height - -0.11).abs() < 0.02,
+            "{}",
+            stage.ground_height
+        );
+    }
+
+    #[test]
+    fn the_stage_has_the_size_of_the_chosen_vehicle() {
+        for id in ["sedan", "compact", "van"] {
+            let stage = drivable().start(&circuit(id)).unwrap();
+            let spec = sim_api::vehicle(id).unwrap();
+            assert_eq!(stage.chassis_size[0], 2.0 * spec.chassis_half_extents[0]);
+            assert_eq!(stage.wheel_radius, spec.wheel_radius);
+        }
+    }
+
+    #[test]
+    fn the_catalogue_is_what_the_core_lists() {
+        let catalog = drivable().catalog().unwrap();
+        assert_eq!(catalog.maps[0].id, "carsym-circuit");
+        assert_eq!(catalog.maps[0].spawn_points[0], "salida");
+        assert_eq!(catalog.vehicles, ["sedan", "compact", "van"]);
+    }
+
+    #[test]
+    fn a_local_package_is_installed_and_driven() {
+        let scratch = std::env::temp_dir().join(format!("carsym-bridge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let fixtures = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/packages/hill"
+        );
+        let package = scratch.join("hill.carsymmap");
+        let packed = Api::new(Limits::default(), FileAccess::Unrestricted)
+            .execute(
+                Request::parse(
+                    "create_map_package",
+                    json!({"source": fixtures, "output": package}),
+                )
+                .unwrap(),
+            )
+            .is_ok();
+        assert!(packed);
+
+        // Files stay closed to requests; installing is the user's own choice.
+        let mut driver =
+            Driver::new(FileAccess::Disabled).with_map_store(MapStore::new(&scratch.join("data")));
+        let installed = driver.install_map(package.to_str().unwrap()).unwrap();
+        assert_eq!(installed, "hill-junction");
+        assert_eq!(driver.catalog().unwrap().maps.len(), 2);
+        let world = json!({"seed": 1, "map": {"package": installed},
+                           "spawn": {"spawn_point": "salida"}});
+        driver.start(&world.to_string()).unwrap();
+        assert!(driver.install_map("/nowhere.carsymmap").is_err());
+        driver.stop().unwrap();
+        assert!(driver.snapshot().is_err());
+        assert!(driver.frame(DT, pedal(0.0)).is_err());
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 }

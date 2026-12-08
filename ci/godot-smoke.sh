@@ -7,7 +7,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 godot=${GODOT:-godot}
 project=apps/godot-project
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf "$log" "$scratch"' EXIT
 
 ci/build-godot-bridge.sh debug linux
 
@@ -22,6 +23,11 @@ run() {
     exit 1
   fi
 }
+
+# The tests install maps, but never into the user's own directory.
+export CARSYM_DATA_DIR=$scratch/data
+export SMOKE_PACKAGE=$scratch/hill.carsymmap
+cargo run --quiet --locked -p simctl -- map pack tests/fixtures/packages/hill "$SMOKE_PACKAGE"
 
 # A fresh checkout has no .godot/, which is where extensions are registered.
 run --import

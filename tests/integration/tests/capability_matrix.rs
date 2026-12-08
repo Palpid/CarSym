@@ -118,6 +118,10 @@ const GUI: &[(&str, &str)] = &[
     ("control_vehicle", "ControlVehicle"),
     ("advance_simulation", "AdvanceSimulation"),
     ("get_world_snapshot", "GetWorldSnapshot"),
+    ("get_road_surface", "GetRoadSurface"),
+    ("list_maps", "ListMaps"),
+    ("list_vehicles", "ListVehicles"),
+    ("install_map_package", "InstallMapPackage"),
 ];
 
 /// Checks [`GUI`] against the code of the bridge. Skipped when it was deleted

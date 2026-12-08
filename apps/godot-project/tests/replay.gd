@@ -3,9 +3,9 @@ extends SceneTree
 ##
 ##   ... --script res://tests/replay.gd -- requests <files root> <requests> <out>
 ##     answers every JSON request line, one reply line each.
-##   ... --script res://tests/replay.gd -- frames <frame count> <out>
-##     drives res://world.json at full throttle through the render-loop path and
-##     writes the final authoritative snapshot.
+##   ... --script res://tests/replay.gd -- frames <frame count> <world> <out>
+##     drives the world described in the file `world` at full throttle through
+##     the render-loop path and writes the final authoritative snapshot.
 
 const DT := 1.0 / 60.0
 
@@ -23,13 +23,13 @@ func _run(args: PackedStringArray) -> bool:
 		for line in FileAccess.get_file_as_string(args[2]).split("\n", false):
 			replies.append(bridge.request(line))
 		return _write(args[3], "\n".join(replies))
-	if args.size() == 3 and args[0] == "frames":
-		if not bridge.start(FileAccess.get_file_as_string("res://world.json")).ok:
+	if args.size() == 4 and args[0] == "frames":
+		if not bridge.start(FileAccess.get_file_as_string(args[2])).ok:
 			return false
 		for i in args[1].to_int():
 			if not bridge.frame(DT, 1.0, 0.0, 0.0, 1).ok:
 				return false
-		return _write(args[2], bridge.snapshot_json())
+		return _write(args[3], bridge.snapshot_json())
 	push_error("unknown arguments: %s" % [args])
 	return false
 

@@ -1,12 +1,19 @@
 extends Node3D
 ## Presentation only. Input goes to the Rust simulation as controls, and the
-## poses it returns, already in Godot's frame, are drawn. No physics nodes.
+## road, the poses and the catalogue it returns, already in Godot's frame, are
+## drawn. No physics nodes and no road geometry of its own.
 
-const WORLD := "res://world.json"
-const CAMERA_DISTANCE := 9.0
-const CAMERA_HEIGHT := 3.5
-const ROAD_COLOR := Color(0.22, 0.23, 0.25)
-const MARK_COLOR := Color(0.85, 0.85, 0.8)
+const Menu := preload("res://menu.gd")
+const Look := preload("res://look.gd")
+const Car := preload("res://car.gd")
+
+const SEED := 1
+const CHASE_DISTANCE := 9.0
+const CHASE_HEIGHT := 3.5
+const HELP := (
+	"W/S/A/D o flechas · E marcha atrás · C cámara · R reiniciar · Esc menú\n"
+	+ "Mando: gatillos y stick · Y marcha · RB cámara · Start reiniciar · Back menú"
+)
 
 ## Action name -> [keys, gamepad button or -1, gamepad axis or -1, axis sign].
 const ACTIONS := {
@@ -16,15 +23,21 @@ const ACTIONS := {
 	"steer_right": [[KEY_D, KEY_RIGHT], -1, JOY_AXIS_LEFT_X, 1.0],
 	"toggle_reverse": [[KEY_E], JOY_BUTTON_Y, -1, 0.0],
 	"reset": [[KEY_R], JOY_BUTTON_START, -1, 0.0],
+	"camera": [[KEY_C], JOY_BUTTON_RIGHT_SHOULDER, -1, 0.0],
+	"menu": [[KEY_ESCAPE], JOY_BUTTON_BACK, -1, 0.0],
 }
 
 var bridge := SimBridge.new()
 var gear := 1
+var menu: Menu
 
+## What `SimBridge.start` was last asked for; empty before the first drive.
+var _world := {}
 var _stage_root: Node3D
-var _car: Node3D
-var _front_wheels: Array[Node3D] = []
+var _road: MeshInstance3D
+var _car: Car
 var _camera: Camera3D
+var _interior := false
 var _hud: Label
 ## Set by a failure; only a reset clears it.
 var _failed := false
@@ -32,13 +45,35 @@ var _failed := false
 
 func _ready() -> void:
 	_register_actions()
-	_build_environment()
-	reset()
+	Look.build_sky(self)
+
+	_camera = Camera3D.new()
+	_camera.near = 0.2
+	_camera.far = 1500.0
+	add_child(_camera)
+
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_hud = Look.hud_label()
+	layer.add_child(_hud)
+	menu = Menu.new()
+	layer.add_child(menu)
+	menu.drive_requested.connect(start_drive)
+	menu.install_requested.connect(install_map)
+	menu.quit_requested.connect(func() -> void: get_tree().quit())
+	open_menu()
 
 
 func _process(delta: float) -> void:
+	if menu.visible:
+		return
+	if Input.is_action_just_pressed("menu"):
+		open_menu()
+		return
 	if Input.is_action_just_pressed("reset"):
 		reset()
+	if Input.is_action_just_pressed("camera"):
+		toggle_camera()
 	if _failed:
 		return
 	if Input.is_action_just_pressed("toggle_reverse"):
@@ -52,16 +87,52 @@ func _process(delta: float) -> void:
 	)
 
 
-## Starts the world described in WORLD from scratch.
-func reset() -> void:
-	var stage := bridge.start(FileAccess.get_file_as_string(WORLD))
+## Shows the menu with what the core offers; any running world ends.
+func open_menu() -> void:
+	bridge.stop()
+	_clear_stage()
+	_hud.visible = false
+	_refresh_catalog("")
+	menu.visible = true
+	menu.take_focus()
+
+
+func install_map(path: String) -> bool:
+	var installed := bridge.install_map(path)
+	if not installed.ok:
+		menu.show_status("No se pudo instalar: " + installed.error, true)
+		return false
+	_refresh_catalog(installed.id)
+	menu.show_status("Mapa instalado: " + installed.id, false)
+	return true
+
+
+func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> bool:
+	_world = {
+		"seed": SEED,
+		"map": {"package": map_id},
+		"vehicle": vehicle_id,
+		"spawn": {"spawn_point": spawn_point},
+	}
+	if not reset():
+		menu.show_status("No se pudo cargar el mapa: " + _hud.text, true)
+		return false
+	menu.visible = false
+	_hud.visible = true
+	return true
+
+
+## Starts the chosen world again from scratch.
+func reset() -> bool:
+	var stage := bridge.start(JSON.stringify(_world))
 	if not stage.ok:
 		_fail(stage.error)
-		return
+		return false
 	gear = 1
 	_failed = false
 	_build_stage(stage)
 	drive(0.0, 0.0, 0.0, 0.0)
+	return true
 
 
 ## Advances by one render frame and draws the result.
@@ -73,24 +144,42 @@ func drive(delta: float, throttle: float, brake: float, steer: float) -> Diction
 	for actor: Dictionary in frame.actors:
 		if actor.id != frame.player_id:
 			continue
-		_car.position = actor.position
-		_car.quaternion = actor.rotation
-		for wheel in _front_wheels:
-			wheel.rotation.y = actor.steer_angle
-		_hud.text = "%d km/h   %s   collisions %d\nW/S/A/D or arrows, E reverse, R reset" % [
-			roundi(actor.speed * 3.6), "D" if gear > 0 else "R", frame.collisions
+		_car.show_state(actor)
+		_hud.text = "%d km/h   Marcha %s   Choques %d\n%s" % [
+			roundi(actor.speed * 3.6), "D" if gear > 0 else "R", frame.collisions, HELP
 		]
 	# A frame that takes no time, as after a reset, snaps the camera into place.
 	_place_camera(1.0 - exp(-6.0 * delta) if delta > 0.0 else 1.0)
 	return frame
 
 
+func toggle_camera() -> void:
+	_interior = not _interior
+	_apply_camera()
+
+
+func camera_mode() -> String:
+	return "interior" if _interior else "exterior"
+
+
 func car() -> Node3D:
 	return _car
 
 
+func road() -> MeshInstance3D:
+	return _road
+
+
 func hud_text() -> String:
 	return _hud.text
+
+
+func _refresh_catalog(select: String) -> void:
+	var catalog := bridge.catalog()
+	if not catalog.ok:
+		menu.show_status(catalog.error, true)
+		return
+	menu.show_catalog(catalog, select)
 
 
 func _fail(message: String) -> void:
@@ -100,9 +189,17 @@ func _fail(message: String) -> void:
 
 
 func _place_camera(weight: float) -> void:
-	var behind := _car.position - _car.basis.x * CAMERA_DISTANCE + Vector3.UP * CAMERA_HEIGHT
+	var behind := _car.position - _car.basis.x * CHASE_DISTANCE + Vector3.UP * CHASE_HEIGHT
 	_camera.position = _camera.position.lerp(behind, weight)
 	_camera.look_at(_car.position + Vector3.UP * 0.5)
+
+
+func _apply_camera() -> void:
+	if _car == null:
+		return
+	_car.set_interior(_interior)
+	if not _interior:
+		_camera.make_current()
 
 
 func _register_actions() -> void:
@@ -128,92 +225,31 @@ func _register_actions() -> void:
 			InputMap.action_add_event(action, motion)
 
 
-func _build_environment() -> void:
-	var sky := Environment.new()
-	sky.background_mode = Environment.BG_COLOR
-	sky.background_color = Color(0.55, 0.7, 0.85)
-	sky.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	sky.ambient_light_color = Color.WHITE
-	sky.ambient_light_energy = 0.4
-	var environment := WorldEnvironment.new()
-	environment.environment = sky
-	add_child(environment)
-
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50.0, -30.0, 0.0)
-	add_child(sun)
-
-	var ground := PlaneMesh.new()
-	ground.size = Vector2(2000.0, 2000.0)
-	_add_mesh(self, ground, ROAD_COLOR, Vector3.ZERO)
-	# Painted marks, so that motion is visible on the flat ground.
-	var mark := BoxMesh.new()
-	mark.size = Vector3(3.0, 0.01, 0.15)
-	for step in range(-20, 41):
-		for side: float in [-4.0, 4.0]:
-			_add_mesh(self, mark, MARK_COLOR, Vector3(step * 8.0, 0.005, side))
-
-	_camera = Camera3D.new()
-	_camera.far = 1500.0
-	add_child(_camera)
-
-	var layer := CanvasLayer.new()
-	_hud = Label.new()
-	_hud.position = Vector2(16.0, 12.0)
-	_hud.add_theme_font_size_override("font_size", 24)
-	layer.add_child(_hud)
-	add_child(layer)
-
-
-## Builds what the simulation says exists: obstacles and the car's dimensions.
-func _build_stage(stage: Dictionary) -> void:
+func _clear_stage() -> void:
 	if _stage_root:
 		_stage_root.free()
+	_stage_root = null
+	_road = null
+	_car = null
+
+
+## Builds what the simulation says exists: road, ground, obstacles and the car.
+func _build_stage(stage: Dictionary) -> void:
+	_clear_stage()
 	_stage_root = Node3D.new()
 	add_child(_stage_root)
-	_front_wheels.clear()
+
+	_road = Look.road_mesh(stage.road)
+	_stage_root.add_child(_road)
+	_stage_root.add_child(Look.ground(stage.ground_height))
 
 	for obstacle: Dictionary in stage.obstacles:
 		var box := BoxMesh.new()
 		box.size = obstacle.size
-		var node := _add_mesh(_stage_root, box, Color(0.85, 0.45, 0.15), obstacle.position)
+		var node := Look.add_mesh(_stage_root, box, Color(0.85, 0.45, 0.15), obstacle.position)
 		node.rotation.y = obstacle.yaw
 
-	_car = Node3D.new()
+	_car = Car.new()
 	_stage_root.add_child(_car)
-	var size: Vector3 = stage.chassis_size
-	var chassis := BoxMesh.new()
-	chassis.size = size
-	_add_mesh(_car, chassis, Color(0.8, 0.1, 0.1), Vector3.ZERO)
-	# Cosmetic cabin, so that front and rear can be told apart.
-	var cabin := BoxMesh.new()
-	cabin.size = Vector3(size.x * 0.45, size.y * 0.6, size.z * 0.9)
-	_add_mesh(
-		_car, cabin, Color(0.15, 0.2, 0.3),
-		Vector3(-size.x * 0.1, (size.y + cabin.size.y) / 2.0, 0.0)
-	)
-
-	var tyre := CylinderMesh.new()
-	tyre.top_radius = stage.wheel_radius
-	tyre.bottom_radius = stage.wheel_radius
-	tyre.height = 0.3
-	var positions: PackedVector3Array = stage.wheel_positions
-	for index in positions.size():
-		var wheel := Node3D.new()
-		wheel.position = positions[index]
-		_car.add_child(wheel)
-		var mesh := _add_mesh(wheel, tyre, Color(0.05, 0.05, 0.05), Vector3.ZERO)
-		mesh.rotation.x = PI / 2.0
-		if index < 2:
-			_front_wheels.append(wheel)
-
-
-func _add_mesh(parent: Node3D, mesh: Mesh, color: Color, at: Vector3) -> MeshInstance3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
-	instance.material_override = material
-	instance.position = at
-	parent.add_child(instance)
-	return instance
+	_car.build(stage)
+	_apply_camera()

@@ -158,15 +158,18 @@ fn godot_requests_and_scenarios_match_the_api() {
     );
 }
 
-/// The path the game uses: one render frame per tick, holding the throttle.
+/// The path the game uses on the included map: one render frame per tick,
+/// holding the throttle.
 #[test]
 #[ignore = "needs Godot and the built extension: ci/godot-smoke.sh"]
 fn the_godot_render_loop_matches_the_api() {
-    let world = std::fs::read_to_string(workspace().join("apps/godot-project/world.json")).unwrap();
-    let mut world: Value = serde_json::from_str(&world).unwrap();
+    let mut world = json!({"seed": 1, "map": {"package": "carsym-circuit"}, "vehicle": "sedan",
+                           "spawn": {"spawn_point": "salida"}});
+    let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("frames-world.json");
+    std::fs::write(&file, world.to_string()).unwrap();
     let spawn = world.as_object_mut().unwrap().remove("spawn").unwrap();
-    // Long enough to include the crash into the obstacle.
-    let ticks = 420;
+    // Long enough to cross the junction.
+    let ticks = 600;
     let steps = [
         ("create_world", world),
         ("spawn_actor", json!({"session_id": "s-1", "at": spawn})),
@@ -182,10 +185,13 @@ fn the_godot_render_loop_matches_the_api() {
     ];
     let api = snapshot_of(&through_the_api(&steps));
 
-    let written = godot("frames.json", &["frames", &ticks.to_string()]);
+    let written = godot(
+        "frames.json",
+        &["frames", &ticks.to_string(), file.to_str().unwrap()],
+    );
     let snapshot: Value = serde_json::from_str(&written).unwrap();
     assert!(
-        snapshot["entities"][0]["pose"]["x"].as_f64().unwrap() > 20.0,
+        snapshot["entities"][0]["pose"]["x"].as_f64().unwrap() > 90.0,
         "{snapshot}"
     );
     assert_eq!(snapshot.to_string(), api);
