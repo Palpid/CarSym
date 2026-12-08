@@ -77,6 +77,7 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - Gravedad aplicada como impulso por paso: la gravedad normal de Rapier sesgaba la suspensión. Cualquier cuerpo dinámico futuro necesitará la suya.
 - Sin curva de par, marchas reales, diferencial, resistencias ni pendientes. Repetibilidad comprobada solo en esta máquina.
 - Falta Critic independiente (H0-10) y entrada de Rapier en los avisos de terceros.
+- RDD: riesgo medio, aprobada (`review-eca920c323058330`). Seguimiento: R3-001 (el límite de estabilidad ignora balanceo y cabeceo) y R3-002 (tracciones Front y All sin probar).
 
 ## Pendiente
 
