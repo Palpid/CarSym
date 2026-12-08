@@ -84,6 +84,7 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - `bash ci/check.sh`: exit 0, 120 pruebas, con `CARGO_TARGET_DIR` en tmpfs y sin info de depuración. En `target/` sobre `/desarrollo2` (disco USB) el enlazado no terminaba en 17 minutos.
 - G02 con `env -i`: `simctl` y el servidor MCP funcionan sin pantalla. G03 parcial: API, CLI y MCP dan resultados idénticos (falta Godot).
 - 14 capacidades. R3-001 y R3-002 de H0-4 corregidos; además se rechazan geometrías que oscilan en guiñada por un límite de Rapier.
+- RDD: riesgo medio, revisión omitida por el propietario. Lo cubrirá el Critic de H0-10.
 - Gaps: física solo en plano; MCP procesa en serie sin límite de peticiones en vuelo; CLI sin timeout ni cancelación; carrera comprobar/abrir en la raíz de ficheros; G05 y G11 parciales.
 
 ## Pendiente
