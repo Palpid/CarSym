@@ -9,6 +9,7 @@ mod error;
 mod event;
 mod rng;
 mod snapshot;
+mod surface;
 mod time;
 mod world;
 
@@ -20,6 +21,7 @@ pub use error::SimError;
 pub use event::Event;
 pub use rng::SimRng;
 pub use snapshot::{Control, EntitySnapshot, WorldSnapshot};
+pub use surface::{SurfaceKind, SurfaceMesh, SurfacePatch};
 pub use time::{MIN_TIMESTEP, Timestep};
 pub use world::{
     EntityId, MAX_COORDINATE, MAX_PENDING_EVENTS, MAX_QUEUED_INPUTS, World, WorldConfig,

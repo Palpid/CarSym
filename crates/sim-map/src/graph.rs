@@ -88,6 +88,10 @@ impl LaneGraph {
         Ok(Self { map, nodes })
     }
 
+    pub(crate) fn parsed(&self) -> &ParsedMap {
+        &self.map
+    }
+
     pub fn header(&self) -> &Header {
         &self.map.header
     }

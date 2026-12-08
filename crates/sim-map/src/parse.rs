@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 use roxmltree::{Document, Node, ParsingOptions};
+use sim_core::SurfaceKind;
 
 use crate::geometry::{Cubic, Geometry, MAX_TURN, Shape};
 use crate::{
@@ -60,6 +61,7 @@ pub(crate) struct Section {
 pub(crate) struct LaneData {
     /// `None` for a lane that vehicles do not drive on.
     pub drivable: Option<LaneType>,
+    pub surface: SurfaceKind,
     /// Record starts are offsets from the section start.
     pub width: Vec<Cubic>,
     pub predecessors: Vec<i32>,
@@ -406,7 +408,8 @@ fn side_lanes(
 }
 
 fn lane(node: Node, context: &str) -> Result<LaneData, MapError> {
-    let drivable = LaneType::from_attribute(text(node, "type", context)?);
+    let kind = text(node, "type", context)?;
+    let drivable = LaneType::from_attribute(kind);
     if !matches!(node.attribute("direction"), None | Some("standard")) {
         return Err(unsupported("non-standard lane direction", context));
     }
@@ -434,8 +437,18 @@ fn lane(node: Node, context: &str) -> Result<LaneData, MapError> {
             .map(|n| integer(n, "id", context))
             .collect::<Result<Vec<i32>, _>>()
     };
+    let surface = match kind {
+        _ if drivable.is_some() => SurfaceKind::Driving,
+        "shoulder" | "stop" | "border" => SurfaceKind::Shoulder,
+        "sidewalk" | "walking" => SurfaceKind::Sidewalk,
+        "biking" => SurfaceKind::Biking,
+        "parking" => SurfaceKind::Parking,
+        "median" => SurfaceKind::Median,
+        _ => SurfaceKind::Other,
+    };
     Ok(LaneData {
         drivable,
+        surface,
         width,
         predecessors: linked("predecessor")?,
         successors: linked("successor")?,
