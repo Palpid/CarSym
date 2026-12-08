@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<OpenDRIVE>
+  <header revMajor="1" revMinor="6"/>
+  <road id="1" length="10" junction="-1">
+    <planView>

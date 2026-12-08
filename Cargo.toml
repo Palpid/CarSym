@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sim-core", "tests/architecture"]
+members = ["crates/sim-core", "crates/sim-map", "tests/architecture"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,8 +10,10 @@ publish = false
 
 [workspace.dependencies]
 cargo_metadata = "0.23.1"
+roxmltree = "0.21.2"
 serde = { version = "1.0.229", features = ["derive"] }
 # `float_roundtrip` parses every f64 back to the exact bits that were written, so
 # recorded snapshots and commands can be compared for equality.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sim-core = { path = "crates/sim-core" }
 thiserror = "2.0.21"
