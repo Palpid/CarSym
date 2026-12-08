@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CarSym circuit. Original work of the CarSym project: not surveyed, exported or
+     derived from any third-party map. A closed loop of about 630 m with a chicane,
+     a climb to 8 m, and a T junction with a dead-end spur. -->
+<OpenDRIVE>
+  <header revMajor="1" revMinor="6" name="Circuito CarSym"/>
+  <road id="1" length="60" junction="-1">
+    <link><predecessor elementType="road" elementId="6" contactPoint="end"/><successor elementType="junction" elementId="100"/></link>
+    <planView>
+      <geometry s="0" x="0" y="0" hdg="0" length="60"><line/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="2" type="shoulder"><width sOffset="0" a="1" b="0" c="0" d="0"/></lane>
+          <lane id="3" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="shoulder"><width sOffset="0" a="1" b="0" c="0" d="0"/></lane>
+          <lane id="-3" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="2" length="80" junction="-1">
+    <link><predecessor elementType="junction" elementId="100"/><successor elementType="road" elementId="4" contactPoint="start"/></link>
+    <planView>
+      <geometry s="0" x="80" y="0" hdg="0" length="80"><line/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="2" type="shoulder"><width sOffset="0" a="1" b="0" c="0" d="0"/></lane>
+          <lane id="3" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="shoulder"><width sOffset="0" a="1" b="0" c="0" d="0"/></lane>
+          <lane id="-3" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="3" length="40" junction="-1">
+    <link><predecessor elementType="junction" elementId="100"/></link>
+    <planView>
+      <geometry s="0" x="70" y="10" hdg="1.570796326795" length="40"><line/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="2" type="parking"><width sOffset="0" a="2.5" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="parking"><width sOffset="0" a="2.5" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="4" length="154.247779607694" junction="-1">
+    <link><predecessor elementType="road" elementId="2" contactPoint="end"/><successor elementType="road" elementId="5" contactPoint="start"/></link>
+    <planView>
+      <geometry s="0" x="160" y="0" hdg="0" length="47.123889803847"><arc curvature="0.033333333333"/></geometry>
+      <geometry s="47.123889803847" x="190" y="30" hdg="1.570796326795" length="60"><line/></geometry>
+      <geometry s="107.123889803847" x="190" y="90" hdg="1.570796326795" length="47.123889803847"><arc curvature="0.033333333333"/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0.001008726429" d="-4.359766e-06"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="2" type="shoulder"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="shoulder"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="5" length="163.775804095728" junction="-1">
+    <link><predecessor elementType="road" elementId="4" contactPoint="end"/><successor elementType="road" elementId="6" contactPoint="start"/></link>
+    <planView>
+      <geometry s="0" x="160" y="120" hdg="3.14159265359" length="40"><line/></geometry>
+      <geometry s="40" x="120" y="120" hdg="3.14159265359" length="20.943951023932"><arc curvature="-0.025"/></geometry>
+      <geometry s="60.943951023932" x="100" y="125.358983848622" hdg="2.617993877991" length="20.943951023932"><arc curvature="0.025"/></geometry>
+      <geometry s="81.887902047864" x="80" y="130.717967697245" hdg="3.14159265359" length="20.943951023932"><arc curvature="0.025"/></geometry>
+      <geometry s="102.831853071796" x="60" y="125.358983848622" hdg="3.665191429188" length="20.943951023932"><arc curvature="-0.025"/></geometry>
+      <geometry s="123.775804095728" x="40" y="120" hdg="3.14159265359" length="40"><line/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="8" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="2" type="shoulder"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="shoulder"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="6" length="154.247779607694" junction="-1">
+    <link><predecessor elementType="road" elementId="5" contactPoint="end"/><successor elementType="road" elementId="1" contactPoint="start"/></link>
+    <planView>
+      <geometry s="0" x="0" y="120" hdg="3.14159265359" length="47.123889803847"><arc curvature="0.033333333333"/></geometry>
+      <geometry s="47.123889803847" x="-30" y="90" hdg="4.712388980385" length="60"><line/></geometry>
+      <geometry s="107.123889803847" x="-30" y="30" hdg="4.712388980385" length="47.123889803847"><arc curvature="0.033333333333"/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="8" b="0" c="-0.001008726429" d="4.359766e-06"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="2" type="shoulder"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="shoulder"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="10" length="20" junction="100">
+    <link><predecessor elementType="road" elementId="1" contactPoint="end"/><successor elementType="road" elementId="2" contactPoint="start"/></link>
+    <planView>
+      <geometry s="0" x="60" y="0" hdg="0" length="20"><line/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="shoulder"><width sOffset="0" a="1" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="11" length="15.707963267949" junction="100">
+    <link><predecessor elementType="road" elementId="1" contactPoint="end"/><successor elementType="road" elementId="3" contactPoint="start"/></link>
+    <planView>
+      <geometry s="0" x="60" y="0" hdg="0" length="15.707963267949"><arc curvature="0.1"/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="12" length="15.707963267949" junction="100">
+    <link><predecessor elementType="road" elementId="2" contactPoint="start"/><successor elementType="road" elementId="3" contactPoint="start"/></link>
+    <planView>
+      <geometry s="0" x="80" y="0" hdg="3.14159265359" length="15.707963267949"><arc curvature="-0.1"/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><link><predecessor id="-1"/><successor id="1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><link><predecessor id="1"/><successor id="-1"/></link><width sOffset="0" a="4" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <junction id="100" name="tee">
+    <connection id="0" incomingRoad="1" connectingRoad="10" contactPoint="start"><laneLink from="-1" to="-1"/></connection>
+    <connection id="1" incomingRoad="2" connectingRoad="10" contactPoint="end"><laneLink from="1" to="1"/></connection>
+    <connection id="2" incomingRoad="1" connectingRoad="11" contactPoint="start"><laneLink from="-1" to="-1"/></connection>
+    <connection id="3" incomingRoad="3" connectingRoad="11" contactPoint="end"><laneLink from="1" to="1"/></connection>
+    <connection id="4" incomingRoad="2" connectingRoad="12" contactPoint="start"><laneLink from="1" to="-1"/></connection>
+    <connection id="5" incomingRoad="3" connectingRoad="12" contactPoint="end"><laneLink from="1" to="1"/></connection>
+  </junction>
+</OpenDRIVE>

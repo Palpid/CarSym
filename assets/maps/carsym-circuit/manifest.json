@@ -1,0 +1,15 @@
+{
+  "id": "carsym-circuit",
+  "version": "1.0.0",
+  "schema_version": 1,
+  "source_commit": "none: original work, not derived from other sources",
+  "license": "LicenseRef-CarSym-Unreleased",
+  "attribution": "CarSym project",
+  "min_app_version": "0.1.0",
+  "spawn_points": [
+    { "name": "salida", "road": "1", "section": 0, "lane": -1, "s": 10.0 },
+    { "name": "recta-alta", "road": "5", "section": 0, "lane": -1, "s": 10.0 },
+    { "name": "sentido-contrario", "road": "2", "section": 0, "lane": 1, "s": 60.0 },
+    { "name": "ramal", "road": "3", "section": 0, "lane": 1, "s": 30.0 }
+  ]
+}

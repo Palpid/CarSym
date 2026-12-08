@@ -1149,6 +1149,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sim-assets"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sim-map",
+ "thiserror",
+]
+
+[[package]]
 name = "sim-core"
 version = "0.1.0"
 dependencies = [
