@@ -23,8 +23,8 @@ Directivas D01–D12 y `AGENTS.md`. Test primero cuando exista un resultado comp
 Ruta: "delegada" = un subagente escritor o explorador.
 
 - [x] H0-1 Workspace Cargo, `sim-core` (reloj fijo, IDs, semillas, comandos, snapshots) y cortafuegos de dependencias (G09). Delegada.
-- [ ] H0-2 Auditoría de CARLA 1.0: commit fijado, matriz REUSE/WRAP/PORT/…, licencias. Delegada.
-- [ ] H0-3 `sim-map`: importar un OpenDRIVE a un grafo de carriles, con fixtures. Delegada.
+- [x] H0-2 Auditoría de CARLA 1.0: commit fijado, matriz REUSE/WRAP/PORT/…, licencias. Delegada.
+- [x] H0-3 `sim-map`: importar un OpenDRIVE a un grafo de carriles, con fixtures. Delegada.
 - [ ] H0-4 `sim-physics`: prototipo de vehículo por raycast con Rapier, headless y repetible. Delegada.
 - [ ] H0-5 `sim-api` y CLI `simctl` mínima con salida JSON. Delegada.
 - [ ] H0-6 Servidor MCP mínimo por stdio sobre los mismos servicios (G05 parcial). Delegada.
@@ -57,6 +57,18 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - Límite pendiente: la cola de entradas futuras no tiene tope (G11).
 - Falta el Critic independiente que ejecute el artefacto (H0-10).
 
+### H0-2
+
+- CARLA tag `1.0` = `3ea166118d2c3c094b13b15c5b7a66a9a279998d` (verificado con `git ls-remote`). Informes: `docs/CARLA_REUSE_MATRIX.md`, `docs/CARLA_LICENSES.md`.
+- Auditoría estática: no se compiló ni ejecutó CARLA. Arte sin permiso de redistribución verificado.
+- H0-9 en riesgo: exportar `.uasset` requiere el editor de Unreal.
+
+### H0-3 (430d486, db4d648)
+
+- `bash ci/check.sh`: exit 0 (firewall 6, sim-core 17, sim-map 28). R3-001..004 y R2-001..002 corregidos.
+- Sin probar con mapas reales o de CARLA. Solo carriles `driving`; `poly3`/`paramPoly3` se rechazan.
+- Falta Critic independiente (H0-10) y entrada de roxmltree en los avisos de terceros.
+
 ## Pendiente
 
 - Espejo en Engram (`odd/h0-viability/tasks`): pendiente; el hook `engram hook claude-pre-tool-use` impide guardar en auto mode.
@@ -64,4 +76,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-Cerrar H0-2 y lanzar H0-3 (incluye corregir R3-001 y R3-002).
+Revisión de H0-3 y lanzar H0-4 (física Rapier).
