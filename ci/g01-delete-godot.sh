@@ -9,10 +9,12 @@ trap 'rm -rf "$copy"' EXIT
 
 tree=$copy/repo
 mkdir -p "$tree" "$copy/shim"
+# The files get the current time: with a target directory that is kept, cargo must
+# rebuild the workspace rather than reuse binaries that point at an older copy.
 git ls-files -z --cached --others --exclude-standard -- \
   Cargo.toml Cargo.lock rust-toolchain.toml apps crates tests docs ci |
   tar --null --files-from=- --create --file=- |
-  tar --extract --file=- --directory="$tree"
+  tar --extract --touch --file=- --directory="$tree"
 
 cd "$tree"
 rm -rf crates/godot-bridge apps/godot-project

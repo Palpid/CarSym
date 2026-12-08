@@ -20,6 +20,8 @@ const LIMITATIONS: &[&str] = &[
     "No traffic, traffic lights, sensors, weather, replay or benchmarks.",
     "Repeatability is only claimed for the same build on the same platform.",
     "Sessions live in the memory of one process; a request runs while no other does.",
+    "A request stops with deadline_exceeded once its time is up; a step is never interrupted.",
+    "Collisions between vehicles are tested up to 300 m/s of closing speed at steps of 1/60 and 1/30 s.",
 ];
 
 /// The sessions of one process and the rules that apply to them.

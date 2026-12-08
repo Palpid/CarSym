@@ -14,6 +14,7 @@ Dependencias directas de ejecución del producto actual (`sim-core`, `sim-map`, 
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | sim-api, simctl, sim-mcp-server, godot-bridge | https://github.com/serde-rs/json |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | sim-api, sim-core, sim-map, sim-physics | https://github.com/dtolnay/thiserror |
 | tokio | 1.54.1 | MIT | sim-mcp-server | https://github.com/tokio-rs/tokio |
+| tokio-util | 0.7.20 | MIT | sim-mcp-server | https://github.com/tokio-rs/tokio |
 
 ## Interfaz gráfica
 

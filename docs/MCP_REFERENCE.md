@@ -40,6 +40,7 @@ La salida estándar solo contiene mensajes del protocolo; los diagnósticos van 
 | `inspect_actor` | no | Estado de un vehículo |
 | `control_vehicle` | sí | Acelerador, freno, dirección y marcha |
 | `advance_simulation` | sí | Avanza un número de ticks y devuelve los eventos |
+| `get_events` | no | Pagina el historial de eventos e indica los descartados |
 | `get_world_snapshot` | no | Estado observable completo |
 | `run_scenario` | no | Ejecuta un escenario en un mundo temporal |
 
@@ -49,15 +50,19 @@ Flujo habitual: `get_capabilities`, `create_world`, `spawn_actor`, `control_vehi
 
 ## Errores
 
-- Un rechazo de la aplicación llega como resultado de herramienta con `isError: true` y, en el texto, un objeto `{"code","message","hint"}`. Los códigos son estables dentro de la versión 1 de la API (tabla en `docs/CLI_REFERENCE.md`).
-- Una herramienta inexistente produce un error JSON-RPC `-32602`.
+- Un rechazo de la aplicación llega como resultado de herramienta con `isError: true` y, en el texto, un objeto `{"code","message","hint"}`; `deadline_exceeded` añade `completed_ticks`. Los códigos son estables dentro de la versión 1 de la API (tabla en `docs/CLI_REFERENCE.md`).
+- Una herramienta inexistente, o `arguments` que no es un objeto, produce un error JSON-RPC `-32602`.
+- Una línea que no es JSON se ignora sin respuesta. Es una decisión del SDK `rmcp` (evita bucles de errores) que su API de transporte no permite cambiar sin reemplazar el transporte. JSON válido con forma incorrecta recibe `-32600`.
+- Las claves repetidas dentro de un mensaje MCP las resuelve el SDK quedándose con una; solo `simctl session` las rechaza.
 - Una línea que supera el máximo se descarta sin cargarla en memoria y se responde con `-32600` cuando se puede recuperar su `id`; la conexión sigue abierta.
 
 ## Sesiones, concurrencia y cancelación
 
 - Cada sesión tiene un identificador (`s-1`, `s-2`, …) que no se reutiliza. Un mundo no puede afectar a otro.
 - Las sesiones viven en el proceso del servidor y desaparecen al cerrar la conexión.
-- Las peticiones se ejecutan de una en una sobre el estado compartido, incluso si pertenecen a sesiones distintas. El orden entre peticiones enviadas sin esperar respuesta no está garantizado.
+- Las llamadas a herramientas se ejecutan de una en una, en el orden de llegada, incluso si pertenecen a sesiones distintas.
+- Pueden esperar hasta 32 llamadas mientras se ejecuta otra; las que no caben se rechazan con `limit_exceeded`. Una llamada cancelada que aún esperaba no se ejecuta, pero ocupa su sitio hasta que le llega el turno.
+- Cada petición puede simular durante 60 s como máximo. Una cola llena de peticiones largas puede ocupar el servidor más de 30 minutos si no se cancelan.
 - `notifications/cancelled` detiene `advance_simulation` y `run_scenario` antes del siguiente tick. En `advance_simulation` los ticks ya completados se conservan.
 
 ## Seguridad
@@ -66,7 +71,7 @@ Flujo habitual: `get_capabilities`, `create_world`, `spawn_actor`, `control_vehi
 - Con `--root`, se rechazan las rutas absolutas, las que salen del directorio con `..`, los enlaces simbólicos que apuntan fuera y todo lo que no sea un archivo normal. Los mensajes de error no revelan la ruta real del directorio.
 - La comprobación de la ruta y la apertura del archivo son dos pasos: no protege frente a un proceso local que pueda escribir dentro del directorio raíz y sustituya enlaces entre ambos. El directorio raíz debe ser de confianza.
 - Los límites de recursos son los de `docs/CLI_REFERENCE.md` y los informa `get_capabilities`.
-- El número de peticiones pendientes de respuesta no está limitado: un cliente que envíe muchas sin esperar hace crecer la memoria del servidor.
+- La cola de herramientas está limitada; las demás peticiones del protocolo (`tools/list`, `ping`) no pasan por ella, y no hay límite para las respuestas que un cliente deje sin leer.
 - No hay autenticación: el transporte stdio confía en el proceso que arranca el servidor.
 
 ## Limitaciones actuales
