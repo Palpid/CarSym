@@ -29,6 +29,7 @@ impl std::fmt::Display for EntityId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldConfig {
     pub seed: u64,
     #[serde(default)]

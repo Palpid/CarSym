@@ -5,6 +5,7 @@ use crate::EntityId;
 /// Position in metres and heading in radians, counter-clockwise about +Z from +X.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Pose {
     pub x: f64,
     pub y: f64,
@@ -14,6 +15,7 @@ pub struct Pose {
 
 /// Driver input for one actor, taking effect on the step that starts at `tick`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InputCommand {
     pub tick: u64,
     pub actor_id: EntityId,

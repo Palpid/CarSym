@@ -10,7 +10,7 @@ use crate::{
     Capabilities, ControlQueued, ErrorCode, EventPage, FileAccess, Limits, MapValidation,
     OPERATIONS, OperationSummary, Request, Response, WorldCreated, WorldDestroyed, WorldState,
 };
-use crate::{diagnostics, map, scenario};
+use crate::{diagnostics, map, scenario, strict};
 
 const LIMITATIONS: &[&str] = &[
     "Physics has only flat ground at z = 0, plus the declared box obstacles.",
@@ -97,7 +97,7 @@ impl Api {
                 Err(ApiError::new(ErrorCode::InvalidRequest, message)),
             )
         };
-        let mut object = match serde_json::from_str(line) {
+        let mut object = match strict::parse(line) {
             Ok(Value::Object(object)) => object,
             Ok(_) => return invalid("a request is a JSON object".into()),
             Err(error) => return invalid(format!("not valid JSON: {error}")),

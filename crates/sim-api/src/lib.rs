@@ -17,6 +17,7 @@ mod map;
 mod operations;
 mod scenario;
 mod session;
+mod strict;
 
 pub use api::{Api, Reply};
 pub use contract::*;

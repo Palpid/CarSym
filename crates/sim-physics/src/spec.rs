@@ -19,6 +19,7 @@ pub enum DriveLayout {
 /// The [`Default`] values are hand-picked placeholders for a mid-size car. They
 /// are not measured from any real vehicle and are not claimed to match CARLA.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VehicleSpec {
     pub mass_kg: f64,
     /// Half length (X), half width (Y) and half height (Z) of the chassis box.

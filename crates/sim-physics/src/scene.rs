@@ -6,6 +6,7 @@ use crate::PhysicsError;
 /// A fixed box in the world.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BoxObstacle {
     /// Centre in the world frame, in metres.
     pub center: [f64; 3],
@@ -17,6 +18,7 @@ pub struct BoxObstacle {
 
 /// Static geometry: an infinite flat ground at `z = 0` plus obstacles.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Scene {
     /// Collision events refer to obstacles by their index here.
     pub obstacles: Vec<BoxObstacle>,
