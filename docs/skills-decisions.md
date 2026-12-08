@@ -22,4 +22,7 @@ El contenido de las skills y sus scripts (`.py`, `.sh`, `.ps1`) todavía no se h
 | 2026-12-08 | `bevy-*` | Proponen Bevy como motor; no está autorizado. | No usar para introducir dependencias de Bevy. |
 | 2026-12-08 | Unity, Unreal y otros motores | Motores fuera de la arquitectura. | No usar para introducir dependencias. |
 | 2026-12-08 | Skills de lógica en Godot (física, estado, guardado, tráfico) | Riesgo de situar estado autoritativo en Godot (según sus descripciones). | Usar solo para presentación; la lógica va en Rust. |
+| 2026-12-08 | `godot-export`, patrón 2 | Arranca un servidor dedicado dentro de Godot; el servidor debe funcionar sin Godot. | Descartado. |
+| 2026-12-08 | `godot-export`, patrón 3 | Guarda estado de juego desde Godot; el estado autoritativo es de Rust. | No usado. |
+| 2026-12-08 | `godot-gdscript-headless-testing` | Ninguna detectada. | Usada como referencia; no se ejecutaron sus scripts. |
 | 2026-12-08 | Todas las instaladas | Decisión del propietario: se conservan y se cargan bajo demanda. | No podar. |

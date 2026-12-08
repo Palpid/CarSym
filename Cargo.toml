@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/godot-bridge",
+    "crates/sim-api",
+    "crates/sim-core",
+    "crates/sim-map",
+    "crates/sim-physics",
+    "apps/cli",
+    "apps/mcp-server",
+    "tests/architecture",
+    "tests/integration",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+cargo_metadata = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+# The f64 build of Rapier, matching sim-core's coordinate type.
+rapier3d-f64 = "0.36.1"
+# Stdio server only: no HTTP transport and no macros.
+rmcp = { version = "3.12.1", default-features = false, features = ["server"] }
+roxmltree = "0.21.2"
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+# `float_roundtrip` parses every f64 back to the exact bits that were written, so
+# recorded snapshots and commands can be compared for equality.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sim-api = { path = "crates/sim-api" }
+sim-core = { path = "crates/sim-core" }
+sim-map = { path = "crates/sim-map" }
+sim-physics = { path = "crates/sim-physics" }
+thiserror = "2.0.21"
+tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
+# For the cancellation token that rmcp hands to each request.
+tokio-util = "0.7"

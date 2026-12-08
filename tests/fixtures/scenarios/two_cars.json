@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "seed": 42,
+  "map": { "path": "../opendrive/flat.xodr" },
+  "obstacles": [{ "center": [60.0, -1.75, 1.0], "half_extents": [0.5, 3.0, 1.0] }],
+  "spawns": [
+    { "name": "ego", "at": { "lane": { "road": "1", "section": 0, "lane": -1, "s": 10.0 } } },
+    { "name": "other", "at": { "pose": { "x": 0.0, "y": 8.0, "yaw": 0.1 } } }
+  ],
+  "inputs": [
+    { "tick": 30, "actor": "ego", "throttle": 1.0, "gear": 1 },
+    { "tick": 30, "actor": "other", "throttle": 0.6, "steer": 0.3, "gear": 1 },
+    { "tick": 200, "actor": "other", "brake": 0.8, "gear": 1 }
+  ],
+  "ticks": 480
+}

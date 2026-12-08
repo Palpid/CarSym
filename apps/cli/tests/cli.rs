@@ -1,0 +1,179 @@
+//! The binary as a script would use it.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+use sim_api::OPERATIONS;
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
+}
+
+fn simctl(args: &[&str], stdin: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_simctl"))
+        .args(args)
+        .current_dir(fixtures())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let input = stdin.as_bytes().to_vec();
+    let writer = std::thread::spawn(move || pipe.write_all(&input));
+    let output = child.wait_with_output().unwrap();
+    // A command that reads nothing may close the pipe before the write.
+    let _ = writer.join().unwrap();
+    output
+}
+
+fn replies(output: &Output) -> Vec<Value> {
+    let text = String::from_utf8(output.stdout.clone()).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .collect()
+}
+
+/// Runs a one-shot command and returns its exit code and single reply.
+fn one(args: &[&str]) -> (i32, Value) {
+    let output = simctl(args, "");
+    let mut replies = replies(&output);
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    (output.status.code().unwrap(), replies.remove(0))
+}
+
+#[test]
+fn one_shot_commands_answer_in_json() {
+    let (code, reply) = one(&["capabilities"]);
+    assert_eq!((code, &reply["ok"]), (0, &json!(true)));
+    assert_eq!(
+        reply["result"]["operations"].as_array().unwrap().len(),
+        OPERATIONS.len()
+    );
+
+    let (code, reply) = one(&["doctor"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["healthy"], true);
+
+    let (code, reply) = one(&["map", "validate", "opendrive/flat.xodr"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["summary"]["driving_lanes"], 2);
+
+    let (code, reply) = one(&["map", "info", "opendrive/junction.xodr"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["summary"]["junctions"], 1);
+
+    let (code, reply) = one(&["scenario", "run", "scenarios/two_cars.json"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["snapshot"]["tick"], 480);
+}
+
+#[test]
+fn failures_have_a_stable_code_and_exit_status() {
+    for (args, status, code) in [
+        (
+            &["map", "validate", "opendrive/none.xodr"][..],
+            4,
+            "file_not_found",
+        ),
+        (
+            &["map", "validate", "opendrive/malformed.xodr"],
+            3,
+            "invalid_map",
+        ),
+        (
+            &["scenario", "run", "opendrive/flat.xodr"],
+            3,
+            "invalid_scenario",
+        ),
+        (&["map", "validate"], 2, "invalid_request"),
+        (&["fly"], 2, "invalid_request"),
+        (&[], 2, "invalid_request"),
+    ] {
+        let (exit, reply) = one(args);
+        assert_eq!(
+            (exit, reply["error"]["code"].as_str().unwrap()),
+            (status, code),
+            "{args:?}"
+        );
+        assert_eq!(reply["ok"], false);
+    }
+}
+
+#[test]
+fn help_names_every_command() {
+    let output = simctl(&["--help"], "");
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8(output.stdout).unwrap();
+    for command in ["capabilities", "doctor", "map", "scenario", "session"] {
+        assert!(help.contains(command), "{help}");
+    }
+}
+
+#[test]
+fn a_session_keeps_state_across_lines_under_an_explicit_id() {
+    let requests = [
+        json!({"op": "create_world", "seed": 5, "request_id": 1}),
+        json!({"op": "spawn_actor", "session_id": "s-1",
+               "at": {"pose": {"x": 0.0, "y": 0.0, "yaw": 0.0}}}),
+        json!({"op": "control_vehicle", "session_id": "s-1", "actor_id": 1, "throttle": 1.0}),
+        json!({"op": "advance_simulation", "session_id": "s-1", "ticks": 120}),
+        json!({"op": "get_world_snapshot", "session_id": "s-1"}),
+    ];
+    let input: String = requests.iter().map(|r| format!("{r}\n\n")).collect();
+    let output = simctl(&["session"], &input);
+    assert_eq!(output.status.code(), Some(0));
+    let replies = replies(&output);
+    assert_eq!(replies.len(), 5);
+    assert_eq!(replies[0]["request_id"], 1);
+    assert_eq!(replies[4]["result"]["snapshot"]["tick"], 120);
+    assert!(
+        replies[4]["result"]["snapshot"]["entities"][0]["pose"]["x"]
+            .as_f64()
+            .unwrap()
+            > 1.0
+    );
+}
+
+#[test]
+fn state_does_not_survive_the_process() {
+    let create = format!("{}\n", json!({"op": "create_world", "seed": 5}));
+    assert_eq!(replies(&simctl(&["session"], &create))[0]["ok"], true);
+    let list = format!("{}\n", json!({"op": "list_actors", "session_id": "s-1"}));
+    let output = simctl(&["session"], &list);
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(replies(&output)[0]["error"]["code"], "unknown_session");
+}
+
+#[test]
+fn a_session_continues_after_bad_and_oversized_lines() {
+    let capabilities = json!({"op": "get_capabilities"}).to_string();
+    let huge = "x".repeat(9 << 20);
+    let input = format!("nonsense\n{huge}\n{capabilities}\n");
+    let output = simctl(&["session"], &input);
+    // The status of the first failure.
+    assert_eq!(output.status.code(), Some(2));
+    let replies = replies(&output);
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[0]["error"]["code"], "invalid_request");
+    assert_eq!(replies[1]["error"]["code"], "limit_exceeded");
+    assert_eq!(replies[2]["ok"], true);
+}
+
+/// A user at their own shell is not confined to a directory.
+#[test]
+fn the_command_line_reads_files_outside_the_working_directory() {
+    let outside = fixtures().join("opendrive/flat.xodr");
+    let (code, _) = one(&["map", "validate", outside.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    let (code, _) = one(&["map", "validate", "../fixtures/opendrive/flat.xodr"]);
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn an_endless_file_is_refused() {
+    let (code, reply) = one(&["map", "validate", "/dev/zero"]);
+    assert_eq!(code, 5, "{reply}");
+}
