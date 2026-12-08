@@ -10,7 +10,7 @@
 
 use sim_core::{MAX_COORDINATE, SurfaceKind, SurfaceMesh, SurfacePatch};
 
-use crate::geometry::{Shape, active, evaluate};
+use crate::geometry::{Shape, active, evaluate, within};
 use crate::parse::{ParsedMap, RoadData, Section};
 use crate::{LaneGraph, MapError};
 
@@ -163,13 +163,20 @@ impl<'a> Strip<'a> {
     /// Where any record changes, from the start of the section to its end.
     fn breaks(&self) -> Vec<f64> {
         let (start, end) = (self.section.s, self.end);
-        let mut breaks: Vec<f64> = self
-            .road
-            .geometry
+        let road = self.road;
+        let mut breaks: Vec<f64> = within(&road.geometry, |g| g.s, start, end)
             .iter()
             .map(|g| g.s)
-            .chain(self.road.elevation.iter().map(|r| r.s))
-            .chain(self.road.lane_offset.iter().map(|r| r.s))
+            .chain(
+                within(&road.elevation, |r| r.s, start, end)
+                    .iter()
+                    .map(|r| r.s),
+            )
+            .chain(
+                within(&road.lane_offset, |r| r.s, start, end)
+                    .iter()
+                    .map(|r| r.s),
+            )
             .chain(
                 self.section
                     .lanes
@@ -252,7 +259,10 @@ impl Builder {
     /// The stations of a strip, in order.
     fn rows(&mut self, strip: &Strip) -> Result<Vec<Row>, MapError> {
         let mut rows: Vec<Row> = Vec::new();
-        for pair in strip.breaks().windows(2) {
+        let breaks = strip.breaks();
+        // Gathering and sorting them is work too.
+        self.charge(breaks.len() as u64)?;
+        for pair in breaks.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             let first = self.row(strip, from, false)?;
             match rows.last() {

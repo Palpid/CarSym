@@ -129,8 +129,8 @@ impl LaneGraph {
         self.node(id).map(|n| n.predecessors.as_slice())
     }
 
-    /// Checks that every drivable lane can be sampled along its whole length,
-    /// which importing does not.
+    /// Checks that the map is usable: it has a road, and every drivable lane can
+    /// be sampled along its whole length, which importing does not.
     pub fn validate(&self) -> Result<(), MapError> {
         check::lanes(&self.map)
     }

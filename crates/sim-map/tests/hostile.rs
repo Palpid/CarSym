@@ -290,3 +290,46 @@ fn the_work_of_validation_is_bounded() {
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(matches!(found, MapError::TooLarge { .. }), "{found}");
 }
+
+/// Thousands of lane sections on a road with thousands of reference line pieces:
+/// each section only concerns the records inside it.
+#[test]
+fn many_sections_over_many_records_cost_no_more_than_their_sum() {
+    const COUNT: u32 = 12_000;
+    let step = 0.5;
+    let mut xml = format!(
+        r#"<OpenDRIVE><header revMajor="1" revMinor="6"/><road id="1" length="{}" junction="-1"><planView>"#,
+        f64::from(COUNT) * step
+    );
+    for i in 0..COUNT {
+        let s = f64::from(i) * step;
+        write!(
+            xml,
+            r#"<geometry s="{s}" x="{s}" y="0" hdg="0" length="{step}"><line/></geometry>"#
+        )
+        .unwrap();
+    }
+    xml.push_str("</planView><lanes>");
+    for i in 0..COUNT {
+        let s = f64::from(i) * step;
+        write!(
+            xml,
+            r#"<laneSection s="{s}"><right><lane id="-1" type="driving"><width sOffset="0" a="4" b="0" c="0" d="0"/></lane></right></laneSection>"#
+        )
+        .unwrap();
+    }
+    xml.push_str("</lanes></road></OpenDRIVE>");
+    let graph = load(&xml);
+    let started = Instant::now();
+    graph.validate().unwrap();
+    graph.surface(sim_map::SurfaceLimits::default()).unwrap();
+    let taken = started.elapsed();
+    assert!(taken < Duration::from_secs(2), "took {taken:?}");
+}
+
+#[test]
+fn a_document_without_roads_is_not_a_usable_map() {
+    let graph = load(&document(""));
+    let found = graph.validate().unwrap_err();
+    assert!(matches!(found, MapError::Invalid { .. }), "{found}");
+}
