@@ -172,6 +172,72 @@ fn destroying_an_actor_discards_its_queued_inputs() {
 }
 
 #[test]
+fn destroying_an_actor_keeps_the_inputs_queued_for_others() {
+    let mut world = world();
+    let doomed = spawn(&mut world);
+    let survivor = spawn(&mut world);
+    world.apply(Command::Input(input(1, doomed))).unwrap();
+    world.apply(Command::Input(input(1, survivor))).unwrap();
+    world.apply(Command::Destroy { actor_id: doomed }).unwrap();
+    world.step();
+    world.step();
+    let entities = world.snapshot().entities;
+    assert_eq!(entities.len(), 1);
+    assert_eq!(entities[0].id, survivor);
+    assert_eq!(entities[0].control.throttle, 0.5);
+}
+
+#[test]
+fn a_second_input_for_the_same_actor_and_tick_replaces_the_first() {
+    let mut world = world();
+    let actor = spawn(&mut world);
+    world.apply(Command::Input(input(0, actor))).unwrap();
+    let second = InputCommand {
+        throttle: 0.0,
+        brake: 0.75,
+        steer: 0.5,
+        gear: 2,
+        ..input(0, actor)
+    };
+    world.apply(Command::Input(second)).unwrap();
+    world.step();
+    assert_eq!(
+        world.snapshot().entities[0].control,
+        Control {
+            throttle: 0.0,
+            brake: 0.75,
+            steer: 0.5,
+            gear: 2,
+        }
+    );
+}
+
+#[test]
+fn inputs_on_the_inclusive_boundaries_are_accepted() {
+    let mut world = world();
+    let actor = spawn(&mut world);
+    type Edge = fn(&mut InputCommand);
+    let cases: [Edge; 7] = [
+        |c| c.throttle = 1.0,
+        |c| c.brake = 1.0,
+        |c| c.steer = 1.0,
+        |c| c.steer = -1.0,
+        |c| c.gear = -1,
+        |c| c.gear = 0,
+        |c| (c.throttle, c.brake) = (0.0, 0.0),
+    ];
+    for (index, edge) in cases.into_iter().enumerate() {
+        let mut command = input(0, actor);
+        edge(&mut command);
+        assert_eq!(
+            world.apply(Command::Input(command)),
+            Ok(CommandOutcome::InputQueued),
+            "case {index}"
+        );
+    }
+}
+
+#[test]
 fn step_publishes_lifecycle_events_once() {
     let mut world = world();
     let actor = spawn(&mut world);
@@ -221,7 +287,13 @@ fn run(seed: u64) -> Vec<WorldSnapshot> {
 #[test]
 fn same_seed_and_commands_give_identical_snapshots() {
     assert_eq!(run(42), run(42));
-    assert_ne!(run(42), run(43));
+    // Snapshots also record `seed` and `rng_state`, which differ by construction;
+    // only the entities show that the seed reached the simulated state.
+    let entities = |seed| {
+        let snapshots = run(seed).into_iter();
+        snapshots.map(|s| s.entities).collect::<Vec<_>>()
+    };
+    assert_ne!(entities(42), entities(43));
 }
 
 #[test]

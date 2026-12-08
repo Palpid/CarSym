@@ -37,7 +37,11 @@ pub fn core_crates(graph: &DepGraph) -> Vec<&str> {
     core_members(graph).map(|(_, name)| name).collect()
 }
 
-/// Every forbidden package each core crate reaches, with a shortest path to it.
+/// The forbidden packages each core crate runs into, each with a shortest path.
+///
+/// The search stops at a forbidden package: one that is reachable only through
+/// another forbidden package is not reported separately, because removing the
+/// first removes the path.
 pub fn violations(graph: &DepGraph) -> Vec<Violation> {
     let mut found = Vec::new();
     for (root, root_name) in core_members(graph) {

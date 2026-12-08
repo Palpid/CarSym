@@ -11,5 +11,7 @@ publish = false
 [workspace.dependencies]
 cargo_metadata = "0.23.1"
 serde = { version = "1.0.229", features = ["derive"] }
+# `float_roundtrip` parses every f64 back to the exact bits that were written, so
+# recorded snapshots and commands can be compared for equality.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 thiserror = "2.0.21"
