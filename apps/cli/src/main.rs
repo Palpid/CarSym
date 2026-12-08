@@ -160,8 +160,9 @@ fn session(api: &mut Api) -> io::Result<u8> {
             if !complete {
                 input.skip_until(b'\n')?;
             }
-            // The API refuses it by length without looking inside.
-            api.handle_line(&" ".repeat(max + 1))
+            let message = format!("the request exceeds the limit of {max} bytes");
+            let error = ApiError::new(ErrorCode::LimitExceeded, message);
+            Reply::new(None, None, Err(error))
         } else {
             match std::str::from_utf8(&line) {
                 Ok(text) if text.trim().is_empty() => continue,
