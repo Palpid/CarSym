@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{EntityId, Event, Orientation, Pose, Timestep, Velocity};
 
 /// The input currently held by an actor.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Control {
     pub throttle: f64,
@@ -11,6 +12,7 @@ pub struct Control {
     pub gear: i8,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
     pub id: EntityId,
@@ -22,6 +24,7 @@ pub struct EntitySnapshot {
 }
 
 /// A self-contained copy of the observable world state.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldSnapshot {
     pub tick: u64,

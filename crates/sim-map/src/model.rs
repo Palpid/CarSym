@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sim_core::Pose;
 
 /// A driving lane, named by its OpenDRIVE ids.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LaneId {
     /// `road@id`.
@@ -32,6 +33,7 @@ impl fmt::Display for LaneId {
 }
 
 /// Which way traffic runs relative to the road's `s` coordinate.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DrivingDirection {
@@ -41,6 +43,7 @@ pub enum DrivingDirection {
     Backward,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TrafficRule {
     #[default]
@@ -78,6 +81,7 @@ pub struct LaneSample {
     pub width: f64,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Road {
     pub id: String,

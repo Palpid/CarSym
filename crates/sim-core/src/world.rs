@@ -14,6 +14,7 @@ pub const MAX_QUEUED_INPUTS: usize = 65_536;
 pub const MAX_COORDINATE: f64 = 1.0e7;
 
 /// Identifies an entity for the lifetime of a world; never reused.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct EntityId(pub u64);

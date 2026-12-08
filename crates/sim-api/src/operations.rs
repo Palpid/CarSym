@@ -1,0 +1,151 @@
+//! The single list of operations. Requests, responses, schemas and the
+//! advertised capabilities are all generated from it, so they cannot disagree.
+
+use schemars::JsonSchema;
+use schemars::generate::SchemaSettings;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::{
+    ActorDestroyed, ActorList, ActorRef, ActorSpawned, ActorState, AdvanceSimulation, Advanced,
+    ApiError, Capabilities, ControlQueued, ControlVehicle, CreateWorld, Diagnostics, ErrorCode,
+    MapInfo, MapQuery, MapValidation, NoArguments, RunScenario, ScenarioResult, SessionRef,
+    SpawnActor, WorldCreated, WorldDestroyed, WorldState,
+};
+
+/// One implemented operation.
+pub struct Operation {
+    /// The `op` of a JSON request and the name of the MCP tool.
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub mutates: bool,
+    /// The core item that does the work.
+    pub core: &'static str,
+    input: fn() -> Value,
+    output: fn() -> Value,
+}
+
+impl Operation {
+    /// JSON Schema of the arguments.
+    pub fn input_schema(&self) -> Value {
+        (self.input)()
+    }
+
+    /// JSON Schema of the result.
+    pub fn output_schema(&self) -> Value {
+        (self.output)()
+    }
+}
+
+fn input<T: JsonSchema>() -> Value {
+    SchemaSettings::draft2020_12()
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value()
+}
+
+fn output<T: JsonSchema>() -> Value {
+    SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value()
+}
+
+fn arguments<T: DeserializeOwned>(name: &str, value: Value) -> Result<T, ApiError> {
+    serde_json::from_value(value).map_err(|error| {
+        ApiError::new(
+            ErrorCode::InvalidRequest,
+            format!("invalid arguments for {name}: {error}"),
+        )
+    })
+}
+
+macro_rules! operations {
+    ($($variant:ident($input:ty) -> $output:ty, $name:literal, $mutates:literal, $core:literal,
+       $summary:literal;)*) => {
+        /// A request for one operation.
+        #[derive(Debug)]
+        pub enum Request {
+            $($variant($input),)*
+        }
+
+        /// The result of an operation, serialized without a wrapper.
+        #[derive(Debug, Serialize)]
+        #[serde(untagged)]
+        pub enum Response {
+            $($variant(Box<$output>),)*
+        }
+
+        impl Request {
+            /// Builds the request for operation `name` from its arguments.
+            pub fn parse(name: &str, value: Value) -> Result<Self, ApiError> {
+                match name {
+                    $($name => arguments(name, value).map(Self::$variant),)*
+                    _ => Err(ApiError::new(
+                        ErrorCode::UnknownOperation,
+                        format!("unknown operation `{name}`"),
+                    )
+                    .with_hint("get_capabilities lists the operations")),
+                }
+            }
+        }
+
+        pub const OPERATIONS: &[Operation] = &[
+            $(Operation {
+                name: $name,
+                summary: $summary,
+                mutates: $mutates,
+                core: $core,
+                input: input::<$input>,
+                output: output::<$output>,
+            },)*
+        ];
+    };
+}
+
+operations! {
+    GetCapabilities(NoArguments) -> Capabilities, "get_capabilities", false,
+        "sim_api::OPERATIONS",
+        "List the implemented operations, the resource limits and the known limitations.";
+    RunDiagnostics(NoArguments) -> Diagnostics, "run_diagnostics", false,
+        "sim_map + sim_physics",
+        "Check that map import and repeatable headless physics work on this machine.";
+    ValidateMap(MapQuery) -> MapValidation, "validate_map", false,
+        "sim_map::LaneGraph::from_xodr",
+        "Import an OpenDRIVE map and report whether it is usable.";
+    GetMapInfo(MapQuery) -> MapInfo, "get_map_info", false,
+        "sim_map::LaneGraph",
+        "Describe the roads, driving lanes, connections and spawn points of a map.";
+    CreateWorld(CreateWorld) -> WorldCreated, "create_world", true,
+        "sim_physics::Simulation::new",
+        "Create a session holding one world with an explicit seed.";
+    DestroyWorld(SessionRef) -> WorldDestroyed, "destroy_world", true,
+        "sim_api::Api",
+        "Destroy a session and free its slot.";
+    SpawnActor(SpawnActor) -> ActorSpawned, "spawn_actor", true,
+        "sim_core::Command::Spawn",
+        "Spawn a vehicle at a pose or on a lane of the world's map.";
+    DestroyActor(ActorRef) -> ActorDestroyed, "destroy_actor", true,
+        "sim_core::Command::Destroy",
+        "Remove a vehicle.";
+    ListActors(SessionRef) -> ActorList, "list_actors", false,
+        "sim_core::World::snapshot",
+        "List the vehicles of a world with their state.";
+    InspectActor(ActorRef) -> ActorState, "inspect_actor", false,
+        "sim_core::World::snapshot",
+        "Get the state of one vehicle.";
+    ControlVehicle(ControlVehicle) -> ControlQueued, "control_vehicle", true,
+        "sim_core::Command::Input",
+        "Set throttle, brake, steering and gear of a vehicle from a tick on.";
+    AdvanceSimulation(AdvanceSimulation) -> Advanced, "advance_simulation", true,
+        "sim_physics::Simulation::step",
+        "Advance a world by a number of fixed timesteps and return the events.";
+    GetWorldSnapshot(SessionRef) -> WorldState, "get_world_snapshot", false,
+        "sim_core::World::snapshot",
+        "Get the complete observable state of a world.";
+    RunScenario(RunScenario) -> ScenarioResult, "run_scenario", false,
+        "sim_physics::Simulation",
+        "Run a declarative scenario in a temporary world and return the outcome.";
+}

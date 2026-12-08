@@ -4,6 +4,7 @@ use sim_core::MAX_COORDINATE;
 use crate::PhysicsError;
 
 /// A fixed box in the world.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BoxObstacle {
     /// Centre in the world frame, in metres.

@@ -1,0 +1,347 @@
+//! Request and response bodies. These types are the versioned contract.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use sim_core::{EntityId, EntitySnapshot, Event, Pose, WorldSnapshot};
+use sim_map::{DrivingDirection, LaneId, Road};
+use sim_physics::BoxObstacle;
+
+use crate::Limits;
+
+/// The body of an operation that takes no arguments.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoArguments {}
+
+/// Where an OpenDRIVE document comes from.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MapSource {
+    /// A file, subject to the file access of this process.
+    Path(String),
+    /// The document itself.
+    Xodr(String),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MapQuery {
+    pub map: MapSource,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateWorld {
+    pub seed: u64,
+    /// Defaults to 1/60.
+    #[serde(default)]
+    pub timestep_seconds: Option<f64>,
+    /// Provides lane data and spawn points only; physics stays on flat ground.
+    #[serde(default)]
+    pub map: Option<MapSource>,
+    /// Fixed boxes on the ground.
+    #[serde(default)]
+    pub obstacles: Vec<BoxObstacle>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRef {
+    pub session_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActorRef {
+    pub session_id: String,
+    pub actor_id: EntityId,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PoseSpec {
+    pub x: f64,
+    pub y: f64,
+    /// Defaults to the height at which the vehicle rests on the ground.
+    #[serde(default)]
+    pub z: Option<f64>,
+    /// Radians, counter-clockwise from +X.
+    pub yaw: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LanePoint {
+    pub road: String,
+    pub section: u32,
+    pub lane: i32,
+    /// Road coordinate in metres; defaults to where traffic enters the lane.
+    #[serde(default)]
+    pub s: Option<f64>,
+}
+
+/// Where to put a new vehicle.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SpawnAt {
+    Pose(PoseSpec),
+    /// A point on a lane centerline of the world's map.
+    Lane(LanePoint),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnActor {
+    pub session_id: String,
+    pub at: SpawnAt,
+}
+
+fn first_gear() -> i8 {
+    1
+}
+
+/// The complete state of the driver's controls from `tick` on.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ControlVehicle {
+    pub session_id: String,
+    pub actor_id: EntityId,
+    /// In `[0, 1]`.
+    #[serde(default)]
+    pub throttle: f64,
+    /// In `[0, 1]`.
+    #[serde(default)]
+    pub brake: f64,
+    /// In `[-1, 1]`; positive turns left.
+    #[serde(default)]
+    pub steer: f64,
+    /// `-1` reverse, `0` neutral, `1` or more forward.
+    #[serde(default = "first_gear")]
+    pub gear: i8,
+    /// Defaults to the current tick, that is, the next step.
+    #[serde(default)]
+    pub tick: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdvanceSimulation {
+    pub session_id: String,
+    pub ticks: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioSpawn {
+    /// How inputs refer to this vehicle.
+    pub name: String,
+    pub at: SpawnAt,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioInput {
+    pub tick: u64,
+    pub actor: String,
+    #[serde(default)]
+    pub throttle: f64,
+    #[serde(default)]
+    pub brake: f64,
+    #[serde(default)]
+    pub steer: f64,
+    #[serde(default = "first_gear")]
+    pub gear: i8,
+}
+
+/// A complete, self-contained run.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub version: u32,
+    pub seed: u64,
+    #[serde(default)]
+    pub timestep_seconds: Option<f64>,
+    /// A relative path is resolved from the directory of the scenario file.
+    #[serde(default)]
+    pub map: Option<MapSource>,
+    #[serde(default)]
+    pub obstacles: Vec<BoxObstacle>,
+    /// Spawned in this order before the first step.
+    #[serde(default)]
+    pub spawns: Vec<ScenarioSpawn>,
+    #[serde(default)]
+    pub inputs: Vec<ScenarioInput>,
+    /// Number of steps to run.
+    pub ticks: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioSource {
+    /// A JSON file, subject to the file access of this process.
+    Path(String),
+    Inline(Box<Scenario>),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunScenario {
+    pub scenario: ScenarioSource,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct OperationSummary {
+    pub name: &'static str,
+    pub summary: &'static str,
+    /// Whether it changes the state of a session.
+    pub mutates: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Capabilities {
+    pub api_version: u32,
+    pub version: &'static str,
+    pub operations: Vec<OperationSummary>,
+    pub limits: Limits,
+    /// What a caller might expect and does not get.
+    pub limitations: Vec<&'static str>,
+    /// `disabled`, `root` or `unrestricted`.
+    pub file_access: &'static str,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Check {
+    pub name: &'static str,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Diagnostics {
+    pub healthy: bool,
+    pub version: &'static str,
+    pub api_version: u32,
+    pub os: &'static str,
+    pub arch: &'static str,
+    pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MapSummary {
+    pub name: String,
+    pub revision: String,
+    pub roads: usize,
+    pub junctions: usize,
+    pub driving_lanes: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MapValidation {
+    /// Always true: an invalid map is reported as an error.
+    pub valid: bool,
+    pub summary: MapSummary,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LaneInfo {
+    pub id: LaneId,
+    pub direction: DrivingDirection,
+    pub s_start: f64,
+    pub s_end: f64,
+    pub predecessors: Vec<LaneId>,
+    pub successors: Vec<LaneId>,
+    /// Centre of the lane where traffic enters it.
+    pub spawn_pose: Pose,
+    pub width: f64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MapInfo {
+    pub summary: MapSummary,
+    pub roads: Vec<Road>,
+    pub lanes: Vec<LaneInfo>,
+    /// Whether `roads` or `lanes` were cut at the listing limit.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WorldCreated {
+    pub session_id: String,
+    pub seed: u64,
+    pub timestep_seconds: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map: Option<MapSummary>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WorldDestroyed {
+    pub session_id: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ActorSpawned {
+    pub session_id: String,
+    pub actor_id: EntityId,
+    pub pose: Pose,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ActorDestroyed {
+    pub session_id: String,
+    pub actor_id: EntityId,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ActorList {
+    pub session_id: String,
+    pub tick: u64,
+    /// Ordered by id.
+    pub actors: Vec<EntitySnapshot>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ActorState {
+    pub session_id: String,
+    pub tick: u64,
+    pub actor: EntitySnapshot,
+    /// Inputs waiting for their tick.
+    pub queued_inputs: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ControlQueued {
+    pub session_id: String,
+    pub actor_id: EntityId,
+    /// The input takes effect on the step that starts at this tick.
+    pub tick: u64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Advanced {
+    pub session_id: String,
+    pub tick: u64,
+    pub completed_ticks: u32,
+    /// The caller cancelled; the completed ticks stay applied.
+    pub cancelled: bool,
+    pub events: Vec<Event>,
+    pub events_total: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WorldState {
+    pub session_id: String,
+    pub snapshot: WorldSnapshot,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScenarioResult {
+    pub completed_ticks: u32,
+    pub cancelled: bool,
+    /// Actor id given to each spawn name.
+    pub actors: BTreeMap<String, EntityId>,
+    pub events: Vec<Event>,
+    pub events_total: usize,
+    pub snapshot: WorldSnapshot,
+}

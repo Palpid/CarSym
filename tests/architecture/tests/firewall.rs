@@ -135,3 +135,33 @@ fn sim_core_does_not_depend_on_the_physics_engine() {
     assert!(closure("sim-physics").iter().any(is_engine));
     assert!(!closure("sim-core").iter().any(is_engine));
 }
+
+/// Directive D03: interfaces reach the simulation only through `sim-api`, which
+/// in turn knows nothing about any of them.
+#[test]
+fn interfaces_depend_only_on_the_application_layer() {
+    let graph = architecture_tests::workspace_graph().expect("cargo metadata");
+    let id_of = |name: &str| {
+        let member = graph.members.iter().find(|id| graph.names[*id] == name);
+        member.unwrap_or_else(|| panic!("{name} is not a member"))
+    };
+    let own: Vec<&str> = graph.deps[id_of("simctl")]
+        .iter()
+        .filter(|dep| graph.members.contains(dep))
+        .map(|dep| graph.names[dep].as_str())
+        .collect();
+    assert_eq!(own, ["sim-api"]);
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut queue = vec![id_of("sim-api")];
+    while let Some(id) = queue.pop() {
+        for dep in graph.deps.get(id).into_iter().flatten() {
+            if seen.insert(graph.names[dep].as_str()) {
+                queue.push(dep);
+            }
+        }
+    }
+    for interface in ["clap", "rmcp", "tokio"] {
+        assert!(!seen.contains(interface), "sim-api reaches {interface}");
+    }
+}

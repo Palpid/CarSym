@@ -1,0 +1,307 @@
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+use serde_json::Value;
+use sim_core::InputCommand;
+
+use crate::session::{EventLog, Session};
+use crate::{
+    API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
+    Capabilities, ControlQueued, ErrorCode, FileAccess, Limits, MapValidation, OPERATIONS,
+    OperationSummary, Request, Response, WorldCreated, WorldDestroyed, WorldState,
+};
+use crate::{diagnostics, map, scenario};
+
+const LIMITATIONS: &[&str] = &[
+    "Physics has only flat ground at z = 0, plus the declared box obstacles.",
+    "A map provides lane data and spawn points only; it adds no road surface or collisions.",
+    "Lanes above or below the ground cannot be used as spawn points.",
+    "There is one vehicle specification, with placeholder values not measured from a real car.",
+    "No traffic, traffic lights, sensors, weather, replay or benchmarks.",
+    "Repeatability is only claimed for the same build on the same platform.",
+    "Sessions live in the memory of one process; a request runs while no other does.",
+];
+
+/// The sessions of one process and the rules that apply to them.
+pub struct Api {
+    limits: Limits,
+    files: FileAccess,
+    sessions: BTreeMap<String, Session>,
+    /// Never decreases, so that a stale id cannot reach a newer session.
+    sessions_created: u64,
+}
+
+/// The envelope of one answer in the JSON request form.
+#[derive(Debug, Serialize)]
+pub struct Reply {
+    pub api_version: u32,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op: Option<String>,
+    /// Copied from the request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Response>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<ApiError>,
+}
+
+impl Reply {
+    pub fn new(
+        op: Option<String>,
+        request_id: Option<Value>,
+        outcome: Result<Response, ApiError>,
+    ) -> Self {
+        let (result, error) = match outcome {
+            Ok(result) => (Some(result), None),
+            Err(error) => (None, Some(error)),
+        };
+        Self {
+            api_version: API_VERSION,
+            ok: error.is_none(),
+            op,
+            request_id,
+            result,
+            error,
+        }
+    }
+}
+
+impl Api {
+    pub fn new(limits: Limits, files: FileAccess) -> Self {
+        Self {
+            limits,
+            files,
+            sessions: BTreeMap::new(),
+            sessions_created: 0,
+        }
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// Answers one request written as a JSON object with an `op` member, the
+    /// arguments of that operation and optionally `api_version` and
+    /// `request_id`.
+    pub fn handle_line(&mut self, line: &str) -> Reply {
+        let max = self.limits.max_request_bytes;
+        if line.len() > max {
+            return Reply::new(None, None, Err(ApiError::limit("bytes in a request", max)));
+        }
+        let invalid = |message: String| {
+            Reply::new(
+                None,
+                None,
+                Err(ApiError::new(ErrorCode::InvalidRequest, message)),
+            )
+        };
+        let mut object = match serde_json::from_str(line) {
+            Ok(Value::Object(object)) => object,
+            Ok(_) => return invalid("a request is a JSON object".into()),
+            Err(error) => return invalid(format!("not valid JSON: {error}")),
+        };
+        let Some(Value::String(op)) = object.remove("op") else {
+            return invalid("a request needs a string member `op`".into());
+        };
+        let request_id = object.remove("request_id");
+        let outcome = match object.remove("api_version") {
+            Some(version) if version != API_VERSION => Err(ApiError::new(
+                ErrorCode::UnsupportedVersion,
+                format!("api_version {version} is not {API_VERSION}"),
+            )),
+            _ => {
+                Request::parse(&op, Value::Object(object)).and_then(|request| self.execute(request))
+            }
+        };
+        Reply::new(Some(op), request_id, outcome)
+    }
+
+    pub fn execute(&mut self, request: Request) -> Result<Response, ApiError> {
+        self.execute_cancellable(request, &|| false)
+    }
+
+    /// `cancel` is asked before every simulation step.
+    pub fn execute_cancellable(
+        &mut self,
+        request: Request,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Response, ApiError> {
+        let limits = self.limits;
+        Ok(match request {
+            Request::GetCapabilities(_) => Response::GetCapabilities(Box::new(self.capabilities())),
+            Request::RunDiagnostics(_) => Response::RunDiagnostics(Box::new(diagnostics::run())),
+            Request::ValidateMap(query) => {
+                let graph = map::load(&query.map, &self.files, None, &limits)?;
+                map::check_lanes(&graph)?;
+                Response::ValidateMap(Box::new(MapValidation {
+                    valid: true,
+                    summary: map::summary(&graph),
+                }))
+            }
+            Request::GetMapInfo(query) => {
+                let graph = map::load(&query.map, &self.files, None, &limits)?;
+                Response::GetMapInfo(Box::new(map::info(&graph, &limits)?))
+            }
+            Request::CreateWorld(request) => {
+                if self.sessions.len() >= limits.max_sessions {
+                    return Err(ApiError::limit("sessions", limits.max_sessions));
+                }
+                let graph = request
+                    .map
+                    .as_ref()
+                    .map(|source| map::load(source, &self.files, None, &limits))
+                    .transpose()?;
+                let session = Session::new(
+                    request.seed,
+                    request.timestep_seconds,
+                    graph,
+                    request.obstacles,
+                    &limits,
+                )?;
+                self.sessions_created += 1;
+                let session_id = format!("s-{}", self.sessions_created);
+                let created = WorldCreated {
+                    session_id: session_id.clone(),
+                    seed: request.seed,
+                    timestep_seconds: session.timestep_seconds(),
+                    map: session.map().map(map::summary),
+                };
+                self.sessions.insert(session_id, session);
+                Response::CreateWorld(Box::new(created))
+            }
+            Request::DestroyWorld(request) => {
+                let session_id = request.session_id;
+                self.sessions
+                    .remove(&session_id)
+                    .ok_or_else(|| unknown_session(&session_id))?;
+                Response::DestroyWorld(Box::new(WorldDestroyed { session_id }))
+            }
+            Request::SpawnActor(request) => {
+                let session = self.session(&request.session_id)?;
+                let (actor_id, pose) = session.spawn(&request.at, &limits)?;
+                Response::SpawnActor(Box::new(ActorSpawned {
+                    session_id: request.session_id,
+                    actor_id,
+                    pose,
+                }))
+            }
+            Request::DestroyActor(request) => {
+                self.session(&request.session_id)?
+                    .destroy(request.actor_id)?;
+                Response::DestroyActor(Box::new(ActorDestroyed {
+                    session_id: request.session_id,
+                    actor_id: request.actor_id,
+                }))
+            }
+            Request::ListActors(request) => {
+                let session = self.session(&request.session_id)?;
+                Response::ListActors(Box::new(ActorList {
+                    tick: session.tick(),
+                    actors: session.snapshot().entities,
+                    session_id: request.session_id,
+                }))
+            }
+            Request::InspectActor(request) => {
+                let session = self.session(&request.session_id)?;
+                let (actor, queued_inputs) = session.actor(request.actor_id)?;
+                Response::InspectActor(Box::new(ActorState {
+                    tick: session.tick(),
+                    session_id: request.session_id,
+                    actor,
+                    queued_inputs,
+                }))
+            }
+            Request::ControlVehicle(request) => {
+                let session = self.session(&request.session_id)?;
+                let input = InputCommand {
+                    tick: request.tick.unwrap_or_else(|| session.tick()),
+                    actor_id: request.actor_id,
+                    throttle: request.throttle,
+                    brake: request.brake,
+                    steer: request.steer,
+                    gear: request.gear,
+                };
+                session.control(input, &limits)?;
+                Response::ControlVehicle(Box::new(ControlQueued {
+                    session_id: request.session_id,
+                    actor_id: input.actor_id,
+                    tick: input.tick,
+                }))
+            }
+            Request::AdvanceSimulation(request) => {
+                let max = limits.max_ticks_per_request;
+                if request.ticks == 0 {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "ticks must be at least 1",
+                    ));
+                }
+                if request.ticks > max {
+                    return Err(ApiError::limit("ticks", max as usize));
+                }
+                let session = self.session(&request.session_id)?;
+                let mut log = EventLog::default();
+                let advance = session.advance(request.ticks, cancel, &mut log, &limits);
+                Response::AdvanceSimulation(Box::new(Advanced {
+                    tick: session.tick(),
+                    session_id: request.session_id,
+                    completed_ticks: advance.completed,
+                    cancelled: advance.cancelled,
+                    events: log.events,
+                    events_total: log.total,
+                }))
+            }
+            Request::GetWorldSnapshot(request) => {
+                let snapshot = self.session(&request.session_id)?.snapshot();
+                Response::GetWorldSnapshot(Box::new(WorldState {
+                    session_id: request.session_id,
+                    snapshot,
+                }))
+            }
+            Request::RunScenario(request) => Response::RunScenario(Box::new(scenario::run(
+                request.scenario,
+                &self.files,
+                &limits,
+                cancel,
+            )?)),
+        })
+    }
+
+    fn session(&mut self, session_id: &str) -> Result<&mut Session, ApiError> {
+        self.sessions
+            .get_mut(session_id)
+            .ok_or_else(|| unknown_session(session_id))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            api_version: API_VERSION,
+            version: env!("CARGO_PKG_VERSION"),
+            operations: OPERATIONS
+                .iter()
+                .map(|operation| OperationSummary {
+                    name: operation.name,
+                    summary: operation.summary,
+                    mutates: operation.mutates,
+                })
+                .collect(),
+            limits: self.limits,
+            limitations: LIMITATIONS.to_vec(),
+            file_access: match self.files {
+                FileAccess::Disabled => "disabled",
+                FileAccess::Root(_) => "root",
+                FileAccess::Unrestricted => "unrestricted",
+            },
+        }
+    }
+}
+
+fn unknown_session(session_id: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::UnknownSession,
+        format!("unknown session `{session_id}`"),
+    )
+    .with_hint("create_world returns the session_id to use")
+}

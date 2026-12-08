@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::EntityId;
 
 /// Position in metres and heading in radians, counter-clockwise about +Z from +X.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Pose {
     pub x: f64,

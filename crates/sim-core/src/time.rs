@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::SimError;
 
 /// Duration of one simulation step; always finite and positive.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "f64", into = "f64")]
 pub struct Timestep(f64);

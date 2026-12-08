@@ -9,6 +9,7 @@ use crate::{EntityId, EntitySnapshot, Timestep};
 
 /// Unit quaternion rotating body axes (+X forward, +Y left, +Z up) into the
 /// world frame.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Orientation {
     pub x: f64,
@@ -44,6 +45,7 @@ impl Orientation {
 }
 
 /// World-frame velocities: linear in m/s, angular in rad/s.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Velocity {
     pub linear: [f64; 3],
@@ -61,6 +63,7 @@ pub struct BodyState {
 }
 
 /// What an actor ran into.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CollisionTarget {

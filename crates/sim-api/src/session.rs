@@ -1,0 +1,170 @@
+//! One world and the bookkeeping that enforces its limits. Interactive requests
+//! and scenarios both go through here.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use sim_core::{
+    Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose, Timestep,
+    WorldConfig, WorldSnapshot,
+};
+use sim_map::LaneGraph;
+use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
+
+use crate::{ApiError, ErrorCode, Limits, SpawnAt, map};
+
+pub(crate) struct Session {
+    simulation: Simulation,
+    map: Option<LaneGraph>,
+    spec: VehicleSpec,
+    timestep: Timestep,
+    /// Every living actor, with the ticks of its inputs not yet applied.
+    actors: BTreeMap<EntityId, BTreeSet<u64>>,
+}
+
+pub(crate) struct Advance {
+    pub completed: u32,
+    pub cancelled: bool,
+}
+
+/// The events of one or more steps, listing at most a fixed number of them.
+#[derive(Default)]
+pub(crate) struct EventLog {
+    pub events: Vec<Event>,
+    pub total: usize,
+}
+
+impl Session {
+    pub fn new(
+        seed: u64,
+        timestep_seconds: Option<f64>,
+        map: Option<LaneGraph>,
+        obstacles: Vec<BoxObstacle>,
+        limits: &Limits,
+    ) -> Result<Self, ApiError> {
+        if obstacles.len() > limits.max_obstacles {
+            return Err(ApiError::limit("obstacles", limits.max_obstacles));
+        }
+        let timestep = match timestep_seconds {
+            Some(seconds) => Timestep::from_seconds(seconds)?,
+            None => Timestep::default(),
+        };
+        let spec = VehicleSpec::default();
+        let config = WorldConfig { seed, timestep };
+        Ok(Self {
+            simulation: Simulation::new(config, spec, &Scene { obstacles })?,
+            map,
+            spec,
+            timestep,
+            actors: BTreeMap::new(),
+        })
+    }
+
+    pub fn map(&self) -> Option<&LaneGraph> {
+        self.map.as_ref()
+    }
+
+    pub fn timestep_seconds(&self) -> f64 {
+        self.timestep.seconds()
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.simulation.tick()
+    }
+
+    pub fn snapshot(&self) -> WorldSnapshot {
+        self.simulation.snapshot()
+    }
+
+    pub fn spawn(&mut self, at: &SpawnAt, limits: &Limits) -> Result<(EntityId, Pose), ApiError> {
+        if self.actors.len() >= limits.max_actors_per_session {
+            return Err(ApiError::limit("actors", limits.max_actors_per_session));
+        }
+        let rest = self.spec.rest_height();
+        let pose = match at {
+            SpawnAt::Pose(p) => Pose {
+                x: p.x,
+                y: p.y,
+                z: p.z.unwrap_or(rest),
+                yaw: p.yaw,
+            },
+            SpawnAt::Lane(point) => Pose {
+                z: rest,
+                ..map::lane_pose(self.map.as_ref(), point)?
+            },
+        };
+        match self.simulation.apply(Command::Spawn { pose })? {
+            CommandOutcome::Spawned { actor_id } => {
+                self.actors.insert(actor_id, BTreeSet::new());
+                Ok((actor_id, pose))
+            }
+            other => Err(ApiError::new(
+                ErrorCode::Internal,
+                format!("unexpected outcome of a spawn: {other:?}"),
+            )),
+        }
+    }
+
+    pub fn destroy(&mut self, actor_id: EntityId) -> Result<(), ApiError> {
+        self.simulation.apply(Command::Destroy { actor_id })?;
+        self.actors.remove(&actor_id);
+        Ok(())
+    }
+
+    pub fn control(&mut self, input: InputCommand, limits: &Limits) -> Result<(), ApiError> {
+        let limit = limits.max_queued_inputs_per_actor;
+        let full = self
+            .actors
+            .get(&input.actor_id)
+            .is_some_and(|queued| queued.len() >= limit && !queued.contains(&input.tick));
+        if full {
+            return Err(ApiError::limit("queued inputs per actor", limit));
+        }
+        self.simulation.apply(Command::Input(input))?;
+        if let Some(queued) = self.actors.get_mut(&input.actor_id) {
+            queued.insert(input.tick);
+        }
+        Ok(())
+    }
+
+    pub fn actor(&self, actor_id: EntityId) -> Result<(EntitySnapshot, usize), ApiError> {
+        let unknown = || ApiError::from(sim_core::SimError::UnknownEntity(actor_id));
+        let queued = self.actors.get(&actor_id).ok_or_else(unknown)?.len();
+        let entity = self
+            .snapshot()
+            .entities
+            .into_iter()
+            .find(|e| e.id == actor_id);
+        Ok((entity.ok_or_else(unknown)?, queued))
+    }
+
+    /// Steps up to `ticks` times, asking `cancel` before each step.
+    pub fn advance(
+        &mut self,
+        ticks: u32,
+        cancel: &dyn Fn() -> bool,
+        log: &mut EventLog,
+        limits: &Limits,
+    ) -> Advance {
+        let mut completed = 0;
+        let mut cancelled = false;
+        while completed < ticks {
+            if cancel() {
+                cancelled = true;
+                break;
+            }
+            let events = self.simulation.step();
+            log.total += events.len();
+            let room = limits.max_events_per_response - log.events.len();
+            log.events.extend(events.into_iter().take(room));
+            completed += 1;
+        }
+        let now = self.simulation.tick();
+        for queued in self.actors.values_mut() {
+            *queued = queued.split_off(&now);
+        }
+        Advance {
+            completed,
+            cancelled,
+        }
+    }
+}
