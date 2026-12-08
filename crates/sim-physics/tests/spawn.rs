@@ -76,6 +76,7 @@ fn the_top_of_an_obstacle_is_a_supporting_surface() {
         center: [0.0, 0.0, 2.5],
         half_extents: [10.0, 10.0, 2.5],
         yaw: 0.0,
+        pitch: 0.0,
     };
     let mut sim = sim(vec![platform]);
     let rest = VehicleSpec::default().rest_height();
@@ -93,6 +94,7 @@ fn a_spawn_with_wheels_inside_a_low_box_is_refused() {
         center: [10.0, 0.8, 0.15],
         half_extents: [3.0, 0.2, 0.15],
         yaw: 0.0,
+        pitch: 0.0,
     };
     let mut sim = sim(vec![kerb]);
     assert_eq!(
@@ -128,6 +130,7 @@ fn a_spawn_inside_an_obstacle_is_refused() {
         center: [10.0, 0.0, 1.0],
         half_extents: [0.2, 3.0, 1.0],
         yaw: 0.0,
+        pitch: 0.0,
     };
     let mut sim = sim(vec![wall]);
     let blocked = Err(SimError::SpawnOverlaps {

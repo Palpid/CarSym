@@ -2,9 +2,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sim_core::BoxObstacle;
 use sim_map::{ImportLimits, LaneGraph, LaneId, SurfaceLimits};
 
-use crate::{APP_VERSION, AssetError, SCHEMA_VERSION, archive};
+use crate::furniture::{Barrier, Furniture, RoadObstacle};
+use crate::{APP_VERSION, AssetError, SCHEMA_VERSION, archive, furniture};
 
 /// Largest difference between the declared bounds and those of the road, in
 /// metres.
@@ -21,6 +23,8 @@ pub struct PackageLimits {
     pub max_map_bytes: usize,
     pub max_licenses_bytes: usize,
     pub max_spawn_points: usize,
+    /// Boxes that barriers and obstacles of one map may amount to.
+    pub max_boxes: usize,
     /// Its `max_bytes` is replaced by `max_map_bytes`.
     pub import: ImportLimits,
     pub surface: SurfaceLimits,
@@ -34,6 +38,7 @@ impl Default for PackageLimits {
             max_map_bytes: 4 << 20,
             max_licenses_bytes: 256 << 10,
             max_spawn_points: 64,
+            max_boxes: 2_048,
             import: ImportLimits {
                 max_bytes: 4 << 20,
                 max_nodes: 200_000,
@@ -97,6 +102,12 @@ pub struct Manifest {
     pub min_app_version: String,
     pub bounds: Bounds,
     pub spawn_points: Vec<SpawnPoint>,
+    /// Guard rails along the roads; schema 2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub barriers: Vec<Barrier>,
+    /// Fixed boxes placed in road coordinates; schema 2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub obstacles: Vec<RoadObstacle>,
     /// Every file of the package but the manifest.
     pub files: Vec<FileEntry>,
 }
@@ -113,6 +124,10 @@ struct SourceManifest {
     attribution: String,
     min_app_version: String,
     spawn_points: Vec<SpawnPoint>,
+    #[serde(default)]
+    barriers: Vec<Barrier>,
+    #[serde(default)]
+    obstacles: Vec<RoadObstacle>,
 }
 
 /// A package that has passed every check.
@@ -124,6 +139,7 @@ pub struct Package {
     xodr: String,
     licenses: String,
     graph: LaneGraph,
+    furniture: Furniture,
 }
 
 impl Package {
@@ -148,6 +164,8 @@ impl Package {
             min_app_version: source.min_app_version,
             bounds: bounds(&graph, limits)?,
             spawn_points: source.spawn_points,
+            barriers: source.barriers,
+            obstacles: source.obstacles,
             files: vec![
                 file_entry("map.xodr", xodr.as_bytes()),
                 file_entry("LICENSES", licenses.as_bytes()),
@@ -242,12 +260,19 @@ impl Package {
                 "`bounds` are not those of the road surface".into(),
             ));
         }
+        let furniture = furniture::build(
+            &manifest.barriers,
+            &manifest.obstacles,
+            &graph,
+            limits.max_boxes,
+        )?;
         Ok(Self {
             manifest,
             manifest_json,
             xodr,
             licenses,
             graph,
+            furniture,
         })
     }
 
@@ -280,6 +305,16 @@ impl Package {
     pub fn into_graph(self) -> LaneGraph {
         self.graph
     }
+
+    /// The guard rails, as the boxes that vehicles collide with.
+    pub fn barriers(&self) -> &[BoxObstacle] {
+        &self.furniture.barriers
+    }
+
+    /// The other fixed objects of the map.
+    pub fn obstacles(&self) -> &[BoxObstacle] {
+        &self.furniture.obstacles
+    }
 }
 
 /// What a manifest says about itself, whatever the map holds.
@@ -290,6 +325,13 @@ fn check_metadata(
 ) -> Result<(), AssetError> {
     let invalid = |reason: String| AssetError::Manifest(reason);
     check_schema_version(Some(&manifest.schema_version.into()))?;
+    if manifest.schema_version < 2
+        && !(manifest.barriers.is_empty() && manifest.obstacles.is_empty())
+    {
+        return Err(invalid(
+            "barriers and obstacles need schema_version 2".into(),
+        ));
+    }
     if !valid_id(&manifest.id) {
         return Err(invalid(format!(
             "`id` must be 1 to {MAX_ID_BYTES} lowercase letters, digits or hyphens, \
@@ -390,9 +432,9 @@ fn parse<'a, T: Deserialize<'a>>(json: &'a str) -> Result<T, AssetError> {
 
 fn check_schema_version(declared: Option<&serde_json::Value>) -> Result<(), AssetError> {
     match declared.and_then(serde_json::Value::as_u64) {
-        Some(version) if version == u64::from(SCHEMA_VERSION) => Ok(()),
+        Some(version) if (1..=u64::from(SCHEMA_VERSION)).contains(&version) => Ok(()),
         Some(version) => Err(AssetError::Unsupported(format!(
-            "schema_version {version} is not {SCHEMA_VERSION}"
+            "schema_version {version} is not 1 to {SCHEMA_VERSION}"
         ))),
         None => Err(AssetError::Manifest("`schema_version` is missing".into())),
     }

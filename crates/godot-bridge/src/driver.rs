@@ -6,9 +6,9 @@
 
 use serde_json::{Value, json};
 use sim_api::{
-    AdvanceSimulation, Api, BoxObstacle, ControlVehicle, DEFAULT_VEHICLE, EntityId, Event,
-    FileAccess, GetRoadSurface, Limits, MapStore, NoArguments, PackageFile, Request, Response,
-    SessionRef, SurfacePatch, VehicleSpec, WorldSnapshot, vehicle,
+    AdvanceSimulation, Api, ControlVehicle, DEFAULT_VEHICLE, EntityId, Event, FileAccess,
+    GetRoadSurface, Limits, MapStore, NoArguments, ObstacleKind, ObstacleView, PackageFile,
+    Request, Response, SessionRef, SurfacePatch, VehicleSpec, WorldSnapshot, vehicle,
 };
 
 use crate::frame::sim_to_godot;
@@ -27,14 +27,16 @@ pub struct Controls {
     pub gear: i8,
 }
 
-/// An obstacle to draw, in the Godot frame.
+/// A fixed box to draw, in the Godot frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawnBox {
     pub position: [f64; 3],
     /// Full edge lengths along Godot's local axes.
     pub size: [f64; 3],
-    /// Rotation about +Y in radians.
-    pub yaw: f64,
+    /// Quaternion `[x, y, z, w]`.
+    pub rotation: [f64; 4],
+    /// A guard rail rather than another obstacle.
+    pub barrier: bool,
 }
 
 /// The road triangles of one surface kind, in the Godot frame.
@@ -102,6 +104,8 @@ pub struct Frame {
     pub collisions: u64,
     pub actors: Vec<DrawnActor>,
 }
+
+type Scenery = (Vec<DrawnSurface>, f64, Vec<ObstacleView>);
 
 pub struct Driver {
     api: Api,
@@ -212,18 +216,18 @@ impl Driver {
         };
         let spec = vehicle(create.vehicle.as_deref().unwrap_or(DEFAULT_VEHICLE))
             .map_err(|error| error.to_string())?;
-        let obstacles = create.obstacles.clone();
 
         self.stop()?;
         let Response::CreateWorld(created) = self.execute(Request::CreateWorld(create))? else {
             return Err(unexpected());
         };
         let session_id = created.session_id.clone();
-        let prepared = self
-            .road(&session_id)
-            .and_then(|road| Ok((road, self.populate(&session_id, spawn)?)));
+        let prepared = self.scenery(&session_id).and_then(|scenery| {
+            let populated = self.populate(&session_id, spawn)?;
+            Ok((scenery, populated))
+        });
         match prepared {
-            Ok(((road, ground_height), (player, snapshot))) => {
+            Ok(((road, ground_height, obstacles), (player, snapshot))) => {
                 self.world = Some(World {
                     session_id,
                     player,
@@ -256,6 +260,18 @@ impl Driver {
     pub fn snapshot(&self) -> Result<&WorldSnapshot, String> {
         let world = self.world.as_ref().ok_or_else(not_started)?;
         Ok(&world.current)
+    }
+
+    /// What does not move in a world: road, ground height and fixed boxes.
+    fn scenery(&mut self, session_id: &str) -> Result<Scenery, String> {
+        let (road, ground_height) = self.road(session_id)?;
+        let request = Request::GetObstacles(SessionRef {
+            session_id: session_id.to_string(),
+        });
+        match self.execute(request)? {
+            Response::GetObstacles(list) => Ok((road, ground_height, list.obstacles)),
+            _ => Err(unexpected()),
+        }
     }
 
     /// The whole road surface of a world, by kind, and the ground height.
@@ -410,7 +426,7 @@ fn draw_patch(patch: &SurfacePatch, surfaces: &mut Vec<DrawnSurface>) {
 
 fn stage(
     spec: &VehicleSpec,
-    obstacles: &[BoxObstacle],
+    obstacles: &[ObstacleView],
     road: Vec<DrawnSurface>,
     ground_height: f64,
 ) -> Stage {
@@ -423,10 +439,15 @@ fn stage(
         ground_height,
         obstacles: obstacles
             .iter()
-            .map(|o| DrawnBox {
-                position: sim_to_godot(o.center),
-                size: size(o.half_extents),
-                yaw: o.yaw,
+            .map(|o| {
+                let q = o.shape.orientation();
+                let [x, y, z] = sim_to_godot([q.x, q.y, q.z]);
+                DrawnBox {
+                    position: sim_to_godot(o.shape.center),
+                    size: size(o.shape.half_extents),
+                    rotation: [x, y, z, q.w],
+                    barrier: o.kind == ObstacleKind::Barrier,
+                }
             })
             .collect(),
         chassis_size: size(spec.chassis_half_extents),
@@ -510,7 +531,8 @@ mod tests {
             [DrawnBox {
                 position: [40.0, 1.0, -2.0],
                 size: [1.0, 2.0, 6.0],
-                yaw: 0.0
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                barrier: false
             }]
         );
         let spec = sim_api::vehicle_spec();
@@ -682,6 +704,23 @@ mod tests {
             "{}",
             stage.ground_height
         );
+    }
+
+    #[test]
+    fn the_barriers_to_draw_are_those_the_core_lists() {
+        let mut driver = drivable();
+        let stage = driver.start(&circuit("sedan")).unwrap();
+        let reply: Value = serde_json::from_str(
+            &driver.request(r#"{"op": "get_obstacles", "session_id": "s-1"}"#),
+        )
+        .unwrap();
+        let listed = reply["result"]["obstacles"].as_array().unwrap();
+        assert_eq!(stage.obstacles.len(), listed.len());
+        let rails = listed.iter().filter(|o| o["kind"] == "barrier").count();
+        assert!(rails > 300, "{rails}");
+        assert_eq!(stage.obstacles.iter().filter(|o| o.barrier).count(), rails);
+        // The rails of the high straight stand above it.
+        assert!(stage.obstacles.iter().any(|o| o.position[1] > 8.0));
     }
 
     #[test]

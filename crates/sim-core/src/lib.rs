@@ -7,6 +7,7 @@ mod command;
 mod dynamics;
 mod error;
 mod event;
+mod obstacle;
 mod rng;
 mod snapshot;
 mod surface;
@@ -19,6 +20,7 @@ pub use dynamics::{
 };
 pub use error::SimError;
 pub use event::Event;
+pub use obstacle::BoxObstacle;
 pub use rng::SimRng;
 pub use snapshot::{Control, EntitySnapshot, WorldSnapshot};
 pub use surface::{SurfaceKind, SurfaceMesh, SurfacePatch};

@@ -245,7 +245,7 @@ fn the_manifest_is_checked_against_the_schema_and_the_map() {
         AssetError::Manifest(_)
     ));
     assert!(matches!(
-        reject("schema_version", 2.into()),
+        reject("schema_version", 3.into()),
         AssetError::Unsupported(_)
     ));
     assert!(matches!(
@@ -332,4 +332,73 @@ fn device_names_of_windows_are_not_ids() {
         manifest["id"] = id.into();
         Package::read(&with_manifest(&manifest), &limits()).unwrap();
     }
+}
+
+/// The fixture manifest as schema 2 with the given barriers and obstacles.
+fn furnished(
+    barriers: serde_json::Value,
+    obstacles: serde_json::Value,
+) -> Result<Package, AssetError> {
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    manifest["schema_version"] = 2.into();
+    manifest["barriers"] = barriers;
+    manifest["obstacles"] = obstacles;
+    build_with(&manifest.to_string())
+}
+
+#[test]
+fn barriers_and_obstacles_follow_the_road() {
+    let built = furnished(
+        serde_json::json!([{"road": "1", "s_start": 0.0, "s_end": 10.0, "t": -6.0,
+                            "height": 1.0, "width": 0.4}]),
+        serde_json::json!([{"road": "1", "s": 5.0, "t": 6.0, "length": 1.0, "width": 2.0,
+                            "height": 1.5}]),
+    )
+    .unwrap();
+    let read = Package::read(&built.to_bytes(), &limits()).unwrap();
+    let barriers = read.barriers();
+    // Segments of at most 3 m that cover the 10 m without gaps.
+    assert_eq!(barriers.len(), 4);
+    let covered: f64 = barriers.iter().map(|b| 2.0 * b.half_extents[0]).sum();
+    assert!(covered > 10.0 && covered < 10.6, "{covered}");
+    assert!(
+        barriers
+            .iter()
+            .all(|b| (b.half_extents[1] - 0.2).abs() < 1e-9)
+    );
+    let [obstacle] = read.obstacles() else {
+        panic!("one obstacle");
+    };
+    assert_eq!(obstacle.half_extents, [0.5, 1.0, 0.75]);
+}
+
+#[test]
+fn barriers_are_bounded_and_need_schema_2() {
+    let barrier = |s_end: f64| {
+        serde_json::json!([{"road": "1", "s_start": 0.0, "s_end": s_end, "t": -6.0,
+                            "height": 1.0, "width": 0.4}])
+    };
+    let none = || serde_json::json!([]);
+    let invalid = |result: Result<Package, AssetError>| {
+        let error = result.unwrap_err();
+        assert!(matches!(error, AssetError::Manifest(_)), "{error}");
+    };
+    invalid(furnished(barrier(1.0e6), none()));
+    invalid(furnished(barrier(-1.0), none()));
+    let mut unknown = barrier(5.0);
+    unknown[0]["road"] = "99".into();
+    invalid(furnished(unknown, none()));
+    let mut flat = barrier(5.0);
+    flat[0]["height"] = 0.0.into();
+    invalid(furnished(flat, none()));
+    // 200 copies of the whole road are more segments than a map may have.
+    let mut many = Vec::new();
+    for _ in 0..200 {
+        many.push(barrier(40.0)[0].clone());
+    }
+    let error = furnished(many.into(), none()).unwrap_err();
+    assert!(matches!(error, AssetError::Limit { .. }), "{error}");
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    manifest["barriers"] = barrier(5.0);
+    invalid(build_with(&manifest.to_string()));
 }

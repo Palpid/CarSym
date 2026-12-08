@@ -14,7 +14,7 @@ use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
 
 use crate::map::{self, LoadedMap};
-use crate::{ApiError, ErrorCode, LanePoint, Limits, SpawnAt};
+use crate::{ApiError, ErrorCode, LanePoint, Limits, ObstacleKind, ObstacleView, SpawnAt};
 
 /// The vehicle of a world that names none.
 pub const DEFAULT_VEHICLE: &str = "sedan";
@@ -46,6 +46,8 @@ pub(crate) struct Session {
     /// Of the map package, if the map came from one.
     spawn_points: Vec<SpawnPoint>,
     spec: VehicleSpec,
+    /// Every fixed box of the world, in the order of collision indices.
+    boxes: Vec<ObstacleView>,
     /// The road surface of `map`, the same that physics collides with.
     surface: Option<Arc<SurfaceMesh>>,
     timestep: Timestep,
@@ -55,6 +57,14 @@ pub(crate) struct Session {
     history: VecDeque<Event>,
     /// Events dropped from the front of `history`.
     dropped: u64,
+}
+
+fn views(kind: ObstacleKind, shapes: Vec<BoxObstacle>, from: usize) -> Vec<ObstacleView> {
+    shapes
+        .into_iter()
+        .zip(from as u32..)
+        .map(|(shape, index)| ObstacleView { index, kind, shape })
+        .collect()
 }
 
 pub(crate) struct Advance {
@@ -130,9 +140,17 @@ impl Session {
             Some(seconds) => Timestep::from_seconds(seconds)?,
             None => Timestep::default(),
         };
-        let (map, spawn_points) = map.map_or((None, Vec::new()), |loaded| {
-            (Some(loaded.graph), loaded.spawn_points)
-        });
+        // The request's own come first, so that their indices do not depend on
+        // what a map holds.
+        let mut boxes = views(ObstacleKind::Request, obstacles, 0);
+        let (map, spawn_points) = match map {
+            Some(loaded) => {
+                boxes.extend(views(ObstacleKind::Barrier, loaded.barriers, boxes.len()));
+                boxes.extend(views(ObstacleKind::Obstacle, loaded.obstacles, boxes.len()));
+                (Some(loaded.graph), loaded.spawn_points)
+            }
+            None => (None, Vec::new()),
+        };
         let config = WorldConfig { seed, timestep };
         let surface = map
             .as_ref()
@@ -140,7 +158,7 @@ impl Session {
             .transpose()?
             .map(|surface| Arc::new(surface.mesh));
         let scene = Scene {
-            obstacles,
+            obstacles: boxes.iter().map(|b| b.shape).collect(),
             surface: surface.clone(),
         };
         Ok(Self {
@@ -148,6 +166,7 @@ impl Session {
             map,
             spawn_points,
             spec,
+            boxes,
             surface,
             timestep,
             actors: BTreeMap::new(),
@@ -162,6 +181,10 @@ impl Session {
 
     pub fn surface(&self) -> Option<&SurfaceMesh> {
         self.surface.as_deref()
+    }
+
+    pub fn boxes(&self) -> &[ObstacleView] {
+        &self.boxes
     }
 
     pub fn ground_height(&self) -> f64 {

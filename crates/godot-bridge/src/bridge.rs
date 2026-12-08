@@ -160,10 +160,12 @@ fn stage(stage: Stage) -> VarDictionary {
         .obstacles
         .iter()
         .map(|o| {
+            let [x, y, z, w] = o.rotation.map(|v| v as real);
             let obstacle = vdict! {
                 "position" => vector(o.position),
                 "size" => vector(o.size),
-                "yaw" => o.yaw,
+                "rotation" => Quaternion::new(x, y, z, w).normalized(),
+                "barrier" => o.barrier,
             };
             obstacle.to_variant()
         })

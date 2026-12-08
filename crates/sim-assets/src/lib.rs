@@ -6,17 +6,20 @@
 
 mod archive;
 mod error;
+mod furniture;
 mod package;
 mod store;
 
 pub use error::AssetError;
+pub use furniture::{Barrier, RoadObstacle};
 pub use package::{
     Bounds, FileEntry, Manifest, Package, PackageLimits, SpawnPoint, Summary, included,
 };
 pub use store::{Listing, MapStore, data_directory};
 
-/// Version of the manifest and of the archive layout.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Newest version of the manifest and of the archive layout; 1 is also read.
+/// Version 2 adds barriers and obstacles.
+pub const SCHEMA_VERSION: u32 = 2;
 /// File name extension of a package.
 pub const EXTENSION: &str = "carsymmap";
 /// What `min_app_version` is compared with.

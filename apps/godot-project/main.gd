@@ -246,8 +246,9 @@ func _build_stage(stage: Dictionary) -> void:
 	for obstacle: Dictionary in stage.obstacles:
 		var box := BoxMesh.new()
 		box.size = obstacle.size
-		var node := Look.add_mesh(_stage_root, box, Color(0.85, 0.45, 0.15), obstacle.position)
-		node.rotation.y = obstacle.yaw
+		var colour := Color(0.72, 0.75, 0.78) if obstacle.barrier else Color(0.85, 0.45, 0.15)
+		var node := Look.add_mesh(_stage_root, box, colour, obstacle.position)
+		node.quaternion = obstacle.rotation
 
 	_car = Car.new()
 	_stage_root.add_child(_car)

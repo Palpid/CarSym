@@ -49,7 +49,7 @@ pub struct CreateWorld {
     /// `sedan`.
     #[serde(default)]
     pub vehicle: Option<String>,
-    /// Fixed boxes on the ground.
+    /// Fixed boxes, added to those of a map package.
     #[serde(default)]
     pub obstacles: Vec<BoxObstacle>,
 }
@@ -312,6 +312,34 @@ pub struct RoadSurfacePage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_patch: Option<u32>,
     pub patches: Vec<SurfacePatch>,
+}
+
+/// Where a fixed box of a world comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ObstacleKind {
+    /// Added by create_world.
+    Request,
+    /// A guard rail of the map package.
+    Barrier,
+    /// Another fixed object of the map package.
+    Obstacle,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct ObstacleView {
+    /// What a collision event with an obstacle names.
+    pub index: u32,
+    pub kind: ObstacleKind,
+    #[serde(flatten)]
+    pub shape: BoxObstacle,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ObstacleList {
+    pub session_id: String,
+    /// Ordered by index.
+    pub obstacles: Vec<ObstacleView>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

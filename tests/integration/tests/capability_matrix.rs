@@ -16,6 +16,7 @@ const API_EVENTS: &str = "crates/sim-api/tests/events.rs";
 const CLI: &str = "apps/cli/tests/cli.rs";
 const MCP: &str = "tests/integration/tests/mcp.rs";
 const G03: &str = "tests/integration/tests/equivalence.rs";
+const API_CIRCUIT: &str = "crates/sim-api/tests/circuit.rs";
 const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
@@ -102,6 +103,13 @@ fn tests_of(operation: &str) -> Tests {
             (API_FILES, "the_road_surface_of_a_world_is_read_in_pages"),
             (G03, "a_drive_on_a_map_is_identical_everywhere"),
         ],
+        "get_obstacles" => &[
+            (
+                API_CIRCUIT,
+                "a_car_leaving_the_high_corner_at_speed_is_stopped_by_the_barrier",
+            ),
+            (G03, "a_drive_on_a_map_is_identical_everywhere"),
+        ],
         "run_scenario" => &[
             (API_FILES, "a_scenario_runs_and_repeats_exactly"),
             (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),
@@ -119,6 +127,7 @@ const GUI: &[(&str, &str)] = &[
     ("advance_simulation", "AdvanceSimulation"),
     ("get_world_snapshot", "GetWorldSnapshot"),
     ("get_road_surface", "GetRoadSurface"),
+    ("get_obstacles", "GetObstacles"),
     ("list_maps", "ListMaps"),
     ("list_vehicles", "ListVehicles"),
     ("install_map_package", "InstallMapPackage"),

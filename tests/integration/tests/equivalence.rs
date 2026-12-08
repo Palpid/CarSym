@@ -268,11 +268,30 @@ fn map_requests() -> Vec<Vec<(&'static str, Value)>> {
         ),
         ("get_world_snapshot", json!({"session_id": "s-1"})),
     ];
+    // Into the barrier at the top of the climb.
+    let crash = vec![
+        circuit.clone(),
+        (
+            "spawn_actor",
+            json!({"session_id": "s-1",
+                   "at": {"lane": {"road": "4", "section": 0, "lane": -1, "s": 50.0}}}),
+        ),
+        (
+            "control_vehicle",
+            json!({"session_id": "s-1", "actor_id": 1, "throttle": 1.0}),
+        ),
+        (
+            "advance_simulation",
+            json!({"session_id": "s-1", "ticks": 480}),
+        ),
+        ("get_events", json!({"session_id": "s-1"})),
+    ];
+    let boxes = vec![circuit, ("get_obstacles", json!({"session_id": "s-1"}))];
     let catalogue = vec![
         ("list_vehicles", json!({})),
         ("get_map_package", json!({"id": "carsym-circuit"})),
     ];
-    vec![drive, surface, scenario, package, catalogue]
+    vec![drive, surface, scenario, package, catalogue, crash, boxes]
 }
 
 #[test]
@@ -282,9 +301,11 @@ fn a_drive_on_a_map_is_identical_everywhere() {
         assert_eq!(through_the_command_line(&steps).to_string(), api, "CLI");
         assert_eq!(through_mcp(&steps).to_string(), api, "MCP");
     }
-    let [drive, surface, scenario, package, _] = &map_requests()[..] else {
-        panic!("five runs");
+    let [drive, surface, scenario, package, _, crash, _] = &map_requests()[..] else {
+        panic!("seven runs");
     };
+    let events = through_the_api(crash)["events"].to_string();
+    assert!(events.contains(r#""kind":"obstacle""#), "{events}");
     // Through the junction and beyond, still on the road.
     let car = through_the_api(package)["snapshot"]["entities"][0]["pose"].clone();
     assert!(car["x"].as_f64().unwrap() > 90.0, "{car}");

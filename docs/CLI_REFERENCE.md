@@ -72,7 +72,8 @@ END
 | `validate_map_package`, `install_map_package` | `path` |
 | `create_map_package` | `source` (directorio), `output` (`.carsymmap` que no exista) |
 | `get_road_surface` | `session_id`, `from_patch?` (0) |
-| `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `vehicle?` (`sedan`), `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0}]` |
+| `get_obstacles` | `session_id` |
+| `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `vehicle?` (`sedan`), `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0,"pitch?":0}]` |
 | `destroy_world`, `list_actors`, `get_world_snapshot` | `session_id` |
 | `spawn_actor` | `session_id`, `at`: `{"pose":{"x","y","z?","yaw"}}` `{"lane":{"road","section","lane","s?"}}` o `{"spawn_point":NOMBRE}` (solo con un mapa de paquete) |
 | `destroy_actor`, `inspect_actor` | `session_id`, `actor_id` |
@@ -115,7 +116,7 @@ END
 
 ## Mapas
 
-Entran en el grafo los carriles `driving`, `entry`, `exit`, `onRamp`, `offRamp`, `connectingRamp` y `bidirectional`; cada carril informa su `lane_type` y los `bidirectional` conectan en ambos sentidos. `validate_map` comprueba cada carril en toda su longitud, no solo en la entrada, con un máximo de 1 000 000 de pasos. Se rechazan las líneas de referencia discontinuas (más de 0,05 m o 0,01 rad), los bloques `planView`, `lanes`, `left`, `right` o `center` repetidos, un DTD, más de 64 atributos en un elemento, más de 64 declaraciones de espacios de nombres y más de 1 000 000 de atributos en total. La geometría `paramPoly3` no está soportada.
+Entran en el grafo los carriles `driving`, `entry`, `exit`, `onRamp`, `offRamp`, `connectingRamp` y `bidirectional`; cada carril informa su `lane_type` y los `bidirectional` conectan en ambos sentidos. `validate_map` comprueba cada carril en toda su longitud, no solo en la entrada, con un máximo de 1 000 000 de pasos. Un mapa sin carreteras no es válido. Se rechazan las líneas de referencia discontinuas (más de 0,05 m o 0,01 rad), los bloques `planView`, `lanes`, `left`, `right` o `center` repetidos, un DTD, más de 64 atributos en un elemento, más de 64 declaraciones de espacios de nombres y más de 1 000 000 de atributos en total. La geometría `paramPoly3` no está soportada.
 
 ## Superficie de calzada
 
@@ -126,6 +127,10 @@ Al crear un mundo con mapa se genera una malla de triángulos con la elevación,
 - La calzada es horizontal en sentido transversal: no se aplican el peralte ni `<height>` de los carriles, así que los bordillos quedan a ras.
 - Las intersecciones se rellenan entre carriles solo si sus alturas difieren en 0,1 m como máximo; `validate_map` lista las demás en `unfilled_junctions`.
 - Se rechazan con `invalid_map` pendientes superiores al 100 % y con `limit_exceeded` los mapas de más de 500 000 triángulos.
+
+## Obstáculos y barreras
+
+`get_obstacles` lista las cajas fijas de un mundo: `index` (el que nombran los eventos de colisión), `kind` (`request`, las de `create_world`; `barrier` y `obstacle`, las del paquete), `center`, `half_extents`, `yaw` y `pitch`. Primero van las de la petición.
 
 ## Escenarios
 
@@ -148,7 +153,7 @@ Los vehículos aparecen en el orden declarado antes del primer paso. Los `inputs
 
 ## Archivos
 
-La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño máximo. Solo escribe paquetes nuevos (`map pack`) y el directorio de mapas del usuario (`map install`). Las rutas relativas parten del directorio de trabajo, salvo la ruta del mapa dentro de un archivo de escenario, que parte del directorio de ese archivo.
+La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un tamaño máximo; tuberías, dispositivos y directorios se rechazan con `path_not_allowed`. Solo escribe paquetes nuevos (`map pack`) y el directorio de mapas del usuario (`map install`). Las rutas relativas parten del directorio de trabajo, salvo la ruta del mapa dentro de un archivo de escenario, que parte del directorio de ese archivo.
 
 ## Límites
 
@@ -159,7 +164,8 @@ La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño m
 | Ticks por petición o escenario | 36 000 |
 | Tiempo de simulación por petición | 60 s |
 | Entradas en cola por actor | 256 |
-| Obstáculos | 1 024 |
+| Obstáculos de una petición | 1 024 |
+| Cajas de barreras y obstáculos de un paquete | 2 048 |
 | Entradas por escenario | 10 000 |
 | Mapa | 4 MiB y 200 000 nodos XML |
 | Paquete de mapa | 8 MiB |
@@ -172,7 +178,7 @@ La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño m
 
 ## Limitaciones actuales
 
-- Sin mapa el suelo es plano en `z = 0`; con mapa, bajo la calzada hay un suelo plano 0,1 m por debajo de su punto más bajo. No hay terreno; los únicos obstáculos son las cajas declaradas.
+- Sin mapa el suelo es plano en `z = 0`; con mapa, bajo la calzada hay un suelo plano 0,1 m por debajo de su punto más bajo. No hay terreno; los únicos obstáculos son cajas (las barreras son cadenas de cajas).
 - Sin peralte, bordillos con altura ni marcas viales. Donde se solapan carriles de una intersección en pendiente a distinta altura se pisa el más alto, lo que puede dejar pequeños escalones.
 - El controlador de vehículo de Rapier no retiene un coche en pendiente: solo se compensa cuando está frenado y casi parado (velocidad en el plano de 0,1 m/s como máximo). Sin freno rueda cuesta abajo; no hay freno motor.
 - Hay tres vehículos con valores provisionales no medidos de coches reales; no se admiten especificaciones propias.

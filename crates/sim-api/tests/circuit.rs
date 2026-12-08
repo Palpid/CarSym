@@ -184,3 +184,86 @@ fn every_turn_of_the_junction_is_driveable() {
         }
     }
 }
+
+/// Full throttle up the climbing straight and no steering: the car leaves the
+/// corner at the top at speed, where the road is 7 to 8 m above the ground.
+#[test]
+fn a_car_leaving_the_high_corner_at_speed_is_stopped_by_the_barrier() {
+    let graph = graph();
+    // The corner that ends road 4 turns left about this point, with a radius of
+    // 30 m; the barrier on its outside is 6.2 m further out.
+    let (centre, radius, rail) = ((160.0_f64, 90.0_f64), 30.0, 36.2);
+    for (id, spec) in vehicles() {
+        let mut api = common::api();
+        let session = ok(
+            &mut api,
+            json!({"op": "create_world", "seed": 1, "vehicle": id,
+                   "map": {"package": "carsym-circuit"}}),
+        )["session_id"]
+            .clone();
+        let listed = ok(
+            &mut api,
+            json!({"op": "get_obstacles", "session_id": session}),
+        );
+        let obstacles = listed["obstacles"].as_array().unwrap().clone();
+        ok(
+            &mut api,
+            json!({"op": "spawn_actor", "session_id": session,
+                   "at": {"lane": {"road": "4", "section": 0, "lane": -1, "s": 50.0}}}),
+        );
+        ok(
+            &mut api,
+            json!({"op": "control_vehicle", "session_id": session, "actor_id": 1,
+                   "throttle": 1.0}),
+        );
+        let (mut hit, mut speed_before, mut fastest) = (None, 0.0_f64, 0.0_f64);
+        for tick in 0..60 * 10 {
+            let advanced = ok(
+                &mut api,
+                json!({"op": "advance_simulation", "session_id": session, "ticks": 1}),
+            );
+            let state = ok(
+                &mut api,
+                json!({"op": "get_world_snapshot", "session_id": session}),
+            );
+            let car = &state["snapshot"]["entities"][0];
+            let number = |value: &serde_json::Value| value.as_f64().unwrap();
+            let (x, y, z) = (
+                number(&car["pose"]["x"]),
+                number(&car["pose"]["y"]),
+                number(&car["pose"]["z"]),
+            );
+            let velocity = &car["velocity"]["linear"];
+            let speed = number(&velocity[0]).hypot(number(&velocity[1]));
+            fastest = fastest.max(speed);
+            for event in advanced["events"].as_array().unwrap() {
+                if event["type"] == "collision" && hit.is_none() {
+                    assert_eq!(event["other"]["kind"], "obstacle", "{id}: {event}");
+                    let index = event["other"]["index"].as_u64().unwrap() as usize;
+                    assert_eq!(obstacles[index]["kind"], "barrier", "{id}: {event}");
+                    hit = Some((tick, speed_before));
+                }
+            }
+            speed_before = speed;
+            if y < centre.1 {
+                continue;
+            }
+            // Distance along road 4 for the corner, and the road there.
+            let angle = (y - centre.1).atan2(x - centre.0);
+            let s = (107.123_889_803_847 + radius * angle).min(154.24);
+            let road = graph.road_point("4", s.max(0.0), 0.0).unwrap().z;
+            let from_centre = (x - centre.0).hypot(y - centre.1);
+            if x > centre.0 {
+                // Never through the barrier, over it or under the road.
+                assert!(from_centre < rail, "{id} at tick {tick}: {from_centre}");
+                let height = z - road - spec.rest_height();
+                assert!(height.abs() < 0.6, "{id} at tick {tick}: {height}");
+                let q = &car["orientation"];
+                let up = 1.0 - 2.0 * (number(&q["x"]).powi(2) + number(&q["y"]).powi(2));
+                assert!(up > 0.8, "{id} at tick {tick}: tipped, {up}");
+            }
+        }
+        let (_, speed) = hit.unwrap_or_else(|| panic!("{id}: no collision, {fastest} m/s"));
+        assert!(speed > 15.0, "{id}: only {speed} m/s");
+    }
+}

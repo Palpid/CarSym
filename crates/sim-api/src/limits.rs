@@ -9,7 +9,10 @@ pub struct Limits {
     /// Also bounds the length of a scenario.
     pub max_ticks_per_request: u32,
     pub max_queued_inputs_per_actor: usize,
+    /// Obstacles a request may add to a world.
     pub max_obstacles: usize,
+    /// Boxes that the barriers and obstacles of a map package may amount to.
+    pub max_map_boxes: usize,
     pub max_scenario_inputs: usize,
     pub max_map_bytes: usize,
     /// Size of a map package file.
@@ -45,6 +48,7 @@ impl Default for Limits {
             max_ticks_per_request: 36_000,
             max_queued_inputs_per_actor: 256,
             max_obstacles: 1_024,
+            max_map_boxes: 2_048,
             max_scenario_inputs: 10_000,
             max_map_bytes: 4 << 20,
             max_package_bytes: 8 << 20,

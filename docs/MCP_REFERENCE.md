@@ -51,6 +51,7 @@ Los mapas se instalan en el directorio de datos del usuario (`docs/MAP_FORMAT.md
 | `get_events` | no | Pagina el historial de eventos e indica los descartados |
 | `get_world_snapshot` | no | Estado observable completo |
 | `get_road_surface` | no | Pagina la malla de calzada sobre la que circulan los vehículos de un mundo |
+| `get_obstacles` | no | Barreras y obstáculos con los que chocan los vehículos |
 | `run_scenario` | no | Ejecuta un escenario en un mundo temporal |
 
 Todas publican `inputSchema` y `outputSchema`. Los argumentos y el formato de escenario se describen en `docs/CLI_REFERENCE.md`.

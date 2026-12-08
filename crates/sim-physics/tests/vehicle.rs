@@ -233,6 +233,7 @@ fn wall(face: f64) -> Scene {
             center: [face + 0.1, 0.0, 1.0],
             half_extents: [0.1, 5.0, 1.0],
             yaw: 0.0,
+            pitch: 0.0,
         }],
         ..Scene::default()
     }

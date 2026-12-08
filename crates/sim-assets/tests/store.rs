@@ -52,7 +52,7 @@ fn installing_replaces_the_whole_package_and_leaves_no_partial_files() {
     let directory = data("install");
     let store = MapStore::new(&directory);
     let limits = PackageLimits::default();
-    assert_eq!(ids(&store), [entry("carsym-circuit", "1.0.0", true)]);
+    assert_eq!(ids(&store), [entry("carsym-circuit", "1.1.0", true)]);
 
     assert_eq!(store.install(&package("1.0.0"), &limits).unwrap(), None);
     let replaced = store.install(&package("1.1.0"), &limits).unwrap();
@@ -61,7 +61,7 @@ fn installing_replaces_the_whole_package_and_leaves_no_partial_files() {
     assert_eq!(
         ids(&store),
         [
-            entry("carsym-circuit", "1.0.0", true),
+            entry("carsym-circuit", "1.1.0", true),
             entry("hill-junction", "1.1.0", false)
         ]
     );
@@ -92,7 +92,7 @@ fn a_damaged_or_foreign_installed_file_is_reported_not_trusted() {
     assert_eq!(
         ids(&store),
         [
-            entry("carsym-circuit", "1.0.0", true),
+            entry("carsym-circuit", "1.1.0", true),
             entry("hill-junction", "broken", false),
             entry("other", "broken", false)
         ]
@@ -145,7 +145,7 @@ fn the_included_id_cannot_be_taken_over() {
 fn without_a_data_directory_only_the_included_maps_exist() {
     let store = MapStore::unavailable();
     let limits = PackageLimits::default();
-    assert_eq!(ids(&store), [entry("carsym-circuit", "1.0.0", true)]);
+    assert_eq!(ids(&store), [entry("carsym-circuit", "1.1.0", true)]);
     store.load("carsym-circuit", &limits).unwrap();
     let error = store.install(&package("1.0.0"), &limits).unwrap_err();
     assert!(matches!(error, AssetError::NoDataDirectory), "{error}");

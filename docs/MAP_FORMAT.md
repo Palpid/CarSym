@@ -1,4 +1,4 @@
-# Formato de paquete de mapa (`schema_version` 1)
+# Formato de paquete de mapa (`schema_version` 1 y 2)
 
 Un mapa es **un solo archivo** `*.carsymmap`. Lo valida e instala `crates/sim-assets`, sin conexión y sin ejecutar nada de su contenido.
 
@@ -42,8 +42,25 @@ Se eligió un archivo único frente a un directorio porque se copia y se selecci
 | `bounds` | Caja de la malla de calzada, en metros; se comprueba contra el mapa (tolerancia 0,05 m) |
 | `spawn_points` | De 1 a 64, nombres únicos; cada uno debe caer sobre un carril de conducción |
 | `files` | Tamaño y SHA-256 en minúsculas de `map.xodr` y `LICENSES` |
+| `barriers` | Opcional, solo con `schema_version` 2: barreras de seguridad |
+| `obstacles` | Opcional, solo con `schema_version` 2: otros objetos fijos |
 
 Un campo desconocido o repetido invalida el paquete. Los hashes detectan daños; **no hay firma**, así que no demuestran quién hizo el paquete.
+
+## Barreras y obstáculos (`schema_version` 2)
+
+Se declaran en coordenadas de carretera. El núcleo las convierte en cajas, que son a la vez la geometría de colisión y lo que dibuja el juego (`get_obstacles`).
+
+```json
+"barriers": [{ "road": "5", "s_start": 0.0, "s_end": 163.7, "t": -6.2, "height": 1.2, "width": 0.4 }],
+"obstacles": [{ "road": "1", "s": 35.0, "t": -6.0, "length": 1.0, "width": 1.0, "height": 1.0 }]
+```
+
+- `t` son metros a la izquierda de la línea de referencia, hasta el centro del objeto (máximo 200).
+- Una barrera se parte en tramos rectos de 3 m como máximo que siguen la elevación; sus extremos se solapan y bajan 0,3 m bajo la calzada.
+- Tamaños entre 0 (excluido) y 50 m. El tramo `s_start`–`s_end` y el punto `s` deben estar dentro de la carretera.
+- Un mapa admite 2 048 cajas en total (`max_map_boxes`).
+- Las versiones de la aplicación que solo conocen `schema_version` 1 rechazan estos paquetes como no soportados.
 
 ## Validación
 
@@ -55,7 +72,11 @@ Se rechaza, antes de usar nada:
 - cabeceras con suma de control errónea, archivos truncados o datos tras el final;
 - un paquete de más de 8 MiB, un manifiesto de más de 64 KiB, un mapa de más de 4 MiB o un `LICENSES` de más de 256 KiB;
 - hashes o tamaños que no coinciden;
-- un mapa que el importador rechaza, o cuya calzada supera 500 000 triángulos.
+- un mapa que el importador rechaza, sin carreteras, o cuya calzada supera 500 000 triángulos;
+- barreras u obstáculos fuera de la carretera, de tamaño no válido o por encima del límite de cajas;
+- un `id` que sea un nombre de dispositivo de Windows (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`).
+
+El listado (`list_maps`, el menú del juego) es deliberadamente barato: comprueba el contenedor, el manifiesto y los hashes, pero no importa el mapa. Un mapa listado puede rechazarse al cargarlo; cada carga lo valida por completo.
 
 ## Instalación
 
@@ -69,15 +90,15 @@ Los mapas instalados se guardan en el directorio de datos del usuario, nunca jun
 
 La variable `CARSYM_DATA_DIR` (ruta absoluta) sustituye al directorio `carsym`. CLI, MCP y el juego usan el mismo.
 
-- Se instala escribiendo un archivo temporal, sincronizándolo y renombrándolo: una instalación interrumpida deja la versión anterior.
+- Se instala escribiendo un archivo temporal, sincronizándolo y renombrándolo: una instalación interrumpida deja la versión anterior. La siguiente instalación borra los temporales `.partial` abandonados hace más de una hora.
 - Hay una versión por `id`; instalar otra la sustituye, aunque sea más antigua.
-- Cada carga vuelve a validar el archivo. Uno dañado aparece en la lista con su error y no se usa.
+- Cada carga vuelve a validar el archivo. Uno dañado aparece en la lista con su error o se rechaza al cargarlo, y no se usa.
 - Los `id` de los mapas incluidos están reservados.
 - No hay desinstalación: se borra el archivo.
 
 ## Mapa incluido
 
-`carsym-circuit` va dentro del binario y se construye a partir de `assets/maps/carsym-circuit/`. Es obra propia: un circuito cerrado de unos 630 m con una chicane, subida a 8 m y una intersección en T con un ramal sin salida. Aún no tiene licencia elegida (`LicenseRef-CarSym-Unreleased`).
+`carsym-circuit` va dentro del binario y se construye a partir de `assets/maps/carsym-circuit/`. Es obra propia: un circuito cerrado de unos 630 m con una chicane, subida a 8 m y una intersección en T con un ramal sin salida. Desde su versión 1.1.0 tiene barreras a ambos lados de los tramos elevados (carreteras 4, 5 y 6, que incluyen sus curvas) y cinco obstáculos sobre aceras y aparcamiento, fuera de la trazada. Aún no tiene licencia elegida (`LicenseRef-CarSym-Unreleased`).
 
 ## Crear un paquete
 

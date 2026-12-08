@@ -11,9 +11,9 @@ use crate::{
     ActorDestroyed, ActorList, ActorRef, ActorSpawned, ActorState, AdvanceSimulation, Advanced,
     ApiError, Capabilities, ControlQueued, ControlVehicle, CreateMapPackage, CreateWorld,
     Diagnostics, ErrorCode, EventPage, GetEvents, GetRoadSurface, MapInfo, MapList, MapPackageInfo,
-    MapQuery, MapValidation, NoArguments, PackageCreated, PackageFile, PackageId, PackageInstalled,
-    PackageValidation, RoadSurfacePage, RunScenario, ScenarioResult, SessionRef, SpawnActor,
-    VehicleList, WorldCreated, WorldDestroyed, WorldState,
+    MapQuery, MapValidation, NoArguments, ObstacleList, PackageCreated, PackageFile, PackageId,
+    PackageInstalled, PackageValidation, RoadSurfacePage, RunScenario, ScenarioResult, SessionRef,
+    SpawnActor, VehicleList, WorldCreated, WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -171,6 +171,9 @@ operations! {
     GetRoadSurface(GetRoadSurface) -> RoadSurfacePage, "get_road_surface", false,
         "sim_map::LaneGraph::surface",
         "Page through the road surface triangles that the vehicles of a world drive on.";
+    GetObstacles(SessionRef) -> ObstacleList, "get_obstacles", false,
+        "sim_assets::Package::barriers",
+        "List the fixed boxes of a world: guard rails and obstacles that vehicles collide with.";
     RunScenario(RunScenario) -> ScenarioResult, "run_scenario", false,
         "sim_physics::Simulation",
         "Run a declarative scenario in a temporary world and return the outcome.";

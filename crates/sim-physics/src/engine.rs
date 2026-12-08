@@ -103,8 +103,7 @@ impl Engine {
         let mut obstacles = Vec::new();
         for (index, obstacle) in scene.obstacles.iter().enumerate() {
             let [x, y, z] = obstacle.half_extents;
-            let orientation = sim_core::Orientation::from_yaw(obstacle.yaw);
-            let position = pose(obstacle.center, orientation);
+            let position = pose(obstacle.center, obstacle.orientation());
             obstacles.push((position, Cuboid::new(Vector::new(x, y, z))));
             colliders.insert(
                 ColliderBuilder::cuboid(x, y, z)

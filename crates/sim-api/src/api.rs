@@ -9,13 +9,13 @@ use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
     Capabilities, ControlQueued, DEFAULT_VEHICLE, ErrorCode, EventPage, FileAccess, Limits,
-    MapValidation, OPERATIONS, OperationSummary, Request, Response, RoadSurfacePage,
+    MapValidation, OPERATIONS, ObstacleList, OperationSummary, Request, Response, RoadSurfacePage,
     SURFACE_VERSION, SurfaceSummary, WorldCreated, WorldDestroyed, WorldState, vehicle,
 };
 use crate::{diagnostics, map, maps, scenario, strict};
 
 const LIMITATIONS: &[&str] = &[
-    "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles.",
+    "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles; guard rails are chains of boxes up to 3 m long.",
     "The road surface is level across: no superelevation, raised kerbs or terrain, and no markings.",
     "Where the lanes of a sloping junction overlap at different heights the highest one is driven on.",
     "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
@@ -346,6 +346,13 @@ impl Api {
                     next_patch: (next < total).then_some(next as u32),
                     patches,
                     session_id: request.session_id,
+                }))
+            }
+            Request::GetObstacles(request) => {
+                let obstacles = self.session(&request.session_id)?.boxes().to_vec();
+                Response::GetObstacles(Box::new(ObstacleList {
+                    session_id: request.session_id,
+                    obstacles,
                 }))
             }
             Request::ListMaps(_) => Response::ListMaps(Box::new(maps::list(&self.maps, &limits)?)),
