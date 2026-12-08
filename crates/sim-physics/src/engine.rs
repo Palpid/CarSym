@@ -13,9 +13,20 @@ use sim_core::{
 use crate::vehicle::{apply_control, new_controller, pose, state};
 use crate::{GRAVITY, Scene, VehicleSpec};
 
-/// A contact is a collision once the shapes are this close, in metres. The
-/// solver also holds speculative contacts further out, which are not collisions.
+/// A contact is a collision once the shapes are this close, in metres, or once
+/// the solver has pushed them apart. The other speculative contacts it holds
+/// further out are not collisions.
 const TOUCH_DISTANCE: f64 = 0.01;
+
+/// Most that two vehicles may approach each other in one collision substep, as a
+/// share of the thinnest half extent of the chassis. Rapier's continuous
+/// collision detection never sweeps one `ccd_enabled` body against another, so
+/// this subdivision is what keeps vehicles solid.
+const APPROACH_PER_SUBSTEP: f64 = 0.5;
+
+/// Most collision substeps in one tick. With the default chassis it covers an
+/// approach of 25.6 m per tick; the tests go up to 300 m/s of closing speed.
+const MAX_SUBSTEPS: u32 = 128;
 
 /// Obstacles and the ground carry their identity in `Collider::user_data`.
 const GROUND_TAG: u128 = u128::MAX;
@@ -141,17 +152,49 @@ impl Engine {
         }
     }
 
+    /// Into how many parts the collision step of this tick must be split: more
+    /// than one only while two vehicles that can reach each other approach fast.
+    fn substeps(&self, dt: f64) -> u32 {
+        let half = Vector::from_array(self.spec.chassis_half_extents);
+        let radius = half.length();
+        let per_substep = APPROACH_PER_SUBSTEP * half.min_element();
+        let states: Vec<(Vector, Vector, f64)> = self
+            .vehicles
+            .values()
+            .map(|vehicle| {
+                let body = &self.bodies[vehicle.chassis];
+                let spin = body.angvel().length() * radius;
+                (body.translation(), body.linvel(), spin)
+            })
+            .collect();
+        let mut approach: f64 = 0.0;
+        for (index, &(position, velocity, spin)) in states.iter().enumerate() {
+            for &(other_position, other_velocity, other_spin) in &states[index + 1..] {
+                // Fastest that two surface points can close in, over this tick.
+                let travel = ((velocity - other_velocity).length() + spin + other_spin) * dt;
+                if (position - other_position).length() <= 2.0 * radius + travel {
+                    approach = approach.max(travel);
+                }
+            }
+        }
+        // A float to integer conversion saturates, and NaN becomes zero.
+        ((approach / per_substep).ceil() as u32).clamp(1, MAX_SUBSTEPS)
+    }
+
     /// Contacts involving a vehicle, as seen after the last pipeline step.
     fn contacts(&self) -> BTreeSet<Collision> {
         self.narrow_phase
             .contact_pairs()
             .filter(|pair| {
+                // A glancing or fast hit can be solved while the shapes are
+                // still apart: then only the impulse shows it.
                 pair.has_any_active_contact()
-                    && pair
-                        .manifolds()
-                        .iter()
-                        .flat_map(|manifold| &manifold.points)
-                        .any(|point| point.dist <= TOUCH_DISTANCE)
+                    && (pair.total_impulse_magnitude() > 0.0
+                        || pair
+                            .manifolds()
+                            .iter()
+                            .flat_map(|manifold| &manifold.points)
+                            .any(|point| point.dist <= TOUCH_DISTANCE))
             })
             .filter_map(|pair| {
                 let target = |handle: ColliderHandle| target(self.colliders[handle].user_data);
@@ -194,28 +237,35 @@ impl Dynamics for Engine {
         let dt = timestep.seconds();
         self.sync(actors);
         self.drive(actors, dt);
+        // The vehicle impulses above are for the whole tick; only moving the
+        // bodies and solving their contacts is subdivided.
+        let substeps = self.substeps(dt);
         let parameters = IntegrationParameters {
-            dt,
+            dt: dt / f64::from(substeps),
             ..IntegrationParameters::default()
         };
-        self.pipeline.step(
-            // Gravity is already applied, see `Engine::drive`.
-            Vector::ZERO,
-            &parameters,
-            &mut self.islands,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
-            &mut self.bodies,
-            &mut self.colliders,
-            &mut self.impulse_joints,
-            &mut self.multibody_joints,
-            &mut self.soft_bodies,
-            &mut self.ccd,
-            &(),
-            &(),
-        );
+        let mut touching = BTreeSet::new();
+        for _ in 0..substeps {
+            self.pipeline.step(
+                // Gravity is already applied, see `Engine::drive`.
+                Vector::ZERO,
+                &parameters,
+                &mut self.islands,
+                &mut self.broad_phase,
+                &mut self.narrow_phase,
+                &mut self.bodies,
+                &mut self.colliders,
+                &mut self.impulse_joints,
+                &mut self.multibody_joints,
+                &mut self.soft_bodies,
+                &mut self.ccd,
+                &(),
+                &(),
+            );
+            // A contact can begin and end within one tick.
+            touching.append(&mut self.contacts());
+        }
 
-        let touching = self.contacts();
         let collisions = touching.difference(&self.touching).copied().collect();
         self.touching = touching;
 
