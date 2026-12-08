@@ -12,6 +12,8 @@ pub struct Limits {
     pub max_obstacles: usize,
     pub max_scenario_inputs: usize,
     pub max_map_bytes: usize,
+    /// Size of a map package file.
+    pub max_package_bytes: usize,
     /// XML nodes of a map, including text and comments.
     pub max_map_nodes: u32,
     /// Attributes of all elements of a map; one element may have 64.
@@ -45,6 +47,7 @@ impl Default for Limits {
             max_obstacles: 1_024,
             max_scenario_inputs: 10_000,
             max_map_bytes: 4 << 20,
+            max_package_bytes: 8 << 20,
             max_map_nodes: 200_000,
             max_map_attributes: 1_000_000,
             max_surface_triangles: 500_000,

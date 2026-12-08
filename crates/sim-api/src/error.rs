@@ -1,5 +1,6 @@
 use schemars::JsonSchema;
 use serde::Serialize;
+use sim_assets::AssetError;
 use sim_core::SimError;
 use sim_map::MapError;
 use sim_physics::PhysicsError;
@@ -29,6 +30,12 @@ pub enum ErrorCode {
     /// Valid OpenDRIVE using a feature the importer does not implement.
     UnsupportedMap,
     InvalidScenario,
+    /// A map package is damaged, unsafe or inconsistent.
+    InvalidPackage,
+    /// A package of another format or application version.
+    UnsupportedPackage,
+    /// No included or installed map has the id.
+    UnknownMap,
     UnstableTimestep,
     FileNotFound,
     PathNotAllowed,
@@ -137,5 +144,27 @@ impl From<MapError> for ApiError {
             | MapError::DanglingReference { .. } => ErrorCode::InvalidMap,
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<AssetError> for ApiError {
+    fn from(error: AssetError) -> Self {
+        let code = match &error {
+            AssetError::Archive(_)
+            | AssetError::Entry { .. }
+            | AssetError::Manifest(_)
+            | AssetError::Hash { .. } => ErrorCode::InvalidPackage,
+            AssetError::Unsupported(_) => ErrorCode::UnsupportedPackage,
+            AssetError::Limit { .. } => ErrorCode::LimitExceeded,
+            AssetError::Map(map) => return map.clone().into(),
+            AssetError::NotFound(_) => ErrorCode::UnknownMap,
+            AssetError::Reserved(_) => ErrorCode::InvalidArgument,
+            AssetError::NoDataDirectory | AssetError::Io { .. } => ErrorCode::IoError,
+        };
+        let api = Self::new(code, error.to_string());
+        match code {
+            ErrorCode::UnknownMap => api.with_hint("list_maps lists the maps"),
+            _ => api,
+        }
     }
 }

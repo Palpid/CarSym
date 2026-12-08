@@ -9,10 +9,11 @@ use serde_json::Value;
 
 use crate::{
     ActorDestroyed, ActorList, ActorRef, ActorSpawned, ActorState, AdvanceSimulation, Advanced,
-    ApiError, Capabilities, ControlQueued, ControlVehicle, CreateWorld, Diagnostics, ErrorCode,
-    EventPage, GetEvents, GetRoadSurface, MapInfo, MapQuery, MapValidation, NoArguments,
-    RoadSurfacePage, RunScenario, ScenarioResult, SessionRef, SpawnActor, WorldCreated,
-    WorldDestroyed, WorldState,
+    ApiError, Capabilities, ControlQueued, ControlVehicle, CreateMapPackage, CreateWorld,
+    Diagnostics, ErrorCode, EventPage, GetEvents, GetRoadSurface, MapInfo, MapList, MapPackageInfo,
+    MapQuery, MapValidation, NoArguments, PackageCreated, PackageFile, PackageId, PackageInstalled,
+    PackageValidation, RoadSurfacePage, RunScenario, ScenarioResult, SessionRef, SpawnActor,
+    VehicleList, WorldCreated, WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -119,6 +120,24 @@ operations! {
     GetMapInfo(MapQuery) -> MapInfo, "get_map_info", false,
         "sim_map::LaneGraph",
         "Describe the roads, driving lanes, connections and spawn points of a map.";
+    ListMaps(NoArguments) -> MapList, "list_maps", false,
+        "sim_assets::MapStore::list",
+        "List the included and installed map packages.";
+    GetMapPackage(PackageId) -> MapPackageInfo, "get_map_package", false,
+        "sim_assets::MapStore::load",
+        "Describe one map package: manifest, map and spawn points.";
+    ValidateMapPackage(PackageFile) -> PackageValidation, "validate_map_package", false,
+        "sim_assets::Package::read",
+        "Check a map package file without installing it.";
+    CreateMapPackage(CreateMapPackage) -> PackageCreated, "create_map_package", true,
+        "sim_assets::Package::build",
+        "Make a map package file from a directory with a manifest, a map and licences.";
+    InstallMapPackage(PackageFile) -> PackageInstalled, "install_map_package", true,
+        "sim_assets::MapStore::install",
+        "Validate a local map package file and install it for the current user.";
+    ListVehicles(NoArguments) -> VehicleList, "list_vehicles", false,
+        "sim_physics::VehicleSpec::catalog",
+        "List the vehicles that a world can use; their values are placeholders.";
     CreateWorld(CreateWorld) -> WorldCreated, "create_world", true,
         "sim_physics::Simulation::new",
         "Create a session holding one world with an explicit seed.";

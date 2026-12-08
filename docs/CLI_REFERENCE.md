@@ -13,8 +13,12 @@ cargo build --release -p simctl
 |---|---|---|
 | `simctl capabilities` | `get_capabilities` | Operaciones implementadas, límites y limitaciones |
 | `simctl doctor` | `run_diagnostics` | Comprueba la importación de mapas y la repetibilidad de la física |
-| `simctl map validate <ARCHIVO>` | `validate_map` | Importa un mapa OpenDRIVE y evalúa todos sus carriles |
-| `simctl map info <ARCHIVO>` | `get_map_info` | Carreteras, carriles, conexiones y puntos de aparición |
+| `simctl map list` | `list_maps` | Mapas incluidos e instalados |
+| `simctl map validate <ARCHIVO>` | `validate_map` o `validate_map_package` | Un mapa OpenDRIVE, o un paquete si termina en `.carsymmap` |
+| `simctl map info <MAPA>` | `get_map_package` o `get_map_info` | Un paquete por su `id`, o un archivo OpenDRIVE. Un `id` no tiene puntos ni barras: un archivo sin extensión se escribe `./nombre` |
+| `simctl map pack <DIRECTORIO> <SALIDA.carsymmap>` | `create_map_package` | Crea un paquete; no sobrescribe |
+| `simctl map install <ARCHIVO>` | `install_map_package` | Valida e instala un paquete local para el usuario |
+| `simctl vehicle list` | `list_vehicles` | Vehículos disponibles, con valores provisionales |
 | `simctl scenario run <ARCHIVO> [--events-from N]` | `run_scenario` | Ejecuta un escenario declarativo; `--events-from` salta los primeros N eventos |
 | `simctl session` | todas | Lee una petición JSON por línea de la entrada estándar |
 
@@ -38,8 +42,8 @@ Cada respuesta es una línea JSON en la salida estándar:
 | 0 | Correcto | |
 | 1 | Fallo interno o de entrada/salida; `doctor` con alguna comprobación fallida | `internal`, `io_error` |
 | 2 | Uso incorrecto o petición mal formada | `invalid_request`, `unsupported_version`, `unknown_operation` |
-| 3 | Valor, mapa o escenario no válido | `invalid_argument`, `invalid_map`, `unsupported_map`, `invalid_scenario`, `unstable_timestep`, `stale_input`, `invalid_spawn` |
-| 4 | No encontrado | `unknown_session`, `unknown_actor`, `unknown_lane`, `file_not_found` |
+| 3 | Valor, mapa o escenario no válido | `invalid_argument`, `invalid_map`, `unsupported_map`, `invalid_package`, `unsupported_package`, `invalid_scenario`, `unstable_timestep`, `stale_input`, `invalid_spawn` |
+| 4 | No encontrado | `unknown_session`, `unknown_actor`, `unknown_lane`, `unknown_map`, `file_not_found` |
 | 5 | Límite de recursos | `limit_exceeded`, `deadline_exceeded` |
 | 6 | Acceso denegado | `path_not_allowed`, `file_access_disabled` |
 
@@ -62,11 +66,15 @@ END
 | `op` | Argumentos (`?` = opcional) |
 |---|---|
 | `get_capabilities`, `run_diagnostics` | ninguno |
-| `validate_map`, `get_map_info` | `map`: `{"path":…}` o `{"xodr":…}` |
+| `validate_map`, `get_map_info` | `map`: `{"path":…}`, `{"xodr":…}` o `{"package":ID}` |
+| `list_maps`, `list_vehicles` | ninguno |
+| `get_map_package` | `id` |
+| `validate_map_package`, `install_map_package` | `path` |
+| `create_map_package` | `source` (directorio), `output` (`.carsymmap` que no exista) |
 | `get_road_surface` | `session_id`, `from_patch?` (0) |
-| `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0}]` |
+| `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `vehicle?` (`sedan`), `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0}]` |
 | `destroy_world`, `list_actors`, `get_world_snapshot` | `session_id` |
-| `spawn_actor` | `session_id`, `at`: `{"pose":{"x","y","z?","yaw"}}` o `{"lane":{"road","section","lane","s?"}}` |
+| `spawn_actor` | `session_id`, `at`: `{"pose":{"x","y","z?","yaw"}}` `{"lane":{"road","section","lane","s?"}}` o `{"spawn_point":NOMBRE}` (solo con un mapa de paquete) |
 | `destroy_actor`, `inspect_actor` | `session_id`, `actor_id` |
 | `control_vehicle` | `session_id`, `actor_id`, `throttle?` (0), `brake?` (0), `steer?` (0), `gear?` (1), `tick?` (el actual) |
 | `advance_simulation` | `session_id`, `ticks` |
@@ -77,6 +85,21 @@ END
 
 Los esquemas JSON completos de entrada y salida son los que publica el servidor MCP en `tools/list`.
 
+## Paquetes de mapa y vehículos
+
+El formato, la validación y el directorio de instalación están en `docs/MAP_FORMAT.md`. Incluido viene `carsym-circuit`.
+
+```sh
+simctl map list
+simctl map info carsym-circuit
+simctl session <<'END'
+{"op":"create_world","seed":1,"map":{"package":"carsym-circuit"},"vehicle":"compact"}
+{"op":"spawn_actor","session_id":"s-1","at":{"spawn_point":"salida"}}
+END
+```
+
+`list_vehicles` da `sedan` (el de por defecto), `compact` y `van`, todos con `placeholder: true`: valores elegidos a mano, no medidos de un coche real. Todos los vehículos de un mundo son del mismo tipo. Los escenarios admiten el mismo campo `vehicle`.
+
 ## Eventos
 
 `advance_simulation` lista como máximo 1 000 eventos y da el total en `events_total`. `get_events` pagina el historial de la sesión: cada evento tiene una posición desde el inicio; la respuesta trae `events`, `from` (posición del primero), `next` (donde seguir), `total` y `dropped`. La sesión conserva los 20 000 más recientes; si se pide una posición ya descartada, `from` es mayor que lo pedido. Un evento se registra en el paso que sigue a su causa: un vehículo recién creado aún no aparece. En `run_scenario`, que no deja sesión, se pagina repitiendo la ejecución con `events_from`.
@@ -86,7 +109,7 @@ Los esquemas JSON completos de entrada y salida son los que publica el servidor 
 - `spawn_actor` y los escenarios rechazan con `invalid_spawn` un vehículo hundido en la calzada o en el suelo, sin apoyo bajo alguna rueda (como máximo 1 m por debajo de la altura de reposo), o cuyo chasis o ruedas se solapan con un obstáculo o con otro vehículo.
 - Sin `z`, un vehículo se apoya en la superficie más alta bajo ese punto (la calzada o el suelo), con el cabeceo y el balanceo de la pendiente. En un puente hay que dar `z` para elegir el nivel inferior.
 - En un carril, sin `s`, aparece a media longitud de vehículo del extremo por donde entra el tráfico, y se apoya en la calzada de ese carril.
-- Una especificación de vehículo (solo accesible como biblioteca) se rechaza si la adherencia lateral o las fuerzas de motor, marcha atrás o freno pueden volcarlo en terreno llano.
+- Una especificación de vehículo (las propias solo son accesibles como biblioteca) se rechaza si la adherencia lateral o las fuerzas de motor, marcha atrás o freno pueden volcarlo en terreno llano.
 - `timestep_seconds` tiene un mínimo de 0,0001.
 - Se admiten como máximo 4 096 eventos pendientes entre dos pasos; después, crear o destruir actores devuelve `limit_exceeded`.
 
@@ -125,7 +148,7 @@ Los vehículos aparecen en el orden declarado antes del primer paso. Los `inputs
 
 ## Archivos
 
-La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño máximo. Las rutas relativas parten del directorio de trabajo, salvo la ruta del mapa dentro de un archivo de escenario, que parte del directorio de ese archivo.
+La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño máximo. Solo escribe paquetes nuevos (`map pack`) y el directorio de mapas del usuario (`map install`). Las rutas relativas parten del directorio de trabajo, salvo la ruta del mapa dentro de un archivo de escenario, que parte del directorio de ese archivo.
 
 ## Límites
 
@@ -139,6 +162,7 @@ La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño m
 | Obstáculos | 1 024 |
 | Entradas por escenario | 10 000 |
 | Mapa | 4 MiB y 200 000 nodos XML |
+| Paquete de mapa | 8 MiB |
 | Línea de petición o archivo de escenario | 8 MiB |
 | Eventos listados por respuesta | 1 000 (`events_total` indica el total) |
 | Eventos conservados por sesión | 20 000 |
@@ -151,7 +175,8 @@ La CLI lee cualquier archivo que el usuario pueda leer, siempre con un tamaño m
 - Sin mapa el suelo es plano en `z = 0`; con mapa, bajo la calzada hay un suelo plano 0,1 m por debajo de su punto más bajo. No hay terreno; los únicos obstáculos son las cajas declaradas.
 - Sin peralte, bordillos con altura ni marcas viales. Donde se solapan carriles de una intersección en pendiente a distinta altura se pisa el más alto, lo que puede dejar pequeños escalones.
 - El controlador de vehículo de Rapier no retiene un coche en pendiente: solo se compensa cuando está frenado y casi parado (velocidad en el plano de 0,1 m/s como máximo). Sin freno rueda cuesta abajo; no hay freno motor.
-- Hay una sola especificación de vehículo, con valores provisionales no medidos de un coche real.
+- Hay tres vehículos con valores provisionales no medidos de coches reales; no se admiten especificaciones propias.
+- Los paquetes de mapa solo contienen OpenDRIVE: sin decorado, sin firma y sin desinstalación.
 - No hay tráfico, semáforos, sensores, meteorología, repetición ni benchmarks.
 - Una petición que supera su tiempo termina con `deadline_exceeded` y `completed_ticks`. En `advance_simulation` esos ticks quedan aplicados y la sesión sigue siendo utilizable; sus eventos se leen con `get_events`. Hasta dónde llega depende de la máquina. El tiempo se comprueba entre pasos: un paso en curso no se interrumpe.
 - No hay opciones para cambiar ese tiempo ni para cancelar en la CLI; interrumpir el proceso descarta las sesiones.

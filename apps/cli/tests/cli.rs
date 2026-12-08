@@ -177,3 +177,51 @@ fn an_endless_file_is_refused() {
     let (code, reply) = one(&["map", "validate", "/dev/zero"]);
     assert_eq!(code, 5, "{reply}");
 }
+
+#[test]
+fn map_packages_are_managed_from_the_command_line() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-packages");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_simctl"))
+            .args(args)
+            .current_dir(&scratch)
+            .env("CARSYM_DATA_DIR", scratch.join("data"))
+            .output()
+            .unwrap();
+        let reply = replies(&output).remove(0);
+        (output.status.code().unwrap(), reply)
+    };
+    let source = fixtures().join("packages/hill");
+    let (code, reply) = run(&["map", "pack", source.to_str().unwrap(), "hill.carsymmap"]);
+    assert_eq!(code, 0, "{reply}");
+
+    let (code, reply) = run(&["map", "validate", "hill.carsymmap"]);
+    assert_eq!((code, &reply["op"]), (0, &json!("validate_map_package")));
+
+    let (code, reply) = run(&["map", "install", "hill.carsymmap"]);
+    assert_eq!((code, &reply["result"]["id"]), (0, &json!("hill-junction")));
+
+    let (code, reply) = run(&["map", "list"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["maps"][1]["id"], "hill-junction");
+
+    let (code, reply) = run(&["map", "info", "hill-junction"]);
+    assert_eq!((code, &reply["op"]), (0, &json!("get_map_package")));
+    assert_eq!(reply["result"]["spawn_points"][0]["name"], "salida");
+
+    let (code, reply) = run(&["vehicle", "list"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["vehicles"][0]["id"], "sedan");
+
+    let (code, reply) = run(&["map", "info", "nothing"]);
+    assert_eq!((code, &reply["error"]["code"]), (4, &json!("unknown_map")));
+
+    std::fs::write(scratch.join("junk.carsymmap"), b"junk").unwrap();
+    let (code, reply) = run(&["map", "install", "junk.carsymmap"]);
+    assert_eq!(
+        (code, &reply["error"]["code"]),
+        (3, &json!("invalid_package"))
+    );
+}

@@ -37,9 +37,12 @@ enum Command {
     Capabilities,
     /// Check that this installation works, without a display or a GPU.
     Doctor,
-    /// Inspect OpenDRIVE maps.
+    /// Inspect OpenDRIVE maps and manage map packages.
     #[command(subcommand)]
     Map(MapCommand),
+    /// The vehicles a world can use.
+    #[command(subcommand)]
+    Vehicle(VehicleCommand),
     /// Run declarative scenarios.
     #[command(subcommand)]
     Scenario(ScenarioCommand),
@@ -50,10 +53,26 @@ enum Command {
 
 #[derive(Subcommand)]
 enum MapCommand {
-    /// Check that a map can be imported.
+    /// List the included and installed map packages.
+    List,
+    /// Check an OpenDRIVE map, or a .carsymmap package.
     Validate { file: String },
-    /// Describe roads, driving lanes and spawn points.
-    Info { file: String },
+    /// Describe a map package by id, or the roads and lanes of an OpenDRIVE file.
+    Info {
+        /// An id has no dot or slash; write ./name for a file without extension.
+        map: String,
+    },
+    /// Make a .carsymmap package from a directory with manifest.json, map.xodr
+    /// and LICENSES.
+    Pack { source: String, output: String },
+    /// Validate a local .carsymmap package and install it for this user.
+    Install { file: String },
+}
+
+#[derive(Subcommand)]
+enum VehicleCommand {
+    /// List the vehicles; their values are placeholders.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -78,11 +97,14 @@ fn exit_status(code: ErrorCode) -> u8 {
         | ErrorCode::UnsupportedMap
         | ErrorCode::InvalidSpawn
         | ErrorCode::InvalidScenario
+        | ErrorCode::InvalidPackage
+        | ErrorCode::UnsupportedPackage
         | ErrorCode::UnstableTimestep
         | ErrorCode::StaleInput => 3,
         ErrorCode::UnknownSession
         | ErrorCode::UnknownActor
         | ErrorCode::UnknownLane
+        | ErrorCode::UnknownMap
         | ErrorCode::FileNotFound => 4,
         ErrorCode::LimitExceeded | ErrorCode::DeadlineExceeded => 5,
         ErrorCode::PathNotAllowed | ErrorCode::FileAccessDisabled => 6,
@@ -128,10 +150,25 @@ fn run(command: Command) -> io::Result<u8> {
         Command::Session => return session(&mut api),
         Command::Capabilities => ("get_capabilities", json!({})),
         Command::Doctor => ("run_diagnostics", json!({})),
+        Command::Map(MapCommand::List) => ("list_maps", json!({})),
+        Command::Map(MapCommand::Validate { file }) if file.ends_with(".carsymmap") => {
+            ("validate_map_package", json!({"path": file}))
+        }
         Command::Map(MapCommand::Validate { file }) => {
             ("validate_map", json!({"map": {"path": file}}))
         }
-        Command::Map(MapCommand::Info { file }) => ("get_map_info", json!({"map": {"path": file}})),
+        Command::Map(MapCommand::Info { map }) if !map.contains(['.', '/', '\\']) => {
+            ("get_map_package", json!({"id": map}))
+        }
+        Command::Map(MapCommand::Info { map }) => ("get_map_info", json!({"map": {"path": map}})),
+        Command::Map(MapCommand::Pack { source, output }) => (
+            "create_map_package",
+            json!({"source": source, "output": output}),
+        ),
+        Command::Map(MapCommand::Install { file }) => {
+            ("install_map_package", json!({"path": file}))
+        }
+        Command::Vehicle(VehicleCommand::List) => ("list_vehicles", json!({})),
         Command::Scenario(ScenarioCommand::Run { file, events_from }) => (
             "run_scenario",
             json!({"scenario": {"path": file}, "events_from": events_from}),

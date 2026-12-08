@@ -15,7 +15,7 @@ const MAP: &str = r#"<OpenDRIVE>
 </OpenDRIVE>"#;
 
 pub(crate) fn run() -> Diagnostics {
-    let checks = vec![opendrive_import(), physics_repeatability()];
+    let checks = vec![opendrive_import(), physics_repeatability(), included_maps()];
     Diagnostics {
         healthy: checks.iter().all(|check| check.ok),
         version: env!("CARGO_PKG_VERSION"),
@@ -36,6 +36,21 @@ fn opendrive_import() -> Check {
     };
     Check {
         name: "opendrive_import",
+        ok,
+        detail,
+    }
+}
+
+fn included_maps() -> Check {
+    let (ok, detail) = match sim_assets::included(&sim_assets::PackageLimits::default()) {
+        Ok(maps) => (
+            !maps.is_empty(),
+            format!("{} map package(s) valid", maps.len()),
+        ),
+        Err(error) => (false, error.to_string()),
+    };
+    Check {
+        name: "included_maps",
         ok,
         detail,
     }

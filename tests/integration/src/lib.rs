@@ -80,8 +80,14 @@ pub struct Mcp {
 impl Mcp {
     /// Starts the server with `args` without performing the handshake.
     pub fn start(args: &[&str]) -> Self {
+        Self::start_with(args, &[])
+    }
+
+    /// Like [`Self::start`], with extra environment variables.
+    pub fn start_with(args: &[&str], environment: &[(&str, &Path)]) -> Self {
         let mut child = Command::new(binary("sim-mcp-server"))
             .args(args)
+            .envs(environment.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

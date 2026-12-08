@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sim_assets::{Manifest, SpawnPoint};
 use sim_core::{EntityId, EntitySnapshot, Event, Pose, SurfacePatch, WorldSnapshot};
 use sim_map::{DrivingDirection, LaneId, LaneType, Road};
-use sim_physics::BoxObstacle;
+use sim_physics::{BoxObstacle, VehicleSpec};
 
 use crate::Limits;
 
@@ -23,6 +24,8 @@ pub enum MapSource {
     Path(String),
     /// The document itself.
     Xodr(String),
+    /// The id of an included or installed map package.
+    Package(String),
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -42,6 +45,10 @@ pub struct CreateWorld {
     /// drive on. Without one the ground is flat at `z = 0`.
     #[serde(default)]
     pub map: Option<MapSource>,
+    /// The kind of every vehicle of the world, from list_vehicles. Defaults to
+    /// `sedan`.
+    #[serde(default)]
+    pub vehicle: Option<String>,
     /// Fixed boxes on the ground.
     #[serde(default)]
     pub obstacles: Vec<BoxObstacle>,
@@ -92,6 +99,8 @@ pub enum SpawnAt {
     Pose(PoseSpec),
     /// A point on a lane centerline of the world's map.
     Lane(LanePoint),
+    /// A spawn point of the world's map package, by name.
+    SpawnPoint(String),
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -191,6 +200,9 @@ pub struct Scenario {
     /// A relative path is resolved from the directory of the scenario file.
     #[serde(default)]
     pub map: Option<MapSource>,
+    /// As in create_world.
+    #[serde(default)]
+    pub vehicle: Option<String>,
     #[serde(default)]
     pub obstacles: Vec<BoxObstacle>,
     /// Spawned in this order before the first step.
@@ -224,7 +236,7 @@ pub struct RunScenario {
 pub struct OperationSummary {
     pub name: &'static str,
     pub summary: &'static str,
-    /// Whether it changes the state of a session.
+    /// Whether it changes the state of a session or writes a file.
     pub mutates: bool,
 }
 
@@ -332,6 +344,7 @@ pub struct WorldCreated {
     pub session_id: String,
     pub seed: u64,
     pub timestep_seconds: f64,
+    pub vehicle: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map: Option<MapSummary>,
 }
@@ -424,4 +437,102 @@ pub struct ScenarioResult {
     pub events: Vec<Event>,
     pub events_total: usize,
     pub snapshot: WorldSnapshot,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PackageId {
+    pub id: String,
+}
+
+/// A map package file, subject to the file access of this process.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PackageFile {
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateMapPackage {
+    /// A directory holding `manifest.json` (without `bounds` and `files`),
+    /// `map.xodr` and `LICENSES`.
+    pub source: String,
+    /// The `.carsymmap` file to write. It must not exist.
+    pub output: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MapListing {
+    pub id: String,
+    /// Part of the application rather than installed by the user.
+    pub included: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    /// Names, for `{"spawn_point": name}` of spawn_actor.
+    pub spawn_points: Vec<String>,
+    /// Why an installed file cannot be used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MapList {
+    pub maps: Vec<MapListing>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SpawnPose {
+    #[serde(flatten)]
+    pub point: SpawnPoint,
+    /// On the road, not at the height of a vehicle.
+    pub pose: Pose,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MapPackageInfo {
+    pub included: bool,
+    pub manifest: Manifest,
+    pub map: MapSummary,
+    pub spawn_points: Vec<SpawnPose>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PackageValidation {
+    /// Always true: an invalid package is reported as an error.
+    pub valid: bool,
+    pub manifest: Manifest,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PackageCreated {
+    pub id: String,
+    pub version: String,
+    pub output: String,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PackageInstalled {
+    pub id: String,
+    pub version: String,
+    /// The version of the same id that this one replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced_version: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct VehicleInfo {
+    pub id: &'static str,
+    /// True: the values are hand-picked, not measured from a real vehicle.
+    pub placeholder: bool,
+    pub spec: VehicleSpec,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct VehicleList {
+    /// The first is the default.
+    pub vehicles: Vec<VehicleInfo>,
 }

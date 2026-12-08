@@ -1,41 +1,80 @@
+use sim_assets::{MapStore, PackageLimits, SpawnPoint};
 use sim_core::Pose;
 use sim_map::{
     DrivingDirection, ImportLimits, Lane, LaneGraph, LaneId, MapError, RoadSurface, SurfaceLimits,
 };
+use sim_physics::VehicleSpec;
 
 use crate::{ApiError, ErrorCode, vehicle_spec};
 use crate::{FileAccess, LaneInfo, LanePoint, Limits, MapInfo, MapSource, MapSummary};
 
+/// A map ready to use, with the spawn points of its package if it has one.
+pub(crate) struct LoadedMap {
+    pub graph: LaneGraph,
+    pub spawn_points: Vec<SpawnPoint>,
+}
+
+pub(crate) fn package_limits(limits: &Limits) -> PackageLimits {
+    PackageLimits {
+        max_package_bytes: limits.max_package_bytes,
+        max_map_bytes: limits.max_map_bytes,
+        import: import_limits(limits),
+        surface: surface_limits(limits),
+        ..PackageLimits::default()
+    }
+}
+
+fn import_limits(limits: &Limits) -> ImportLimits {
+    ImportLimits {
+        max_bytes: limits.max_map_bytes,
+        max_nodes: limits.max_map_nodes,
+        max_attributes: limits.max_map_attributes,
+    }
+}
+
+fn surface_limits(limits: &Limits) -> SurfaceLimits {
+    SurfaceLimits {
+        max_triangles: limits.max_surface_triangles,
+        ..SurfaceLimits::default()
+    }
+}
+
 pub(crate) fn load(
     source: &MapSource,
     files: &FileAccess,
+    maps: &MapStore,
     sibling: Option<&str>,
     limits: &Limits,
-) -> Result<LaneGraph, ApiError> {
+) -> Result<LoadedMap, ApiError> {
     let from_file;
     let xml = match source {
+        MapSource::Package(id) => {
+            let package = maps.load(id, &package_limits(limits))?;
+            return Ok(LoadedMap {
+                spawn_points: package.manifest().spawn_points.clone(),
+                graph: package.into_graph(),
+            });
+        }
         MapSource::Xodr(xml) => xml,
         MapSource::Path(path) => {
             from_file = files.read(path, sibling, limits.max_map_bytes)?;
             &from_file
         }
     };
-    let import = ImportLimits {
-        max_bytes: limits.max_map_bytes,
-        max_nodes: limits.max_map_nodes,
-        max_attributes: limits.max_map_attributes,
-    };
-    let graph = LaneGraph::from_xodr_with_limits(xml, import)?;
+    let graph = LaneGraph::from_xodr_with_limits(xml, import_limits(limits))?;
     // So that an accepted map does not fail later, part way along a lane.
     graph.validate()?;
-    Ok(graph)
+    Ok(LoadedMap {
+        graph,
+        spawn_points: Vec::new(),
+    })
 }
 
 /// The road coordinate where a vehicle is put on `lane` unless told otherwise:
 /// half its length inside the end where traffic enters, so that it does not
 /// hang over the start of a road.
-fn entry(lane: &Lane) -> f64 {
-    let [half_length, ..] = vehicle_spec().chassis_half_extents;
+fn entry(lane: &Lane, spec: &VehicleSpec) -> f64 {
+    let [half_length, ..] = spec.chassis_half_extents;
     let inward = half_length.min((lane.s_end - lane.s_start) / 2.0);
     match lane.direction {
         DrivingDirection::Forward => lane.s_start + inward,
@@ -44,11 +83,7 @@ fn entry(lane: &Lane) -> f64 {
 }
 
 pub(crate) fn surface(graph: &LaneGraph, limits: &Limits) -> Result<RoadSurface, ApiError> {
-    let bounds = SurfaceLimits {
-        max_triangles: limits.max_surface_triangles,
-        ..SurfaceLimits::default()
-    };
-    Ok(graph.surface(bounds)?)
+    Ok(graph.surface(surface_limits(limits))?)
 }
 
 pub(crate) fn summary(graph: &LaneGraph) -> MapSummary {
@@ -68,7 +103,7 @@ pub(crate) fn info(graph: &LaneGraph, limits: &Limits) -> Result<MapInfo, ApiErr
         .lanes()
         .take(max)
         .map(|lane| {
-            let sample = graph.sample(&lane.id, entry(lane))?;
+            let sample = graph.sample(&lane.id, entry(lane, &vehicle_spec()))?;
             Ok(LaneInfo {
                 id: lane.id.clone(),
                 lane_type: lane.lane_type,
@@ -92,7 +127,11 @@ pub(crate) fn info(graph: &LaneGraph, limits: &Limits) -> Result<MapInfo, ApiErr
 }
 
 /// Position on the road and heading for a point of a lane.
-pub(crate) fn lane_pose(graph: Option<&LaneGraph>, point: &LanePoint) -> Result<Pose, ApiError> {
+pub(crate) fn lane_pose(
+    graph: Option<&LaneGraph>,
+    point: &LanePoint,
+    spec: &VehicleSpec,
+) -> Result<Pose, ApiError> {
     let graph = graph.ok_or_else(|| {
         ApiError::new(ErrorCode::UnknownLane, "the world has no map")
             .with_hint("create the world with a map, or spawn at a pose")
@@ -102,6 +141,6 @@ pub(crate) fn lane_pose(graph: Option<&LaneGraph>, point: &LanePoint) -> Result<
         .lane(&id)
         .ok_or_else(|| ApiError::from(MapError::UnknownLane(id.clone())))?;
     Ok(graph
-        .sample(&id, point.s.unwrap_or_else(|| entry(lane)))?
+        .sample(&id, point.s.unwrap_or_else(|| entry(lane, spec)))?
         .pose)
 }

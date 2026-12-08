@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sim_assets::SpawnPoint;
 use sim_core::{
     Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose, SurfaceMesh,
     Timestep, WorldConfig, WorldSnapshot,
@@ -12,17 +13,39 @@ use sim_core::{
 use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
 
-use crate::{ApiError, ErrorCode, Limits, SpawnAt, map};
+use crate::map::{self, LoadedMap};
+use crate::{ApiError, ErrorCode, LanePoint, Limits, SpawnAt};
 
-/// The specification of every vehicle of every session. Presentation reads it to
-/// draw a car of the size that is simulated.
+/// The vehicle of a world that names none.
+pub const DEFAULT_VEHICLE: &str = "sedan";
+
+/// The specification of the default vehicle.
 pub fn vehicle_spec() -> VehicleSpec {
     VehicleSpec::default()
+}
+
+/// The specification of a vehicle of the catalog. Presentation reads it to draw
+/// a car of the size that is simulated.
+pub fn vehicle(id: &str) -> Result<VehicleSpec, ApiError> {
+    VehicleSpec::catalog()
+        .into_iter()
+        .find(|(name, _)| *name == id)
+        .map(|(_, spec)| spec)
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("unknown vehicle `{id}`"),
+            )
+            .with_hint("list_vehicles lists them")
+        })
 }
 
 pub(crate) struct Session {
     simulation: Simulation,
     map: Option<LaneGraph>,
+    /// Of the map package, if the map came from one.
+    spawn_points: Vec<SpawnPoint>,
+    spec: VehicleSpec,
     /// The road surface of `map`, the same that physics collides with.
     surface: Option<Arc<SurfaceMesh>>,
     timestep: Timestep,
@@ -95,7 +118,8 @@ impl Session {
     pub fn new(
         seed: u64,
         timestep_seconds: Option<f64>,
-        map: Option<LaneGraph>,
+        map: Option<LoadedMap>,
+        spec: VehicleSpec,
         obstacles: Vec<BoxObstacle>,
         limits: &Limits,
     ) -> Result<Self, ApiError> {
@@ -106,7 +130,9 @@ impl Session {
             Some(seconds) => Timestep::from_seconds(seconds)?,
             None => Timestep::default(),
         };
-        let spec = vehicle_spec();
+        let (map, spawn_points) = map.map_or((None, Vec::new()), |loaded| {
+            (Some(loaded.graph), loaded.spawn_points)
+        });
         let config = WorldConfig { seed, timestep };
         let surface = map
             .as_ref()
@@ -120,6 +146,8 @@ impl Session {
         Ok(Self {
             simulation: Simulation::new(config, spec, &scene)?,
             map,
+            spawn_points,
+            spec,
             surface,
             timestep,
             actors: BTreeMap::new(),
@@ -166,9 +194,25 @@ impl Session {
                 },
                 None => self.simulation.resting_pose(p.x, p.y, p.yaw, None),
             },
-            SpawnAt::Lane(point) => {
-                let on = map::lane_pose(self.map.as_ref(), point)?;
-                self.simulation.resting_pose(on.x, on.y, on.yaw, Some(on.z))
+            SpawnAt::Lane(point) => self.on_lane(point)?,
+            SpawnAt::SpawnPoint(name) => {
+                let point = self
+                    .spawn_points
+                    .iter()
+                    .find(|point| point.name == *name)
+                    .ok_or_else(|| {
+                        ApiError::new(
+                            ErrorCode::InvalidArgument,
+                            format!("the world's map has no spawn point `{name}`"),
+                        )
+                        .with_hint("only map packages have spawn points; see get_map_package")
+                    })?;
+                self.on_lane(&LanePoint {
+                    road: point.road.clone(),
+                    section: point.section,
+                    lane: point.lane,
+                    s: Some(point.s),
+                })?
             }
         };
         match self.simulation.apply(Command::Spawn { pose })? {
@@ -181,6 +225,12 @@ impl Session {
                 format!("unexpected outcome of a spawn: {other:?}"),
             )),
         }
+    }
+
+    /// Standing on the road of a lane.
+    fn on_lane(&self, point: &LanePoint) -> Result<Pose, ApiError> {
+        let on = map::lane_pose(self.map.as_ref(), point, &self.spec)?;
+        Ok(self.simulation.resting_pose(on.x, on.y, on.yaw, Some(on.z)))
     }
 
     pub fn destroy(&mut self, actor_id: EntityId) -> Result<(), ApiError> {

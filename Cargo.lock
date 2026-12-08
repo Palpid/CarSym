@@ -1142,6 +1142,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sim-assets",
  "sim-core",
  "sim-map",
  "sim-physics",

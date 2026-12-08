@@ -34,8 +34,9 @@ const ENVELOPE_BYTES: usize = 4 * 1024;
     about = "MCP server of the simulator, over standard input and output"
 )]
 struct Arguments {
-    /// The only directory from which maps and scenarios may be read. Without
-    /// it, no file is read and content must be sent inline.
+    /// The only directory in which files may be named: maps, scenarios and
+    /// packages are read from it, and new packages written into it. Without it,
+    /// no named file is touched and content must be sent inline.
     #[arg(long, value_name = "DIR")]
     root: Option<PathBuf>,
 }

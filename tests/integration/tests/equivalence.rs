@@ -240,7 +240,33 @@ fn map_requests() -> Vec<Vec<(&'static str, Value)>> {
         "run_scenario",
         json!({"scenario": {"path": "scenarios/hill_drive.json"}}),
     )];
-    vec![drive, surface, scenario]
+    // The included map package: a spawn point, another vehicle and a drive
+    // into the junction.
+    let circuit = (
+        "create_world",
+        json!({"seed": 3, "map": {"package": "carsym-circuit"}, "vehicle": "compact"}),
+    );
+    let package = vec![
+        circuit.clone(),
+        (
+            "spawn_actor",
+            json!({"session_id": "s-1", "at": {"spawn_point": "salida"}}),
+        ),
+        (
+            "control_vehicle",
+            json!({"session_id": "s-1", "actor_id": 1, "throttle": 0.9}),
+        ),
+        (
+            "advance_simulation",
+            json!({"session_id": "s-1", "ticks": 600}),
+        ),
+        ("get_world_snapshot", json!({"session_id": "s-1"})),
+    ];
+    let catalogue = vec![
+        ("list_vehicles", json!({})),
+        ("get_map_package", json!({"id": "carsym-circuit"})),
+    ];
+    vec![drive, surface, scenario, package, catalogue]
 }
 
 #[test]
@@ -250,9 +276,13 @@ fn a_drive_on_a_map_is_identical_everywhere() {
         assert_eq!(through_the_command_line(&steps).to_string(), api, "CLI");
         assert_eq!(through_mcp(&steps).to_string(), api, "MCP");
     }
-    let [drive, surface, scenario] = &map_requests()[..] else {
-        panic!("three runs");
+    let [drive, surface, scenario, package, _] = &map_requests()[..] else {
+        panic!("five runs");
     };
+    // Through the junction and beyond, still on the road.
+    let car = through_the_api(package)["snapshot"]["entities"][0]["pose"].clone();
+    assert!(car["x"].as_f64().unwrap() > 90.0, "{car}");
+    assert!(car["z"].as_f64().unwrap() < 1.0, "{car}");
     // The car really climbed, and the surface really is there.
     let car = through_the_api(drive)["snapshot"]["entities"][0]["pose"].clone();
     assert!(car["x"].as_f64().unwrap() > 20.0, "{car}");

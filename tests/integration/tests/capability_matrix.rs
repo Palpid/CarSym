@@ -16,6 +16,7 @@ const API_EVENTS: &str = "crates/sim-api/tests/events.rs";
 const CLI: &str = "apps/cli/tests/cli.rs";
 const MCP: &str = "tests/integration/tests/mcp.rs";
 const G03: &str = "tests/integration/tests/equivalence.rs";
+const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
 const COMMANDS: &[(&str, &[&str])] = &[
@@ -23,6 +24,12 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("run_diagnostics", &["doctor"]),
     ("validate_map", &["map", "validate"]),
     ("get_map_info", &["map", "info"]),
+    ("list_maps", &["map", "list"]),
+    ("get_map_package", &["map", "info"]),
+    ("validate_map_package", &["map", "validate"]),
+    ("create_map_package", &["map", "pack"]),
+    ("install_map_package", &["map", "install"]),
+    ("list_vehicles", &["vehicle", "list"]),
     ("run_scenario", &["scenario", "run"]),
 ];
 
@@ -30,6 +37,12 @@ type Tests = &'static [(&'static str, &'static str)];
 
 const DRIVE: (&str, &str) = (API_SESSION, "a_vehicle_can_be_spawned_driven_and_observed");
 const AGENT: (&str, &str) = (MCP, "an_agent_can_create_drive_and_observe_a_world");
+const PACKAGES: (&str, &str) = (
+    API_PACKAGES,
+    "a_package_is_created_validated_installed_and_driven_on",
+);
+const AGENT_PACKAGES: (&str, &str) = (MCP, "an_agent_can_package_install_and_drive_a_map");
+const CLI_PACKAGES: (&str, &str) = (CLI, "map_packages_are_managed_from_the_command_line");
 const SAME: (&str, &str) = (G03, "the_same_requests_give_identical_snapshots_everywhere");
 /// Needs Godot, so it runs from `ci/godot-smoke.sh`.
 const GODOT: (&str, &str) = (G03, "the_godot_render_loop_matches_the_api");
@@ -49,6 +62,19 @@ fn tests_of(operation: &str) -> Tests {
             (MCP, "files_outside_the_configured_root_are_refused"),
         ],
         "get_map_info" => &[(API_FILES, "a_map_is_validated_and_described"), AGENT],
+        "list_maps"
+        | "get_map_package"
+        | "validate_map_package"
+        | "create_map_package"
+        | "install_map_package" => &[PACKAGES, CLI_PACKAGES, AGENT_PACKAGES],
+        "list_vehicles" => &[
+            (
+                API_PACKAGES,
+                "vehicles_are_listed_as_placeholders_and_chosen_per_world",
+            ),
+            CLI_PACKAGES,
+            AGENT_PACKAGES,
+        ],
         "create_world" => &[DRIVE, SAME, GODOT],
         "destroy_world" => &[
             (
@@ -116,7 +142,7 @@ const GAPS: &[(&str, &str, &str)] = &[
     (
         "especificación de vehículo propia",
         "sim_physics::VehicleSpec",
-        "solo se usa la especificación por defecto; la GUI lee sus dimensiones para dibujar, CLI y MCP no las exponen",
+        "solo se puede elegir uno de los vehículos provisionales de `list_vehicles`; no se aceptan especificaciones nuevas",
     ),
     (
         "muestreo de la línea central de un carril",

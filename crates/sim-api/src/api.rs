@@ -2,23 +2,25 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
+use sim_assets::MapStore;
 use sim_core::{InputCommand, SurfaceMesh};
 
 use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
-    Capabilities, ControlQueued, ErrorCode, EventPage, FileAccess, Limits, MapValidation,
-    OPERATIONS, OperationSummary, Request, Response, RoadSurfacePage, SURFACE_VERSION,
-    SurfaceSummary, WorldCreated, WorldDestroyed, WorldState,
+    Capabilities, ControlQueued, DEFAULT_VEHICLE, ErrorCode, EventPage, FileAccess, Limits,
+    MapValidation, OPERATIONS, OperationSummary, Request, Response, RoadSurfacePage,
+    SURFACE_VERSION, SurfaceSummary, WorldCreated, WorldDestroyed, WorldState, vehicle,
 };
-use crate::{diagnostics, map, scenario, strict};
+use crate::{diagnostics, map, maps, scenario, strict};
 
 const LIMITATIONS: &[&str] = &[
     "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles.",
     "The road surface is level across: no superelevation, raised kerbs or terrain, and no markings.",
     "Where the lanes of a sloping junction overlap at different heights the highest one is driven on.",
     "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
-    "There is one vehicle specification, with placeholder values not measured from a real car.",
+    "The vehicles of list_vehicles have placeholder values not measured from real cars, and a world uses one kind.",
+    "Map packages hold OpenDRIVE only: no scenery, no markings and no signature; there is no uninstall.",
     "No traffic, traffic lights, sensors, weather, replay or benchmarks.",
     "Repeatability is only claimed for the same build on the same platform.",
     "Sessions live in the memory of one process; a request runs while no other does.",
@@ -30,6 +32,8 @@ const LIMITATIONS: &[&str] = &[
 pub struct Api {
     limits: Limits,
     files: FileAccess,
+    /// Where map packages are installed.
+    maps: MapStore,
     sessions: BTreeMap<String, Session>,
     /// Never decreases, so that a stale id cannot reach a newer session.
     sessions_created: u64,
@@ -73,13 +77,22 @@ impl Reply {
 }
 
 impl Api {
+    /// Uses the map packages of the current user.
     pub fn new(limits: Limits, files: FileAccess) -> Self {
         Self {
             limits,
             files,
+            maps: MapStore::from_environment(),
             sessions: BTreeMap::new(),
             sessions_created: 0,
         }
+    }
+
+    /// Replaces where map packages are installed.
+    #[must_use]
+    pub fn with_map_store(mut self, maps: MapStore) -> Self {
+        self.maps = maps;
+        self
     }
 
     pub fn limits(&self) -> &Limits {
@@ -137,7 +150,7 @@ impl Api {
             Request::GetCapabilities(_) => Response::GetCapabilities(Box::new(self.capabilities())),
             Request::RunDiagnostics(_) => Response::RunDiagnostics(Box::new(diagnostics::run())),
             Request::ValidateMap(query) => {
-                let graph = map::load(&query.map, &self.files, None, &limits)?;
+                let graph = map::load(&query.map, &self.files, &self.maps, None, &limits)?.graph;
                 let surface = map::surface(&graph, &limits)?;
                 Response::ValidateMap(Box::new(MapValidation {
                     valid: true,
@@ -151,22 +164,25 @@ impl Api {
                 }))
             }
             Request::GetMapInfo(query) => {
-                let graph = map::load(&query.map, &self.files, None, &limits)?;
+                let graph = map::load(&query.map, &self.files, &self.maps, None, &limits)?.graph;
                 Response::GetMapInfo(Box::new(map::info(&graph, &limits)?))
             }
             Request::CreateWorld(request) => {
                 if self.sessions.len() >= limits.max_sessions {
                     return Err(ApiError::limit("sessions", limits.max_sessions));
                 }
-                let graph = request
+                let name = request.vehicle.as_deref().unwrap_or(DEFAULT_VEHICLE);
+                let spec = vehicle(name)?;
+                let loaded = request
                     .map
                     .as_ref()
-                    .map(|source| map::load(source, &self.files, None, &limits))
+                    .map(|source| map::load(source, &self.files, &self.maps, None, &limits))
                     .transpose()?;
                 let session = Session::new(
                     request.seed,
                     request.timestep_seconds,
-                    graph,
+                    loaded,
+                    spec,
                     request.obstacles,
                     &limits,
                 )?;
@@ -176,6 +192,7 @@ impl Api {
                     session_id: session_id.clone(),
                     seed: request.seed,
                     timestep_seconds: session.timestep_seconds(),
+                    vehicle: name.to_string(),
                     map: session.map().map(map::summary),
                 };
                 self.sessions.insert(session_id, session);
@@ -331,10 +348,25 @@ impl Api {
                     session_id: request.session_id,
                 }))
             }
+            Request::ListMaps(_) => Response::ListMaps(Box::new(maps::list(&self.maps, &limits)?)),
+            Request::GetMapPackage(request) => {
+                Response::GetMapPackage(Box::new(maps::describe(&request.id, &self.maps, &limits)?))
+            }
+            Request::ValidateMapPackage(request) => Response::ValidateMapPackage(Box::new(
+                maps::validate(&request.path, &self.files, &limits)?,
+            )),
+            Request::CreateMapPackage(request) => {
+                Response::CreateMapPackage(Box::new(maps::create(request, &self.files, &limits)?))
+            }
+            Request::InstallMapPackage(request) => Response::InstallMapPackage(Box::new(
+                maps::install(&request.path, &self.files, &self.maps, &limits)?,
+            )),
+            Request::ListVehicles(_) => Response::ListVehicles(Box::new(maps::vehicles())),
             Request::RunScenario(request) => Response::RunScenario(Box::new(scenario::run(
                 request.scenario,
                 request.events_from,
                 &self.files,
+                &self.maps,
                 &limits,
                 cancel,
             )?)),
