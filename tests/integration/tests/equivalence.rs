@@ -1,8 +1,11 @@
-//! G03, partial: the same configuration, seed, commands and ticks give the same
-//! snapshot through the Rust API, the command line and MCP. Godot is not yet an
-//! interface. The tolerance is zero: one build on one platform.
+//! G03: the same configuration, seed, commands and ticks give the same snapshot
+//! through the Rust API, the command line, MCP and Godot. The tolerance is zero:
+//! one build on one platform.
+//!
+//! The Godot tests are ignored by default because they need Godot and the built
+//! extension; `ci/godot-smoke.sh` runs them.
 
-use integration_tests::{Mcp, fixtures, simctl};
+use integration_tests::{Mcp, fixtures, simctl, workspace};
 use serde_json::{Value, json};
 use sim_api::{Api, FileAccess, Limits, Request};
 
@@ -85,6 +88,107 @@ fn through_mcp(steps: &[(&str, Value)]) -> Value {
         last = mcp.tool(op, arguments.clone());
     }
     last
+}
+
+/// Runs `res://tests/replay.gd` inside Godot and returns what it wrote.
+fn godot(output: &str, args: &[&str]) -> String {
+    let output = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(output);
+    let _ = std::fs::remove_file(&output);
+    let program = std::env::var_os("GODOT").unwrap_or_else(|| "godot".into());
+    let run = std::process::Command::new(program)
+        .args(["--headless", "--path"])
+        .arg(workspace().join("apps/godot-project"))
+        .args(["--script", "res://tests/replay.gd", "--"])
+        .args(args)
+        .arg(&output)
+        .output()
+        .expect("godot");
+    let log = [run.stdout, run.stderr].concat();
+    let log = String::from_utf8_lossy(&log);
+    assert!(
+        run.status.success() && !log.contains("SCRIPT ERROR"),
+        "{log}"
+    );
+    std::fs::read_to_string(output).unwrap()
+}
+
+/// The last result of the steps sent as JSON lines through the GDExtension.
+fn through_godot(name: &str, steps: &[(&str, Value)]) -> Value {
+    let lines: String = steps
+        .iter()
+        .map(|(op, arguments)| {
+            let mut line = arguments.clone();
+            line["op"] = json!(op);
+            format!("{line}\n")
+        })
+        .collect();
+    let requests = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&requests, lines).unwrap();
+    let root = fixtures();
+    let args = [
+        "requests",
+        root.to_str().unwrap(),
+        requests.to_str().unwrap(),
+    ];
+    let replies: Vec<Value> = godot(&format!("{name}.replies"), &args)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), steps.len());
+    assert!(replies.iter().all(|r| r["ok"] == true), "{replies:?}");
+    replies.last().unwrap()["result"].clone()
+}
+
+#[test]
+#[ignore = "needs Godot and the built extension: ci/godot-smoke.sh"]
+fn godot_requests_and_scenarios_match_the_api() {
+    let steps = requests();
+    let api = snapshot_of(&through_the_api(&steps));
+    assert_eq!(snapshot_of(&through_godot("drive.jsonl", &steps)), api);
+
+    let steps = [(
+        "run_scenario",
+        json!({"scenario": {"path": "scenarios/two_cars.json"}}),
+    )];
+    let api = through_the_api(&steps).to_string();
+    assert_eq!(
+        through_godot("scenario.jsonl", &steps).to_string(),
+        api,
+        "scenario"
+    );
+}
+
+/// The path the game uses: one render frame per tick, holding the throttle.
+#[test]
+#[ignore = "needs Godot and the built extension: ci/godot-smoke.sh"]
+fn the_godot_render_loop_matches_the_api() {
+    let world = std::fs::read_to_string(workspace().join("apps/godot-project/world.json")).unwrap();
+    let mut world: Value = serde_json::from_str(&world).unwrap();
+    let spawn = world.as_object_mut().unwrap().remove("spawn").unwrap();
+    // Long enough to include the crash into the obstacle.
+    let ticks = 420;
+    let steps = [
+        ("create_world", world),
+        ("spawn_actor", json!({"session_id": "s-1", "at": spawn})),
+        (
+            "control_vehicle",
+            json!({"session_id": "s-1", "actor_id": 1, "throttle": 1.0}),
+        ),
+        (
+            "advance_simulation",
+            json!({"session_id": "s-1", "ticks": ticks}),
+        ),
+        ("get_world_snapshot", json!({"session_id": "s-1"})),
+    ];
+    let api = snapshot_of(&through_the_api(&steps));
+
+    let written = godot("frames.json", &["frames", &ticks.to_string()]);
+    let snapshot: Value = serde_json::from_str(&written).unwrap();
+    assert!(
+        snapshot["entities"][0]["pose"]["x"].as_f64().unwrap() > 20.0,
+        "{snapshot}"
+    );
+    assert_eq!(snapshot.to_string(), api);
 }
 
 #[test]

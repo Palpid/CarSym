@@ -30,6 +30,8 @@ type Tests = &'static [(&'static str, &'static str)];
 const DRIVE: (&str, &str) = (API_SESSION, "a_vehicle_can_be_spawned_driven_and_observed");
 const AGENT: (&str, &str) = (MCP, "an_agent_can_create_drive_and_observe_a_world");
 const SAME: (&str, &str) = (G03, "the_same_requests_give_identical_snapshots_everywhere");
+/// Needs Godot, so it runs from `ci/godot-smoke.sh`.
+const GODOT: (&str, &str) = (G03, "the_godot_render_loop_matches_the_api");
 
 fn tests_of(operation: &str) -> Tests {
     match operation {
@@ -46,7 +48,7 @@ fn tests_of(operation: &str) -> Tests {
             (MCP, "files_outside_the_configured_root_are_refused"),
         ],
         "get_map_info" => &[(API_FILES, "a_map_is_validated_and_described"), AGENT],
-        "create_world" => &[DRIVE, SAME],
+        "create_world" => &[DRIVE, SAME, GODOT],
         "destroy_world" => &[
             (
                 API_SESSION,
@@ -54,9 +56,13 @@ fn tests_of(operation: &str) -> Tests {
             ),
             AGENT,
         ],
-        "spawn_actor" => &[(API_FILES, "a_world_with_a_map_spawns_on_its_lanes"), SAME],
+        "spawn_actor" => &[
+            (API_FILES, "a_world_with_a_map_spawns_on_its_lanes"),
+            SAME,
+            GODOT,
+        ],
         "destroy_actor" | "list_actors" | "inspect_actor" => &[DRIVE, AGENT],
-        "control_vehicle" | "advance_simulation" | "get_world_snapshot" => &[DRIVE, SAME],
+        "control_vehicle" | "advance_simulation" | "get_world_snapshot" => &[DRIVE, SAME, GODOT],
         "run_scenario" => &[
             (API_FILES, "a_scenario_runs_and_repeats_exactly"),
             (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),
@@ -65,12 +71,39 @@ fn tests_of(operation: &str) -> Tests {
     }
 }
 
+/// What the Godot game uses, as (operation, `sim_api::Request` variant).
+const GUI: &[(&str, &str)] = &[
+    ("create_world", "CreateWorld"),
+    ("destroy_world", "DestroyWorld"),
+    ("spawn_actor", "SpawnActor"),
+    ("control_vehicle", "ControlVehicle"),
+    ("advance_simulation", "AdvanceSimulation"),
+    ("get_world_snapshot", "GetWorldSnapshot"),
+];
+
+/// Checks [`GUI`] against the code of the bridge. Skipped when it was deleted
+/// (gauntlet G01), so that the rest of the matrix is still verified.
+fn check_gui_column() {
+    let Ok(driver) = std::fs::read_to_string(workspace().join("crates/godot-bridge/src/driver.rs"))
+    else {
+        return;
+    };
+    let code = driver.split("#[cfg(test)]").next().unwrap();
+    for operation in OPERATIONS {
+        // `spawn_actor` is built from JSON, the others as typed requests.
+        let variant = GUI.iter().find(|(name, _)| *name == operation.name);
+        let sent = code.contains(&format!("\"{}\"", operation.name))
+            || variant.is_some_and(|(_, v)| code.contains(&format!("Request::{v}(")));
+        assert_eq!(sent, variant.is_some(), "GUI column of {}", operation.name);
+    }
+}
+
 /// Core abilities that no interface offers yet: (name, core item, reason).
 const GAPS: &[(&str, &str, &str)] = &[
     (
         "especificación de vehículo propia",
         "sim_physics::VehicleSpec",
-        "solo se usa la especificación por defecto",
+        "solo se usa la especificación por defecto; la GUI lee sus dimensiones para dibujar, CLI y MCP no las exponen",
     ),
     (
         "muestreo de la línea central de un carril",
@@ -103,7 +136,8 @@ fn render() -> String {
          ```\n\n\
          Las columnas CLI y MCP se rellenan preguntando a los binarios reales. \
          En CLI, `session` significa una petición JSON de `simctl session` con ese `op`. \
-         Todavía no existe interfaz gráfica.\n\n\
+         En GUI, `juego` significa que el proyecto Godot usa la operación a través de `godot-bridge`; \
+         es un subconjunto para conducir, no una interfaz completa.\n\n\
          | CAPABILITY | CORE | CLI | MCP | GUI | TESTS |\n\
          |---|---|---|---|---|---|\n",
     );
@@ -127,6 +161,11 @@ fn render() -> String {
         } else {
             "NO".to_string()
         };
+        let gui = if GUI.iter().any(|(op, _)| *op == name) {
+            "juego"
+        } else {
+            "NO"
+        };
         let tests: Vec<String> = tests_of(name)
             .iter()
             .map(|(file, test)| {
@@ -140,7 +179,7 @@ fn render() -> String {
             .collect();
         writeln!(
             text,
-            "| `{name}` | `{}` | {cli} | {mcp} | NO | {} |",
+            "| `{name}` | `{}` | {cli} | {mcp} | {gui} | {} |",
             operation.core,
             tests.join(", ")
         )
@@ -158,6 +197,7 @@ fn render() -> String {
 
 #[test]
 fn the_capability_matrix_is_up_to_date() {
+    check_gui_column();
     let path = workspace().join(MATRIX);
     let expected = render();
     if std::env::var_os("UPDATE_CAPABILITY_MATRIX").is_some() {
