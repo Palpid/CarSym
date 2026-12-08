@@ -107,7 +107,14 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - Medios: eventos perdidos a partir de 1000; cortafuegos por lista negra (deja pasar `sdl3`, `gtk4`, …); campos desconocidos aceptados; peticiones MCP reordenadas; carriles de rampa ausentes; validación de mapa que no muestrea todo el carril; especificaciones que vuelcan el coche.
 - Pasan: G01, G02, G03, determinismo en la misma máquina, geometría OpenDRIVE, Godot sin autoridad.
 
+### H0-10, correcciones de la ronda 1 (1254c37 … cf309ab)
+
+- `bash ci/check.sh`: exit 0, "PASSED: every check ran" (incluye Godot y G01). Detalle en `docs/TEST_REPORT.md`.
+- Abierto: colisiones probadas hasta 300 m/s de aproximación; un paso de simulación no se puede interrumpir; las líneas MCP ilegibles no reciben respuesta; `paramPoly3` sin soporte; peor tick sin medir.
+- Pendiente: reverificación por un Critic.
+
 ## Decisiones del propietario
+- 2026-12-08: el propietario autoriza la prueba de extracción de una malla del paquete oficial de CARLA 1.0, fuera del repositorio.
 
 - 2026-12-08: primero Godot de escritorio; las pruebas en Quest se hacen después. La compilación ARM64 (H0-8) se mantiene en H0. La prueba en dispositivo sigue BLOCKED y no cuenta como PASS.
 
@@ -118,4 +125,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-Corregir los hallazgos de H0-10 y volver a verificar con un Critic.
+Reverificación del Critic y prueba de extracción (H0-9).
