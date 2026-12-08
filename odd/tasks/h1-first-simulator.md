@@ -49,6 +49,8 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 ### H1-3 y H1-4 (6d7e8c8 … 65ed9c7)
 
 - `bash ci/check.sh`: exit 0, "PASSED: every check ran" (incluye smoke de Godot y G01).
+- RDD: riesgo alto; la revisión no pudo ejecutarse (`lens_context_budget_exceeded`). El propietario acepta el cambio sin revisión (2026-12-08). No hay aprobación de revisión.
+- H1-6 debe atacar expresamente la validación de paquetes de mapa.
 - Capturas revisadas: menú, vista exterior e interior. Gráficos esquemáticos: coche de cajas, sin marcas viales ni barreras.
 - Pendiente: licencia propia del código y contenido sin elegir; mando físico, diálogo de archivo y conducción por una persona sin probar.
 
