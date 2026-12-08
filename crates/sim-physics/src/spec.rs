@@ -184,7 +184,47 @@ impl VehicleSpec {
                 "leaves the chassis touching the ground at rest",
             ));
         }
+        self.validate_rollover()?;
         self.validate_tyre_stability()
+    }
+
+    /// Keeps the driver from turning the car over on flat ground, from the
+    /// height `h` of the centre of mass.
+    ///
+    /// Along the car the tyre forces act at ground level, so accelerating or
+    /// braking at `a` lifts an axle once `a * h > g * wheelbase / 2`; the
+    /// controller lets a tyre push forwards with up to `2 * friction` times its
+    /// load. Across the car Rapier applies the force at a tenth of `h`, which
+    /// would put the static limit at `friction * h = 10 * track / 2`; swerves at
+    /// speed already roll the car at 6, so 3 is the most accepted.
+    fn validate_rollover(&self) -> Result<(), PhysicsError> {
+        const MAX_SIDE_FACTOR: f64 = 3.0;
+        /// Share of the static limit along the car: at the limit itself, short
+        /// cars pitch by more than 50 degrees.
+        const PITCH_MARGIN: f64 = 0.8;
+
+        let height = self.rest_height();
+        if self.tyre_friction * height > MAX_SIDE_FACTOR * self.track / 2.0 {
+            return Err(invalid(
+                "tyre_friction",
+                "grips too hard for the height and track, a swerve would roll the car",
+            ));
+        }
+        let grip = 2.0 * self.tyre_friction * GRAVITY;
+        let lifting = PITCH_MARGIN * GRAVITY * self.wheelbase / 2.0 / height;
+        for (field, force) in [
+            ("max_engine_force", self.max_engine_force),
+            ("max_reverse_force", self.max_reverse_force),
+            ("max_brake_force", self.max_brake_force),
+        ] {
+            if (force / self.mass_kg).min(grip) > lifting {
+                return Err(invalid(
+                    field,
+                    "can lift an axle off the ground for this mass and geometry",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Rapier 0.36.1 sizes each wheel's sideways impulse from the chassis mass
