@@ -31,7 +31,7 @@ Ruta: "delegada" = un subagente escritor o explorador.
 - [x] H0-7 `godot-bridge` (GDExtension) y escena con el vehículo controlado desde Rust. Delegada.
 - [ ] H0-8 Compilación ARM64 Android del puente; prueba en Quest (BLOCKED sin hardware).
 - [x] H0-9 Exportar un recurso de CARLA autorizado (depende de H0-2).
-- [ ] H0-10 Critics independientes y pruebas G01, G02, G09.
+- [x] H0-10 Critics independientes y pruebas G01, G02, G09.
 
 ## Criterios de aceptación
 
@@ -113,6 +113,12 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - Abierto: colisiones probadas hasta 300 m/s de aproximación; un paso de simulación no se puede interrumpir; las líneas MCP ilegibles no reciben respuesta; `paramPoly3` sin soporte; peor tick sin medir.
 - Pendiente: reverificación por un Critic.
 
+### H0-10, ronda 2: sin defectos críticos ni altos
+
+- Cumplidos: G01, G02, G03, G09, importación XODR contra valores conocidos y repetibilidad en esta plataforma. La matriz de CARLA la comprobó por muestreo el primer Critic.
+- Backlog para H1: altura de spawn sin límite real (medio); `get_world_snapshot` devuelve hasta 4096 eventos; el cortafuegos identifica paquetes solo por nombre; spawn con ruedas dentro de una caja baja; solape de hasta 0,72 m a 138 m/s; posible falso rechazo por límite de namespaces; claves JSON duplicadas en MCP.
+- `/tmp` se llena con varias compilaciones a la vez.
+
 ## Decisiones del propietario
 - 2026-12-08: el propietario autoriza la prueba de extracción de una malla del paquete oficial de CARLA 1.0, fuera del repositorio.
 
@@ -125,4 +131,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-Reverificación del Critic y prueba de extracción (H0-9).
+H0 cerrado salvo la prueba en Quest (H0-8). Decidir integración en `develop` y planificar H1.
