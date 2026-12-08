@@ -12,11 +12,11 @@ Directivas D01–D12 y `AGENTS.md`. Test primero cuando exista un resultado comp
 
 ## Tareas
 
-- [ ] H1-1 Backlog de H0: altura de spawn, límite de eventos del snapshot, spawn con ruedas dentro de obstáculos, cortafuegos por origen del paquete. Delegada.
-- [ ] H1-2 Superficie de carretera desde OpenDRIVE (con elevación) como geometría y colisión en Rust; el coche conduce sobre ella. `Town01.xodr` como prueba local, fuera del repo. Delegada.
+- [x] H1-1 Backlog de H0: altura de spawn, límite de eventos del snapshot, spawn con ruedas dentro de obstáculos, cortafuegos por origen del paquete. Delegada.
+- [x] H1-2 Superficie de carretera desde OpenDRIVE (con elevación) como geometría y colisión en Rust; el coche conduce sobre ella. `Town01.xodr` como prueba local, fuera del repo. Delegada.
 - [ ] H1-3 `sim-assets`: paquete de mapa versionado (manifiesto, hashes, puntos de aparición), validación e instalación local, vía CLI y MCP. Mapa pequeño propio. Delegada.
 - [ ] H1-4 Godot: menú de mapa y vehículo, render de la carretera desde la geometría del núcleo, cámaras exterior e interior, HUD. Delegada.
-- [ ] H1-5 Distribución offline Linux y Windows. Requiere plantillas de exportación de Godot. La prueba en Windows real puede quedar BLOCKED.
+- [ ] H1-5 Distribución offline Linux (plantillas de exportación de Godot). Windows queda pospuesto por decisión del propietario (2026-12-08).
 - [ ] H1-6 Critics independientes y pruebas G01, G02, G03, G07 (Linux), G08.
 
 ## Criterios de aceptación
@@ -34,12 +34,17 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - Remoto git: pospuesto por el propietario (2026-12-08).
 - Prueba en Quest (H0-8).
 - "Servidor multiusuario": alcance por definir.
-- Descarga de plantillas de exportación de Godot (necesaria en H1-5).
+- Distribución Windows: pospuesta. Sin ella H1 no cumple su alcance completo (§16: Windows y Linux).
 
 ## Evidencia
 
-(Por tarea.)
+### H1-1 y H1-2 (71c85d1 … 44ae2f4)
+
+- `bash ci/check.sh`: exit 0, "PASSED: every check ran".
+- Sondeo local con `Town01` (no incluido en el repo): 23.725 triángulos, 5-14 ms de generación, 124 rutas (24,4 km) sin fallos, error de altura máximo 0,008 m, lateral 0,69 m.
+- Cambios de contrato: se elimina `unsupported_elevation` con `api_version` 1; el spawn por carril queda medio coche dentro de la entrada.
+- Gaps: sin peralte, bordillos, terreno ni marcas; fuera de la carretera hay un plano 0,1 m bajo el punto más bajo; pendientes solo probadas con fixtures; Godot aún no dibuja la superficie.
 
 ## Siguiente paso
 
-H1-1 y H1-2.
+H1-3 (paquetes de mapa) y H1-4 (Godot).
