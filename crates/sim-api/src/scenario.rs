@@ -70,13 +70,15 @@ pub(crate) fn run(
         cancelled = advance.stopped == Some(Stop::Cancelled);
     }
 
+    let mut snapshot = session.snapshot();
+    snapshot.events.truncate(limits.max_events_per_response);
     Ok(ScenarioResult {
         completed_ticks: completed,
         cancelled,
         actors,
         events: log.events,
         events_total: log.total,
-        snapshot: session.snapshot(),
+        snapshot,
     })
 }
 

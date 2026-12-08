@@ -368,6 +368,9 @@ pub struct EventPage {
 pub struct WorldState {
     pub session_id: String,
     pub snapshot: WorldSnapshot,
+    /// Events of the last step; `snapshot.events` lists no more than a reply
+    /// may, and get_events pages through all of them.
+    pub events_total: usize,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

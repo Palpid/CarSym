@@ -277,10 +277,13 @@ impl Api {
                 }))
             }
             Request::GetWorldSnapshot(request) => {
-                let snapshot = self.session(&request.session_id)?.snapshot();
+                let mut snapshot = self.session(&request.session_id)?.snapshot();
+                let events_total = snapshot.events.len();
+                snapshot.events.truncate(limits.max_events_per_response);
                 Response::GetWorldSnapshot(Box::new(WorldState {
                     session_id: request.session_id,
                     snapshot,
+                    events_total,
                 }))
             }
             Request::RunScenario(request) => Response::RunScenario(Box::new(scenario::run(
