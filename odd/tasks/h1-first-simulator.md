@@ -43,6 +43,7 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - `bash ci/check.sh`: exit 0, "PASSED: every check ran".
 - Sondeo local con `Town01` (no incluido en el repo): 23.725 triángulos, 5-14 ms de generación, 124 rutas (24,4 km) sin fallos, error de altura máximo 0,008 m, lateral 0,69 m.
 - Cambios de contrato: se elimina `unsupported_elevation` con `api_version` 1; el spawn por carril queda medio coche dentro de la entrada.
+- RDD: riesgo medio, revisión omitida por el propietario.
 - Gaps: sin peralte, bordillos, terreno ni marcas; fuera de la carretera hay un plano 0,1 m bajo el punto más bajo; pendientes solo probadas con fixtures; Godot aún no dibuja la superficie.
 
 ## Siguiente paso
