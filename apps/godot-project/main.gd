@@ -26,6 +26,8 @@ var _car: Node3D
 var _front_wheels: Array[Node3D] = []
 var _camera: Camera3D
 var _hud: Label
+## Set by a failure; only a reset clears it.
+var _failed := false
 
 
 func _ready() -> void:
@@ -37,6 +39,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("reset"):
 		reset()
+	if _failed:
+		return
 	if Input.is_action_just_pressed("toggle_reverse"):
 		gear = -gear
 	drive(
@@ -55,6 +59,7 @@ func reset() -> void:
 		_fail(stage.error)
 		return
 	gear = 1
+	_failed = false
 	_build_stage(stage)
 	drive(0.0, 0.0, 0.0, 0.0)
 
@@ -91,7 +96,7 @@ func hud_text() -> String:
 func _fail(message: String) -> void:
 	push_error(message)
 	_hud.text = message
-	set_process(false)
+	_failed = true
 
 
 func _place_camera(weight: float) -> void:

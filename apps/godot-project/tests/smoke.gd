@@ -61,6 +61,7 @@ func _run() -> bool:
 	check(main.car().position.x < 40.0, "the obstacle stops the car: %s" % main.car().position)
 
 	_check_devices(main)
+	_check_failure_can_be_reset(main)
 
 	var physics := main.find_children("*", "CollisionObject3D", true, false)
 	check(physics.is_empty(), "no Godot physics on simulated actors: %s" % [physics])
@@ -88,6 +89,29 @@ func _check_devices(main: Node3D) -> void:
 	check(driven.x > 2.0 and driven.z > 0.2, "trigger and stick drive forward and right: %s" % driven)
 	_axis(JOY_AXIS_TRIGGER_RIGHT, 0.0)
 	_axis(JOY_AXIS_LEFT_X, 0.0)
+
+
+## After a failure the car stops, and the reset key still starts over.
+func _check_failure_can_be_reset(main: Node3D) -> void:
+	main.reset()
+	for i in 120:
+		main.drive(DT, 1.0, 0.0, 0.0)
+	var before: Vector3 = main.car().position
+	main.set_process(true)
+	# ci/godot-smoke.sh lets this one error through.
+	main._fail("SMOKE-EXPECTED failure")
+	check(main.is_processing(), "a failure leaves input being read")
+	_key(KEY_W, true)
+	for i in 30:
+		main._process(DT)
+	check(main.car().position == before, "nothing is driven after a failure")
+	_key(KEY_W, false)
+	_key(KEY_R, true)
+	main._process(DT)
+	_key(KEY_R, false)
+	check(main.car().position.x < 0.5, "R starts over after a failure: %s" % main.car().position)
+	check(not main.hud_text().begins_with("SMOKE"), "the HUD recovers: " + main.hud_text())
+	main.set_process(false)
 
 
 func _key(key: Key, pressed: bool) -> void:

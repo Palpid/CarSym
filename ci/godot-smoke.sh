@@ -16,7 +16,8 @@ run() {
   local status=0
   timeout 300 "$godot" --headless --path "$project" "$@" >"$log" 2>&1 || status=$?
   printf '%s\n' "$(<"$log")"
-  if ((status != 0)) || rg -q 'SCRIPT ERROR|^ERROR:' "$log"; then
+  # The smoke test provokes one failure on purpose.
+  if ((status != 0)) || rg 'SCRIPT ERROR|^ERROR:' "$log" | rg -qv '^ERROR: SMOKE-EXPECTED'; then
     echo "godot $* failed (exit $status)" >&2
     exit 1
   fi

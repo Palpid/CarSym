@@ -143,7 +143,10 @@ fn a_bidirectional_lane_connects_in_both_directions() {
     ));
     let graph = load(&xml);
     let (one_way, two_way) = (lane("1", 0, -1), lane("2", 0, -1));
-    assert_eq!(graph.successors(&one_way).unwrap(), [two_way.clone()]);
+    assert_eq!(
+        graph.successors(&one_way).unwrap(),
+        std::slice::from_ref(&two_way)
+    );
     assert_eq!(graph.successors(&two_way).unwrap(), []);
     assert_eq!(graph.predecessors(&two_way).unwrap(), [one_way]);
 }
