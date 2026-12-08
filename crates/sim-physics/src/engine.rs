@@ -33,6 +33,10 @@ const MAX_SUBSTEPS: u32 = 128;
 /// is short enough that it lands on its wheels.
 const MAX_SPAWN_DROP: f64 = 1.0;
 
+/// How much of the bottom of the wheels is left out of the spawn overlap check,
+/// so that the surface a vehicle stands on is not an overlap.
+const SPAWN_CLEARANCE: f64 = 0.05;
+
 /// Obstacles and the ground carry their identity in `Collider::user_data`.
 const GROUND_TAG: u128 = u128::MAX;
 const ACTOR_TAG: u128 = 1 << 64;
@@ -95,7 +99,7 @@ impl Engine {
     }
 
     /// Refuses a pose where the vehicle would not stand: with its wheels buried
-    /// deeper than the suspension travels, with the chassis inside
+    /// deeper than the suspension travels, with the chassis or the wheels inside
     /// an obstacle or one of `others`, or without a surface close below every
     /// wheel.
     pub(crate) fn check_spawn(
@@ -122,9 +126,22 @@ impl Engine {
         compressed.max(spec.chassis_half_extents[2] + spec.mount_height)
     }
 
+    /// The box that holds the chassis and the wheels of a vehicle at `at`.
+    fn envelope(&self, at: &Pose) -> (Pose, Cuboid) {
+        let spec = &self.spec;
+        let [half_x, half_y, half_z] = spec.chassis_half_extents;
+        let bottom = (SPAWN_CLEARANCE - spec.rest_height()).min(-half_z);
+        let half = Vector::new(
+            half_x.max(spec.wheelbase / 2.0 + spec.wheel_radius),
+            half_y.max(spec.track / 2.0),
+            (half_z - bottom) / 2.0,
+        );
+        let centre = Vector::new(0.0, 0.0, (half_z + bottom) / 2.0);
+        (*at * Pose::from_translation(centre), Cuboid::new(half))
+    }
+
     fn check_overlap(&self, here: &Pose, others: &[EntitySnapshot]) -> Result<(), SimError> {
-        let position = *here;
-        let shape = Cuboid::new(Vector::from_array(self.spec.chassis_half_extents));
+        let (position, shape) = self.envelope(here);
         // A pair of boxes is always a supported query.
         let overlaps = |other_position: &Pose, other: &Cuboid| {
             intersection_test(&position, &shape, other_position, other)
@@ -142,7 +159,8 @@ impl Engine {
         }
         let actor = others.iter().find(|actor| {
             let at = [actor.pose.x, actor.pose.y, actor.pose.z];
-            overlaps(&pose(at, actor.orientation), &shape)
+            let (position, shape) = self.envelope(&pose(at, actor.orientation));
+            overlaps(&position, &shape)
         });
         match actor {
             Some(actor) => Err(SimError::SpawnOverlaps {

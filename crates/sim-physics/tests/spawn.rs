@@ -84,6 +84,42 @@ fn the_top_of_an_obstacle_is_a_supporting_surface() {
 }
 
 #[test]
+fn a_spawn_with_wheels_inside_a_low_box_is_refused() {
+    // Lower than the underside of the chassis, so only the wheels reach it.
+    let kerb = BoxObstacle {
+        center: [10.0, 0.8, 0.15],
+        half_extents: [3.0, 0.2, 0.15],
+        yaw: 0.0,
+    };
+    let mut sim = sim(vec![kerb]);
+    assert_eq!(
+        spawn(&mut sim, 10.0, 0.0, 0.0),
+        Err(SimError::SpawnOverlaps {
+            other: CollisionTarget::Obstacle { index: 0 },
+        })
+    );
+    spawn(&mut sim, 10.0, -2.0, 0.0).unwrap();
+}
+
+#[test]
+fn a_spawn_with_wheels_inside_a_parked_car_is_refused() {
+    let mut sim = sim(Vec::new());
+    let first = spawn(&mut sim, 0.0, 0.0, 0.0).unwrap();
+    sim.step();
+    // High enough that the two chassis boxes clear each other, not the wheels.
+    let pose = Pose {
+        z: VehicleSpec::default().rest_height() + 0.9,
+        ..Pose::default()
+    };
+    assert_eq!(
+        spawn_at(&mut sim, pose),
+        Err(SimError::SpawnOverlaps {
+            other: CollisionTarget::Actor { actor_id: first },
+        })
+    );
+}
+
+#[test]
 fn a_spawn_inside_an_obstacle_is_refused() {
     let wall = BoxObstacle {
         center: [10.0, 0.0, 1.0],
