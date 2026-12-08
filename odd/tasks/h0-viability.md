@@ -94,6 +94,11 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 - H0-8: compilación ARM64 (`.so`, 9,7 MB) correcta. APK y Quest BLOCKED: la librería nunca se cargó en un dispositivo. H0-8 queda sin marcar.
 - `godot --headless --import` aborta en un clon limpio; `ci/build-godot-bridge.sh` lo evita. Ejecutarlo antes de abrir el proyecto.
 - El toolchain fijado no incluye el target Android; se compiló con `stable`.
+- RDD: riesgo alto, revisión omitida por el propietario. Lo cubrirán los Critics de H0-10.
+
+### H0-9: BLOCKED
+
+- Exportar un `.uasset` de CARLA requiere el editor de Unreal; no se encontró `UnrealEditor` en la máquina y la procedencia del arte sigue sin verificar. Desbloqueo: instalar UE 5.8 y confirmar licencia, o sustituir el criterio por una exportación desde la herramienta Digital Twin.
 
 ## Decisiones del propietario
 
@@ -106,4 +111,4 @@ Estrategia: `ask-on-risk`. Se pospone la decisión de PRs encadenados hasta que 
 
 ## Siguiente paso
 
-H0-9 (recurso de CARLA) y H0-10 (Critics).
+H0-10 (Critics).
