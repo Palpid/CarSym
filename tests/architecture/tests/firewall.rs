@@ -109,3 +109,29 @@ fn the_real_workspace_core_has_no_forbidden_dependencies() {
         .collect();
     assert!(found.is_empty(), "forbidden dependencies: {found:#?}");
 }
+
+/// Physics sits behind the `sim_core::Dynamics` seam: the core must not know the
+/// engine that implements it.
+#[test]
+fn sim_core_does_not_depend_on_the_physics_engine() {
+    let graph = architecture_tests::workspace_graph().expect("cargo metadata");
+    let id_of = |name: &str| {
+        let member = graph.members.iter().find(|id| graph.names[*id] == name);
+        member.unwrap_or_else(|| panic!("{name} is not a member"))
+    };
+    let closure = |root: &str| {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut queue = vec![id_of(root)];
+        while let Some(id) = queue.pop() {
+            for dep in graph.deps.get(id).into_iter().flatten() {
+                if seen.insert(graph.names[dep].as_str()) {
+                    queue.push(dep);
+                }
+            }
+        }
+        seen
+    };
+    let is_engine = |name: &&str| name.starts_with("rapier") || name.starts_with("parry");
+    assert!(closure("sim-physics").iter().any(is_engine));
+    assert!(!closure("sim-core").iter().any(is_engine));
+}

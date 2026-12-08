@@ -1,0 +1,17 @@
+//! Headless raycast-vehicle physics on Rapier, the only authority for motion.
+//!
+//! The world frame is the `sim-core` one: metres, right-handed, Z up, yaw
+//! counter-clockwise from +X. A vehicle's body frame is +X forward, +Y left,
+//! +Z up, and its pose is the centre of the chassis box.
+
+mod engine;
+mod error;
+mod scene;
+mod simulation;
+mod spec;
+mod vehicle;
+
+pub use error::PhysicsError;
+pub use scene::{BoxObstacle, Scene};
+pub use simulation::Simulation;
+pub use spec::{DriveLayout, GRAVITY, VehicleSpec};

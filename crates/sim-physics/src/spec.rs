@@ -1,0 +1,201 @@
+use serde::{Deserialize, Serialize};
+
+use crate::PhysicsError;
+
+/// Gravitational acceleration along -Z, in m/s².
+pub const GRAVITY: f64 = 9.81;
+
+/// Which axle the engine drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriveLayout {
+    Front,
+    Rear,
+    All,
+}
+
+/// Parameters of a four-wheeled vehicle.
+///
+/// The [`Default`] values are hand-picked placeholders for a mid-size car. They
+/// are not measured from any real vehicle and are not claimed to match CARLA.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VehicleSpec {
+    pub mass_kg: f64,
+    /// Half length (X), half width (Y) and half height (Z) of the chassis box.
+    pub chassis_half_extents: [f64; 3],
+    /// Distance between the front and rear axles, centred on the chassis.
+    pub wheelbase: f64,
+    /// Distance between the left and right wheels.
+    pub track: f64,
+    pub wheel_radius: f64,
+    /// Height of the suspension mounts relative to the chassis centre.
+    pub mount_height: f64,
+    pub suspension_rest_length: f64,
+    /// Largest compression from the rest length, in metres.
+    pub max_suspension_travel: f64,
+    /// Spring rate of one wheel per kilogram of chassis, in 1/s².
+    pub suspension_stiffness: f64,
+    /// Damping of one wheel per kilogram of chassis while compressing, in 1/s.
+    pub damping_compression: f64,
+    /// Same while extending.
+    pub damping_relaxation: f64,
+    /// Cap on the force of one wheel's suspension, in newtons.
+    pub max_suspension_force: f64,
+    /// Friction coefficient limiting tyre impulses.
+    pub tyre_friction: f64,
+    /// Fraction in `(0, 1]` of the lateral correction the tyres apply.
+    pub side_friction_stiffness: f64,
+    /// Total forward force at full throttle and standstill, in newtons.
+    pub max_engine_force: f64,
+    /// Total reverse force at full throttle and standstill, in newtons.
+    pub max_reverse_force: f64,
+    /// Speed at which the forward force has faded linearly to zero, in m/s.
+    pub max_speed: f64,
+    /// Same in reverse.
+    pub max_reverse_speed: f64,
+    /// Total braking force of the four wheels at full brake, in newtons.
+    pub max_brake_force: f64,
+    /// Front wheel angle at full steer, in radians.
+    pub max_steer_angle: f64,
+    pub drive: DriveLayout,
+}
+
+impl Default for VehicleSpec {
+    fn default() -> Self {
+        Self {
+            mass_kg: 1500.0,
+            chassis_half_extents: [2.2, 0.9, 0.4],
+            wheelbase: 2.7,
+            track: 1.6,
+            wheel_radius: 0.35,
+            mount_height: -0.2,
+            suspension_rest_length: 0.35,
+            max_suspension_travel: 0.2,
+            suspension_stiffness: 30.0,
+            damping_compression: 3.0,
+            damping_relaxation: 4.0,
+            max_suspension_force: 20_000.0,
+            tyre_friction: 1.5,
+            side_friction_stiffness: 1.0,
+            max_engine_force: 6_000.0,
+            max_reverse_force: 3_000.0,
+            max_speed: 50.0,
+            max_reverse_speed: 8.0,
+            max_brake_force: 12_000.0,
+            max_steer_angle: 0.6,
+            drive: DriveLayout::Rear,
+        }
+    }
+}
+
+impl VehicleSpec {
+    /// Height of the chassis centre above flat ground when settled, which is the
+    /// natural `z` to spawn at.
+    pub fn rest_height(&self) -> f64 {
+        self.suspension_rest_length - self.static_compression() + self.wheel_radius
+            - self.mount_height
+    }
+
+    /// How far the weight of the car compresses each of the four springs.
+    fn static_compression(&self) -> f64 {
+        GRAVITY / (4.0 * self.suspension_stiffness)
+    }
+
+    /// Rejects values that are out of range or describe a car that cannot stand.
+    pub fn validate(&self) -> Result<(), PhysicsError> {
+        let [half_x, half_y, half_z] = self.chassis_half_extents;
+        // (field, value, inclusive range). A NaN is outside every range.
+        let ranges = [
+            ("mass_kg", self.mass_kg, 1.0, 1.0e5),
+            ("chassis_half_extents", half_x, 0.05, 20.0),
+            ("chassis_half_extents", half_y, 0.05, 20.0),
+            ("chassis_half_extents", half_z, 0.05, 20.0),
+            ("wheelbase", self.wheelbase, 0.1, 20.0),
+            ("track", self.track, 0.1, 10.0),
+            ("wheel_radius", self.wheel_radius, 0.05, 3.0),
+            ("mount_height", self.mount_height, -10.0, 10.0),
+            (
+                "suspension_rest_length",
+                self.suspension_rest_length,
+                0.01,
+                3.0,
+            ),
+            (
+                "max_suspension_travel",
+                self.max_suspension_travel,
+                0.001,
+                3.0,
+            ),
+            (
+                "suspension_stiffness",
+                self.suspension_stiffness,
+                1.0,
+                1000.0,
+            ),
+            ("damping_compression", self.damping_compression, 0.0, 100.0),
+            ("damping_relaxation", self.damping_relaxation, 0.0, 100.0),
+            (
+                "max_suspension_force",
+                self.max_suspension_force,
+                1.0,
+                1.0e7,
+            ),
+            ("tyre_friction", self.tyre_friction, 0.01, 10.0),
+            (
+                "side_friction_stiffness",
+                self.side_friction_stiffness,
+                0.01,
+                1.0,
+            ),
+            ("max_engine_force", self.max_engine_force, 0.0, 1.0e6),
+            ("max_reverse_force", self.max_reverse_force, 0.0, 1.0e6),
+            ("max_speed", self.max_speed, 0.1, 150.0),
+            ("max_reverse_speed", self.max_reverse_speed, 0.1, 150.0),
+            ("max_brake_force", self.max_brake_force, 0.0, 1.0e6),
+            ("max_steer_angle", self.max_steer_angle, 0.0, 1.4),
+        ];
+        if let Some(&(field, ..)) = ranges
+            .iter()
+            .find(|&&(_, value, min, max)| !(min..=max).contains(&value))
+        {
+            return Err(invalid(field, "is out of range"));
+        }
+        if self.max_suspension_travel > self.suspension_rest_length {
+            return Err(invalid(
+                "max_suspension_travel",
+                "must not exceed the rest length",
+            ));
+        }
+        if self.static_compression() >= self.max_suspension_travel {
+            return Err(invalid(
+                "suspension_stiffness",
+                "is too soft to hold the car within the suspension travel",
+            ));
+        }
+        if 4.0 * self.max_suspension_force <= self.mass_kg * GRAVITY {
+            return Err(invalid(
+                "max_suspension_force",
+                "cannot carry the weight of the car",
+            ));
+        }
+        if self.rest_height() <= half_z {
+            return Err(invalid(
+                "mount_height",
+                "leaves the chassis touching the ground at rest",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The controller applies suspension impulses explicitly, once per step, so
+    /// long steps make the spring or the damper overshoot and diverge.
+    pub(crate) fn max_timestep(&self) -> f64 {
+        let damping = self.damping_compression.max(self.damping_relaxation);
+        let spring = 1.0 / (4.0 * self.suspension_stiffness).sqrt();
+        spring.min(1.0 / (4.0 * damping)).min(0.05)
+    }
+}
+
+fn invalid(field: &'static str, requirement: &'static str) -> PhysicsError {
+    PhysicsError::InvalidSpec { field, requirement }
+}
