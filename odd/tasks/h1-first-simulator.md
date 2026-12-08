@@ -18,6 +18,8 @@ Directivas D01–D12 y `AGENTS.md`. Test primero cuando exista un resultado comp
 - [x] H1-4 Godot: menú de mapa y vehículo, render de la carretera desde la geometría del núcleo, cámaras exterior e interior, HUD. Delegada.
 - [x] H1-5 Distribución offline Linux (plantillas de exportación de Godot). Windows queda pospuesto por decisión del propietario (2026-12-08).
 - [ ] H1-6 Critics independientes y pruebas G01, G02, G03, G07 (Linux), G08.
+- [ ] H1-7 Grabación y repetición (G08) por API, CLI, MCP y Godot. Delegada.
+- [ ] H1-8 Barreras y obstáculos en el circuito; coste de validación y listado de paquetes; FIFO, mapa sin carreteras, ids reservados y `.partial` huérfanos. Delegada.
 
 ## Criterios de aceptación
 
@@ -61,6 +63,12 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - RDD (4 revisores): aprobada y reconocida (review-c0009d38d38e4ff7). Sin bloqueos; para más adelante, 2 avisos (`ci/dist-smoke.sh:113`, `ci/dist-assets/smoke_dist.gd:17`) y 10 sugerencias.
 - Prueba humana (2026-12-08): el propietario condujo con la versión de desarrollo: "Las cajas feas se sienten bien".
 
+### H1-6, ronda 1
+
+- PASS: paquetes maliciosos (sin escapes, sobrescrituras ni caídas), 343.464 muestras de superficie sin huecos, conducción con los tres vehículos, G01, G02 (limitado), G03 en 12 casos, contenido del tarball.
+- FAIL: G08 no existe. BLOCKED: G07 en máquina limpia.
+- Defectos: coste de validación y `list` (medio), sin barreras ni obstáculos (medio-bajo), FIFO, mapa sin carreteras válido, ids reservados, `.partial` (bajos).
+
 ## Siguiente paso
 
-H1-6 (Critics).
+H1-7 y H1-8, y segunda ronda del Critic.
