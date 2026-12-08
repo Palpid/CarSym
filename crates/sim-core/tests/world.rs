@@ -477,3 +477,29 @@ fn timesteps_below_the_minimum_are_rejected() {
     }
     Timestep::from_seconds(sim_core::MIN_TIMESTEP).unwrap();
 }
+
+#[test]
+fn an_orientation_that_disagrees_with_the_heading_is_refused() {
+    let mut world = World::new(WorldConfig::new(1));
+    let pose = Pose {
+        yaw: 1.0,
+        ..Pose::default()
+    };
+    let scaled = Orientation {
+        w: 2.0,
+        ..Orientation::from_yaw(1.0)
+    };
+    for orientation in [
+        Orientation::from_yaw(0.5),
+        Orientation::from_yaw(1.0 + std::f64::consts::PI),
+        scaled,
+    ] {
+        assert_eq!(
+            world.spawn_oriented(pose, orientation),
+            Err(SimError::InvalidPose)
+        );
+    }
+    world
+        .spawn_oriented(pose, Orientation::from_yaw(1.0))
+        .unwrap();
+}

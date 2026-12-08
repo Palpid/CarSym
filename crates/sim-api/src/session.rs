@@ -107,7 +107,14 @@ impl Session {
         let spec = vehicle_spec();
         let config = WorldConfig { seed, timestep };
         Ok(Self {
-            simulation: Simulation::new(config, spec, &Scene { obstacles })?,
+            simulation: Simulation::new(
+                config,
+                spec,
+                &Scene {
+                    obstacles,
+                    surface: None,
+                },
+            )?,
             map,
             spec,
             timestep,

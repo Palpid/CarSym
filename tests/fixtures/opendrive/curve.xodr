@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-authored for CarSym tests; not derived from any third-party map.
+     Line, clothoid, arc of 25 m radius, clothoid and line, climbing at 5 %. -->
+<OpenDRIVE>
+  <header revMajor="1" revMinor="6" name="curve"/>
+  <road id="1" length="160" junction="-1">
+    <planView>
+      <geometry s="0" x="0.000000000000" y="0.000000000000" hdg="0.000000000000" length="30"><line/></geometry>
+      <geometry s="30" x="30.000000000107" y="0.000000000000" hdg="0.000000000000" length="30"><spiral curvStart="0" curvEnd="0.04"/></geometry>
+      <geometry s="60" x="58.937851194418" y="5.847470493571" hdg="0.600000000000" length="40"><arc curvature="0.04"/></geometry>
+      <geometry s="100" x="65.034199455050" y="41.193388797791" hdg="2.200000000000" length="30"><spiral curvStart="0.04" curvEnd="0"/></geometry>
+      <geometry s="130" x="39.727142892555" y="56.396843374303" hdg="2.800000000000" length="30"><line/></geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0"/>
+      <elevation s="10" a="0" b="0" c="0.00125" d="0"/>
+      <elevation s="30" a="0.5" b="0.05" c="0" d="0"/>
+    </elevationProfile>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="shoulder"><width sOffset="0" a="1" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+</OpenDRIVE>

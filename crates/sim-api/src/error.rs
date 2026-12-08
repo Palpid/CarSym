@@ -118,7 +118,9 @@ impl From<PhysicsError> for ApiError {
                 ..api
             }
             .with_hint("use a shorter timestep_seconds; the default is 1/60"),
-            PhysicsError::InvalidSpec { .. } | PhysicsError::InvalidObstacle { .. } => api,
+            PhysicsError::InvalidSpec { .. }
+            | PhysicsError::InvalidObstacle { .. }
+            | PhysicsError::InvalidSurface { .. } => api,
         }
     }
 }

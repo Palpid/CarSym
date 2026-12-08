@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
-use sim_core::MAX_COORDINATE;
+use sim_core::{MAX_COORDINATE, SurfaceMesh};
 
 use crate::PhysicsError;
 
@@ -22,6 +24,10 @@ pub struct BoxObstacle {
 pub struct Scene {
     /// Collision events refer to obstacles by their index here.
     pub obstacles: Vec<BoxObstacle>,
+    /// The road surface of a map. With one, the flat ground lies just under its
+    /// lowest point instead of at `z = 0`.
+    #[serde(skip)]
+    pub surface: Option<Arc<SurfaceMesh>>,
 }
 
 impl Scene {

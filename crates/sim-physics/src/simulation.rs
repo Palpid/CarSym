@@ -1,4 +1,4 @@
-use sim_core::{Command, CommandOutcome, Event, SimError, World, WorldConfig, WorldSnapshot};
+use sim_core::{Command, CommandOutcome, Event, Pose, SimError, World, WorldConfig, WorldSnapshot};
 
 use crate::engine::Engine;
 use crate::{PhysicsError, Scene, VehicleSpec};
@@ -27,17 +27,26 @@ impl Simulation {
         }
         Ok(Self {
             world: World::new(config),
-            engine: Engine::new(spec, scene),
+            engine: Engine::new(spec, scene)?,
         })
     }
 
-    /// A spawn is also refused where the vehicle would not fit in the scene.
+    /// A spawn is also refused where the vehicle would not fit in the scene. An
+    /// accepted one is tilted like the road under it.
     pub fn apply(&mut self, command: Command) -> Result<CommandOutcome, SimError> {
         if let Command::Spawn { pose } = command {
             self.world.check_spawn(pose)?;
-            self.engine.check_spawn(pose, &self.world.entities())?;
+            let orientation = self.engine.check_spawn(pose, &self.world.entities())?;
+            return self.world.spawn_oriented(pose, orientation);
         }
         self.world.apply(command)
+    }
+
+    /// The pose at which a vehicle stands at `(x, y)` heading `yaw` on the road
+    /// or the ground; obstacles are not looked at. `near_z` picks the road
+    /// level at that height, and without it the highest one is used.
+    pub fn resting_pose(&self, x: f64, y: f64, yaw: f64, near_z: Option<f64>) -> Pose {
+        self.engine.resting_pose(x, y, yaw, near_z)
     }
 
     /// Advances exactly one timestep of the world configuration.

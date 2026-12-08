@@ -11,7 +11,7 @@ use sim_map::{LaneGraph, MapError, SurfaceLimits};
 /// How far the surface may be from the lane graph, vertically and sideways.
 const TOLERANCE: f64 = 0.012;
 
-const FIXTURES: [&str; 8] = [
+const FIXTURES: [&str; 9] = [
     "straight",
     "arc",
     "spiral",
@@ -20,6 +20,7 @@ const FIXTURES: [&str; 8] = [
     "junction",
     "hill",
     "hill-junction",
+    "curve",
 ];
 
 fn graph(name: &str) -> LaneGraph {

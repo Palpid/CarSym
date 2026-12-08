@@ -1178,6 +1178,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sim-core",
+ "sim-map",
  "thiserror",
 ]
 

@@ -452,7 +452,8 @@ fn paving(junction: &str, points: &[[f64; 3]]) -> Option<SurfacePatch> {
     }
     let determinant = xx * yy - xy * xy;
     // Points on a line cover no area.
-    if !(determinant > 1.0e-9 * (xx + yy) * (xx + yy)) {
+    let spread = determinant > 1.0e-9 * (xx + yy) * (xx + yy);
+    if !spread {
         return None;
     }
     let a = (xz * yy - yz * xy) / determinant;

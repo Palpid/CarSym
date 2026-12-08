@@ -6,7 +6,10 @@ use sim_core::{CollisionTarget, Command, CommandOutcome, EntityId, Pose, SimErro
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
 
 fn sim(obstacles: Vec<BoxObstacle>) -> Simulation {
-    let scene = Scene { obstacles };
+    let scene = Scene {
+        obstacles,
+        ..Scene::default()
+    };
     Simulation::new(WorldConfig::new(1), VehicleSpec::default(), &scene).unwrap()
 }
 

@@ -7,12 +7,12 @@ use rapier3d_f64::na::Unit;
 use rapier3d_f64::parry::query::intersection_test;
 use rapier3d_f64::prelude::*;
 use sim_core::{
-    BodyState, Collision, CollisionTarget, Dynamics, DynamicsStep, EntityId, EntitySnapshot,
-    SimError, Timestep,
+    BodyState, Collision, CollisionTarget, Control, Dynamics, DynamicsStep, EntityId,
+    EntitySnapshot, SimError, SurfaceMesh, SurfacePatch, Timestep,
 };
 
 use crate::vehicle::{apply_control, mounts, new_controller, pose, state};
-use crate::{GRAVITY, Scene, VehicleSpec};
+use crate::{GRAVITY, PhysicsError, Scene, VehicleSpec};
 
 /// A contact is a collision once the shapes are this close, in metres, or once
 /// the solver has pushed them apart. The other speculative contacts it holds
@@ -37,6 +37,16 @@ const MAX_SPAWN_DROP: f64 = 1.0;
 /// so that the surface a vehicle stands on is not an overlap.
 const SPAWN_CLEARANCE: f64 = 0.05;
 
+/// Fastest, in m/s, at which a braked vehicle is held by static friction.
+const HOLD_SPEED: f64 = 0.1;
+
+/// How far below the lowest point of a road surface the flat ground lies, so
+/// that leaving the road drops the car a little instead of for ever.
+const GROUND_BELOW_ROAD: f64 = 0.1;
+
+/// How far above the pose the surface under a new vehicle is looked for.
+const SURFACE_SEARCH_LIFT: f64 = 1.0;
+
 /// Obstacles and the ground carry their identity in `Collider::user_data`.
 const GROUND_TAG: u128 = u128::MAX;
 const ACTOR_TAG: u128 = 1 << 64;
@@ -45,6 +55,12 @@ pub(crate) struct Engine {
     spec: VehicleSpec,
     /// The boxes of the scene, in its order, to check spawns against.
     obstacles: Vec<(Pose, Cuboid)>,
+    /// Height of the infinite flat ground.
+    ground: f64,
+    /// The patches of the road surface, with their bounds.
+    road: Vec<(Aabb, SharedShape)>,
+    /// Highest point of the road surface, or the ground without one.
+    highest: f64,
     pipeline: PhysicsPipeline,
     islands: IslandManager,
     broad_phase: BroadPhaseBvh,
@@ -63,11 +79,27 @@ pub(crate) struct Engine {
 
 impl Engine {
     /// `spec` and `scene` must already be validated.
-    pub(crate) fn new(spec: VehicleSpec, scene: &Scene) -> Self {
+    pub(crate) fn new(spec: VehicleSpec, scene: &Scene) -> Result<Self, PhysicsError> {
+        let surface = scene.surface.as_deref();
+        let ground = surface
+            .and_then(SurfaceMesh::lowest)
+            .map_or(0.0, |lowest| lowest - GROUND_BELOW_ROAD);
         let mut colliders = ColliderSet::new();
         colliders.insert(
-            ColliderBuilder::halfspace(Unit::new_unchecked(Vector::Z)).user_data(GROUND_TAG),
+            ColliderBuilder::halfspace(Unit::new_unchecked(Vector::Z))
+                .translation(Vector::new(0.0, 0.0, ground))
+                .user_data(GROUND_TAG),
         );
+        let mut road = Vec::new();
+        let mut highest = ground;
+        let patches = surface.map_or(&[][..], |mesh| &mesh.patches);
+        for (index, patch) in patches.iter().enumerate() {
+            let shape = road_shape(patch).ok_or(PhysicsError::InvalidSurface { index })?;
+            let bounds = shape.compute_aabb(&Pose::IDENTITY);
+            highest = highest.max(bounds.maxs.z);
+            road.push((bounds, shape.clone()));
+            colliders.insert(ColliderBuilder::new(shape).user_data(GROUND_TAG));
+        }
         let mut obstacles = Vec::new();
         for (index, obstacle) in scene.obstacles.iter().enumerate() {
             let [x, y, z] = obstacle.half_extents;
@@ -80,9 +112,12 @@ impl Engine {
                     .user_data(index as u128),
             );
         }
-        Self {
+        Ok(Self {
             spec,
             obstacles,
+            ground,
+            road,
+            highest,
             pipeline: PhysicsPipeline::new(),
             islands: IslandManager::new(),
             broad_phase: BroadPhaseBvh::new(),
@@ -95,26 +130,91 @@ impl Engine {
             ccd: CCDSolver::new(),
             vehicles: BTreeMap::new(),
             touching: BTreeSet::new(),
+        })
+    }
+
+    /// The heights of the ground or road under the four wheels of a vehicle at
+    /// `(x, y)` heading `yaw`, looking down from `from`.
+    fn wheel_heights(&self, x: f64, y: f64, yaw: f64, from: f64) -> [f64; 4] {
+        let (sin, cos) = yaw.sin_cos();
+        mounts(&self.spec).map(|mount| {
+            let at = Vector::new(
+                x + mount.x * cos - mount.y * sin,
+                y + mount.x * sin + mount.y * cos,
+                from,
+            );
+            let ray = Ray::new(at, -Vector::Z);
+            self.road_hit(&ray, from - self.ground)
+                .map_or(self.ground, |distance| from - distance)
+        })
+    }
+
+    /// Distance along `ray` to the road surface, at most `max`.
+    fn road_hit(&self, ray: &Ray, max: f64) -> Option<f64> {
+        let end = ray.point_at(max.max(0.0));
+        let reach = Aabb::new(ray.origin.min(end), ray.origin.max(end));
+        self.road
+            .iter()
+            .filter(|(bounds, _)| bounds.intersects(&reach))
+            .filter_map(|(_, shape)| shape.cast_ray(&Pose::IDENTITY, ray, max, true))
+            .reduce(f64::min)
+    }
+
+    /// The orientation of a vehicle tilted like the surface below it. `near` is
+    /// the height of the surface it is meant for; without it, the highest one.
+    fn tilt(&self, x: f64, y: f64, yaw: f64, near: Option<f64>) -> (sim_core::Orientation, f64) {
+        let from = near.unwrap_or(self.highest) + SURFACE_SEARCH_LIFT;
+        let [front_left, front_right, rear_left, rear_right] = self.wheel_heights(x, y, yaw, from);
+        let height = (front_left + front_right + rear_left + rear_right) / 4.0;
+        let climb =
+            (front_left + front_right - rear_left - rear_right) / (2.0 * self.spec.wheelbase);
+        let bank = (front_left + rear_left - front_right - rear_right) / (2.0 * self.spec.track);
+        if climb == 0.0 && bank == 0.0 {
+            return (sim_core::Orientation::from_yaw(yaw), height);
         }
+        let (sin, cos) = yaw.sin_cos();
+        let forward = Vector::new(cos, sin, climb).normalize();
+        let up = forward.cross(Vector::new(-sin, cos, bank)).normalize();
+        let axes = Matrix::from_cols(forward, up.cross(forward), up);
+        let Rotation { x, y, z, w } = Rotation::from_mat3(&axes);
+        (sim_core::Orientation { x, y, z, w }, height)
+    }
+
+    /// The pose at which a vehicle stands at `(x, y)` heading `yaw` on the road
+    /// surface or the ground.
+    pub(crate) fn resting_pose(
+        &self,
+        x: f64,
+        y: f64,
+        yaw: f64,
+        near: Option<f64>,
+    ) -> sim_core::Pose {
+        let (orientation, height) = self.tilt(x, y, yaw, near);
+        // Height of the body's up axis: one on level ground.
+        let up = 1.0 - 2.0 * (orientation.x * orientation.x + orientation.y * orientation.y);
+        let z = height + self.spec.rest_height() / up;
+        sim_core::Pose { x, y, z, yaw }
     }
 
     /// Refuses a pose where the vehicle would not stand: with its wheels buried
     /// deeper than the suspension travels, with the chassis or the wheels inside
     /// an obstacle or one of `others`, or without a surface close below every
-    /// wheel.
+    /// wheel. Returns the orientation the vehicle takes there.
     pub(crate) fn check_spawn(
         &self,
         at: sim_core::Pose,
         others: &[EntitySnapshot],
-    ) -> Result<(), SimError> {
-        let orientation = sim_core::Orientation::from_yaw(at.yaw);
-        let here = pose([at.x, at.y, at.z], orientation);
-        let min_z = self.lowest_mount_distance() - self.spec.mount_height;
+    ) -> Result<sim_core::Orientation, SimError> {
+        let min_z = self.ground + self.lowest_mount_distance() - self.spec.mount_height;
         if at.z < min_z {
             return Err(SimError::SpawnBelowGround { z: at.z, min_z });
         }
+        let below = at.z - self.spec.rest_height();
+        let (orientation, _) = self.tilt(at.x, at.y, at.yaw, Some(below));
+        let here = pose([at.x, at.y, at.z], orientation);
         self.check_overlap(&here, others)?;
-        self.check_support(&here, at.z)
+        self.check_support(&here, at.z)?;
+        Ok(orientation)
     }
 
     /// How far below its mount the ground may be at the least: the suspension is
@@ -170,7 +270,7 @@ impl Engine {
         }
     }
 
-    /// Looks below every wheel for the ground or the top of an obstacle.
+    /// Looks below every wheel for a road, the ground or the top of an obstacle.
     fn check_support(&self, here: &Pose, z: f64) -> Result<(), SimError> {
         let spec = &self.spec;
         let lowest = self.lowest_mount_distance();
@@ -202,8 +302,8 @@ impl Engine {
         let lift = (self.spec.chassis_half_extents[2] - self.spec.mount_height).max(0.0);
         let ray = Ray::new(mount - down * lift, down);
         let max = lift + reach;
-        // The ground is a plane at z = 0; a negative time is a surface above.
-        let ground = (down.z < 0.0).then(|| -ray.origin.z / down.z);
+        // The ground is a plane; a negative time is a surface above.
+        let ground = (down.z < 0.0).then(|| (self.ground - ray.origin.z) / down.z);
         let obstacles = self
             .obstacles
             .iter()
@@ -212,6 +312,7 @@ impl Engine {
             .filter(|&time| time <= max)
             .into_iter()
             .chain(obstacles)
+            .chain(self.road_hit(&ray, max))
             .reduce(f64::min)
             .map(|time| time - lift)
     }
@@ -268,6 +369,17 @@ impl Engine {
             let body = &self.bodies[vehicle.chassis];
             let forward_speed = body.linvel().dot(*body.rotation() * Vector::X);
             apply_control(vehicle, &self.spec, actor.control, forward_speed, dt);
+            let weight = Vector::new(0.0, 0.0, -GRAVITY * self.spec.mass_kg * dt);
+            // Static friction on a slope: the pull of gravity along the road is
+            // returned at the tyres. It acts before the controller reads the
+            // velocities, as a couple, and is then left out of the weight.
+            let body = &mut self.bodies[vehicle.chassis];
+            let held = static_friction(vehicle, &self.spec, actor.control, body, weight, dt);
+            let pull = held.map_or(Vector::ZERO, |(pull, point)| {
+                body.apply_impulse(pull, true);
+                body.apply_impulse_at_point(-pull, point, true);
+                pull
+            });
             let filter = QueryFilter::default().exclude_rigid_body(vehicle.chassis);
             let queries = self.broad_phase.as_query_pipeline_mut(
                 self.narrow_phase.query_dispatcher(),
@@ -280,8 +392,7 @@ impl Engine {
             // once per step, and after the controller has read the velocities.
             // With Rapier integrating it per solver substep instead, a parked
             // car reads -0.375 * g * dt of vertical velocity and rides high.
-            let weight = Vector::new(0.0, 0.0, -GRAVITY * self.spec.mass_kg * dt);
-            self.bodies[vehicle.chassis].apply_impulse(weight, true);
+            self.bodies[vehicle.chassis].apply_impulse(weight - pull, true);
         }
     }
 
@@ -348,6 +459,76 @@ impl Engine {
             })
             .collect()
     }
+}
+
+/// Rapier's controller reads the velocities before gravity is applied, so on a
+/// slope its brakes always answer one step late and a braked car creeps, about
+/// 1 m a minute at 8 %. While braked and all but still, with the brakes and the
+/// tyres able to resist, this returns the impulse of gravity along the road and
+/// where the tyres touch it. `None` on level ground, where there is no such pull.
+fn static_friction(
+    vehicle: &DynamicRayCastVehicleController,
+    spec: &VehicleSpec,
+    control: Control,
+    body: &RigidBody,
+    weight: Vector,
+    dt: f64,
+) -> Option<(Vector, Vector)> {
+    if control.brake <= 0.0 {
+        return None;
+    }
+    // Where the wheels touched in the previous step.
+    let (mut normal, mut point, mut touching) = (Vector::ZERO, Vector::ZERO, 0);
+    for wheel in vehicle.wheels() {
+        let info = wheel.raycast_info();
+        if info.is_in_contact {
+            normal += info.contact_normal_ws;
+            point += info.contact_point_ws;
+            touching += 1;
+        }
+    }
+    if touching < 3 {
+        return None;
+    }
+    let normal = normal.normalize_or_zero();
+    let velocity = body.linvel();
+    let pressing = weight.dot(normal);
+    let pull = weight - normal * pressing;
+    let brake = control.brake * spec.max_brake_force * dt;
+    let grip = spec.tyre_friction * pressing.abs();
+    let held = (velocity - normal * velocity.dot(normal)).length() <= HOLD_SPEED
+        && pull != Vector::ZERO
+        && pull.length() <= brake.min(grip);
+    held.then(|| (pull, point / f64::from(touching)))
+}
+
+/// A triangle mesh whose inner edges do not catch what slides over them. `None`
+/// when the patch is not a mesh.
+fn road_shape(patch: &SurfacePatch) -> Option<SharedShape> {
+    let count = patch.vertices.len();
+    let indexed = patch
+        .triangles
+        .iter()
+        .flatten()
+        .all(|&index| (index as usize) < count);
+    let finite = patch.vertices.iter().flatten().all(|v| v.is_finite());
+    if !(indexed && finite) {
+        return None;
+    }
+    let vertices: Vec<Vector> = patch
+        .vertices
+        .iter()
+        .map(|&v| Vector::from_array(v))
+        .collect();
+    let triangles = patch.triangles.clone();
+    // A topology that does not allow the correction still collides.
+    SharedShape::trimesh_with_flags(
+        vertices.clone(),
+        triangles.clone(),
+        TriMeshFlags::FIX_INTERNAL_EDGES,
+    )
+    .or_else(|_| SharedShape::trimesh(vertices, triangles))
+    .ok()
 }
 
 fn target(user_data: u128) -> CollisionTarget {
@@ -423,14 +604,14 @@ impl Dynamics for Engine {
 /// stepped directly, without asking the engine whether a pose is acceptable.
 #[cfg(test)]
 mod tests {
-    use sim_core::{Command, CommandOutcome, Event, Pose, World, WorldConfig};
+    use sim_core::{Command, CommandOutcome, Event, Pose, SurfaceKind, World, WorldConfig};
 
     use super::*;
 
     const SECOND: u32 = 60;
 
     fn engine() -> (World, Engine) {
-        let engine = Engine::new(VehicleSpec::default(), &Scene::default());
+        let engine = Engine::new(VehicleSpec::default(), &Scene::default()).unwrap();
         (World::new(WorldConfig::new(1)), engine)
     }
 
@@ -479,5 +660,42 @@ mod tests {
         run(&mut world, &mut engine, 3 * SECOND);
         let z = height(&world, above);
         assert!((z - rest).abs() < 0.05, "z {z}");
+    }
+
+    /// A deck of 40 m at height 5 over a small patch at height 0.
+    fn bridge() -> (World, Engine) {
+        let square = |half: f64, z: f64| SurfacePatch {
+            source: "test".into(),
+            vertices: vec![
+                [-half, -half, z],
+                [half, -half, z],
+                [half, half, z],
+                [-half, half, z],
+            ],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            kinds: vec![SurfaceKind::Driving; 2],
+        };
+        let surface = SurfaceMesh {
+            patches: vec![square(20.0, 5.0), square(1.0, 0.0)],
+        };
+        let scene = Scene {
+            surface: Some(surface.into()),
+            ..Scene::default()
+        };
+        let engine = Engine::new(VehicleSpec::default(), &scene).unwrap();
+        (World::new(WorldConfig::new(1)), engine)
+    }
+
+    #[test]
+    fn a_hard_landing_does_not_go_through_the_road() {
+        let rest = VehicleSpec::default().rest_height();
+        for fall in [10.0, 100.0, 400.0] {
+            let (mut world, mut engine) = bridge();
+            let id = drop_from(&mut world, 5.0 + fall);
+            run(&mut world, &mut engine, 15 * SECOND);
+            // Not necessarily upright, but on the deck.
+            let z = height(&world, id);
+            assert!(z > 5.0 && z < 5.0 + rest + 1.0, "dropped {fall}: z {z}");
+        }
     }
 }
