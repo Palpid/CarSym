@@ -1,11 +1,10 @@
 use sim_core::Pose;
-use sim_map::{DrivingDirection, ImportLimits, Lane, LaneGraph, LaneId, MapError};
+use sim_map::{
+    DrivingDirection, ImportLimits, Lane, LaneGraph, LaneId, MapError, RoadSurface, SurfaceLimits,
+};
 
-use crate::{ApiError, ErrorCode};
+use crate::{ApiError, ErrorCode, vehicle_spec};
 use crate::{FileAccess, LaneInfo, LanePoint, Limits, MapInfo, MapSource, MapSummary};
-
-/// Highest lane elevation that still counts as the flat ground, in metres.
-const FLAT_TOLERANCE: f64 = 0.01;
 
 pub(crate) fn load(
     source: &MapSource,
@@ -32,12 +31,24 @@ pub(crate) fn load(
     Ok(graph)
 }
 
-/// The road coordinate at which traffic enters `lane`.
+/// The road coordinate where a vehicle is put on `lane` unless told otherwise:
+/// half its length inside the end where traffic enters, so that it does not
+/// hang over the start of a road.
 fn entry(lane: &Lane) -> f64 {
+    let [half_length, ..] = vehicle_spec().chassis_half_extents;
+    let inward = half_length.min((lane.s_end - lane.s_start) / 2.0);
     match lane.direction {
-        DrivingDirection::Forward => lane.s_start,
-        DrivingDirection::Backward => lane.s_end,
+        DrivingDirection::Forward => lane.s_start + inward,
+        DrivingDirection::Backward => lane.s_end - inward,
     }
+}
+
+pub(crate) fn surface(graph: &LaneGraph, limits: &Limits) -> Result<RoadSurface, ApiError> {
+    let bounds = SurfaceLimits {
+        max_triangles: limits.max_surface_triangles,
+        ..SurfaceLimits::default()
+    };
+    Ok(graph.surface(bounds)?)
 }
 
 pub(crate) fn summary(graph: &LaneGraph) -> MapSummary {
@@ -80,7 +91,7 @@ pub(crate) fn info(graph: &LaneGraph, limits: &Limits) -> Result<MapInfo, ApiErr
     })
 }
 
-/// Position and heading on the flat ground for a point of a lane.
+/// Position on the road and heading for a point of a lane.
 pub(crate) fn lane_pose(graph: Option<&LaneGraph>, point: &LanePoint) -> Result<Pose, ApiError> {
     let graph = graph.ok_or_else(|| {
         ApiError::new(ErrorCode::UnknownLane, "the world has no map")
@@ -90,18 +101,7 @@ pub(crate) fn lane_pose(graph: Option<&LaneGraph>, point: &LanePoint) -> Result<
     let lane = graph
         .lane(&id)
         .ok_or_else(|| ApiError::from(MapError::UnknownLane(id.clone())))?;
-    let pose = graph
+    Ok(graph
         .sample(&id, point.s.unwrap_or_else(|| entry(lane)))?
-        .pose;
-    if pose.z.abs() > FLAT_TOLERANCE {
-        return Err(ApiError::new(
-            ErrorCode::UnsupportedElevation,
-            format!(
-                "lane {id} is at {:.2} m, but physics has only flat ground at 0",
-                pose.z
-            ),
-        )
-        .with_hint("spawn at a pose, or use a flat part of the map"));
-    }
-    Ok(pose)
+        .pose)
 }

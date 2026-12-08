@@ -16,6 +16,11 @@ pub struct Limits {
     pub max_map_nodes: u32,
     /// Attributes of all elements of a map; one element may have 64.
     pub max_map_attributes: usize,
+    /// Triangles of the road surface of one map.
+    pub max_surface_triangles: usize,
+    /// Vertices listed by one get_road_surface reply; a reply holds whole
+    /// patches, of at most 4096 vertices each.
+    pub max_surface_vertices_per_response: usize,
     /// Size of one request line, and of a scenario file.
     pub max_request_bytes: usize,
     /// Events listed in one response; the total is always reported.
@@ -42,6 +47,8 @@ impl Default for Limits {
             max_map_bytes: 4 << 20,
             max_map_nodes: 200_000,
             max_map_attributes: 1_000_000,
+            max_surface_triangles: 500_000,
+            max_surface_vertices_per_response: 20_000,
             max_request_bytes: 8 << 20,
             max_events_per_response: 1_000,
             max_retained_events: 20_000,

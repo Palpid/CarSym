@@ -29,9 +29,13 @@ pub use session::vehicle_spec;
 // The core types that appear in the contract, so that an interface needs no
 // other dependency to read a response.
 pub use sim_core::{
-    Control, EntityId, EntitySnapshot, Event, Orientation, Pose, Velocity, WorldSnapshot,
+    Control, EntityId, EntitySnapshot, Event, Orientation, Pose, SurfaceKind, SurfacePatch,
+    Velocity, WorldSnapshot,
 };
 pub use sim_physics::{BoxObstacle, VehicleSpec};
+
+/// Version of the road surface that get_road_surface returns.
+pub const SURFACE_VERSION: u32 = 1;
 
 /// Version of the request, response and scenario contract.
 pub const API_VERSION: u32 = 1;

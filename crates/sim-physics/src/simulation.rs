@@ -49,6 +49,12 @@ impl Simulation {
         self.engine.resting_pose(x, y, yaw, near_z)
     }
 
+    /// Height of the infinite flat ground: zero, or just under the road
+    /// surface of the scene.
+    pub fn ground_height(&self) -> f64 {
+        self.engine.ground_height()
+    }
+
     /// Advances exactly one timestep of the world configuration.
     pub fn step(&mut self) -> Vec<Event> {
         self.world.step_with(&mut self.engine)

@@ -28,7 +28,6 @@ pub enum ErrorCode {
     InvalidMap,
     /// Valid OpenDRIVE using a feature the importer does not implement.
     UnsupportedMap,
-    UnsupportedElevation,
     InvalidScenario,
     UnstableTimestep,
     FileNotFound,

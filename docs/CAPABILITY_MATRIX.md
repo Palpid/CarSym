@@ -24,6 +24,7 @@ Las columnas CLI y MCP se rellenan preguntando a los binarios reales. En CLI, `s
 | `advance_simulation` | `sim_physics::Simulation::step` | `session` | `advance_simulation` | juego | `a_vehicle_can_be_spawned_driven_and_observed`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
 | `get_events` | `sim_core::Event` | `session` | `get_events` | NO | `events_beyond_one_reply_are_paged`, `the_history_is_bounded_and_reports_what_it_dropped`, `an_agent_can_create_drive_and_observe_a_world` |
 | `get_world_snapshot` | `sim_core::World::snapshot` | `session` | `get_world_snapshot` | juego | `a_vehicle_can_be_spawned_driven_and_observed`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
+| `get_road_surface` | `sim_map::LaneGraph::surface` | `session` | `get_road_surface` | NO | `the_road_surface_of_a_world_is_read_in_pages`, `a_drive_on_a_map_is_identical_everywhere` |
 | `run_scenario` | `sim_physics::Simulation` | `scenario run`, `session` | `run_scenario` | NO | `a_scenario_runs_and_repeats_exactly`, `the_same_scenario_gives_identical_outcomes_everywhere` |
 
 ## Gaps

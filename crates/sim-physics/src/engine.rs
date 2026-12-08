@@ -180,6 +180,10 @@ impl Engine {
         (sim_core::Orientation { x, y, z, w }, height)
     }
 
+    pub(crate) fn ground_height(&self) -> f64 {
+        self.ground
+    }
+
     /// The pose at which a vehicle stands at `(x, y)` heading `yaw` on the road
     /// surface or the ground.
     pub(crate) fn resting_pose(

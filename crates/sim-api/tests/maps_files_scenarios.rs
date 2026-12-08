@@ -25,10 +25,11 @@ fn a_map_is_validated_and_described() {
     assert_eq!(info["truncated"], false);
     let lanes = info["lanes"].as_array().unwrap();
     assert_eq!(lanes.len(), 2);
-    // Lane -1 drives towards +X from s = 0, lane 1 the other way from s = 200.
+    // Lane -1 drives towards +X from s = 0, lane 1 the other way from s = 200;
+    // a vehicle is spawned half its length inside.
     assert_eq!(lanes[0]["id"]["lane"], -1);
-    assert_eq!(lanes[0]["spawn_pose"]["x"], 0.0);
-    assert_eq!(lanes[1]["spawn_pose"]["x"], 200.0);
+    assert_eq!(lanes[0]["spawn_pose"]["x"], 2.2);
+    assert_eq!(lanes[1]["spawn_pose"]["x"], 197.8);
 }
 
 #[test]
@@ -70,14 +71,23 @@ fn a_world_with_a_map_spawns_on_its_lanes() {
         Err("invalid_argument".into())
     );
 
-    // Physics has only a flat ground, so elevated lanes cannot be honoured.
+    // straight.xodr climbs along +Y at 1 % from 2 m, and starts with no road
+    // behind it: the default spawn stands wholly on it.
     let hilly = ok(
         &mut api,
         json!({"op": "create_world", "seed": 3, "map": inline("opendrive/straight.xodr")}),
     );
     let request = json!({"op": "spawn_actor", "session_id": hilly["session_id"],
                          "at": {"lane": {"road": "1", "section": 0, "lane": -1}}});
-    assert_eq!(call(&mut api, request), Err("unsupported_elevation".into()));
+    let spawned = ok(&mut api, request);
+    let rest = sim_api::vehicle_spec().rest_height();
+    let z = spawned["pose"]["z"].as_f64().unwrap();
+    assert!((z - (2.022 + rest)).abs() < 0.001, "{z}");
+    // A pose without a height stands on the road below.
+    let request = json!({"op": "spawn_actor", "session_id": hilly["session_id"],
+                         "at": {"pose": {"x": 11.25, "y": 70.0, "yaw": std::f64::consts::FRAC_PI_2}}});
+    let z = ok(&mut api, request)["pose"]["z"].as_f64().unwrap();
+    assert!((z - (2.5 + rest)).abs() < 0.001, "{z}");
 
     let plain = common::world(&mut api);
     let request = json!({"op": "spawn_actor", "session_id": plain,
@@ -311,4 +321,90 @@ fn a_broken_scenario_file_names_the_problem() {
     let mut api = fixtures_api();
     let run = json!({"op": "run_scenario", "scenario": {"path": "opendrive/flat.xodr"}});
     assert_eq!(call(&mut api, run), Err("invalid_scenario".into()));
+}
+
+#[test]
+fn the_road_surface_of_a_world_is_read_in_pages() {
+    let limits = sim_api::Limits {
+        max_surface_vertices_per_response: 1_000,
+        ..sim_api::Limits::default()
+    };
+    let mut api = sim_api::Api::new(limits, sim_api::FileAccess::Disabled);
+    let map = inline("opendrive/hill.xodr");
+    let validated = ok(&mut api, json!({"op": "validate_map", "map": map}));
+    let created = ok(
+        &mut api,
+        json!({"op": "create_world", "seed": 1, "map": map}),
+    );
+    let session = created["session_id"].clone();
+
+    let expected = sim_map::LaneGraph::from_xodr(&fixture("opendrive/hill.xodr"))
+        .unwrap()
+        .surface(sim_map::SurfaceLimits::default())
+        .unwrap()
+        .mesh;
+    let mut patches = Vec::new();
+    let mut from = Some(0);
+    let mut pages = 0;
+    while let Some(next) = from {
+        let page = ok(
+            &mut api,
+            json!({"op": "get_road_surface", "session_id": session, "from_patch": next}),
+        );
+        assert_eq!(page["surface_version"], 1);
+        assert_eq!(page["patches_total"], expected.patches.len());
+        assert_eq!(page["vertices_total"], expected.vertex_count());
+        assert_eq!(page["triangles_total"], expected.triangle_count());
+        assert_eq!(page["ground_z"], -0.1);
+        let listed = page["patches"].as_array().unwrap();
+        let vertices: usize = listed
+            .iter()
+            .map(|p| p["vertices"].as_array().unwrap().len())
+            .sum();
+        assert!(listed.len() == 1 || vertices <= 1_000, "{vertices}");
+        patches.extend(listed.clone());
+        from = page["next_patch"].as_u64();
+        pages += 1;
+    }
+    assert!(pages > 1);
+    // The geometry that physics collides with, bit for bit.
+    assert_eq!(
+        serde_json::Value::Array(patches).to_string(),
+        serde_json::to_value(&expected.patches).unwrap().to_string()
+    );
+    assert_eq!(validated["surface"]["triangles"], expected.triangle_count());
+    assert_eq!(validated["surface"]["unfilled_junctions"], json!([]));
+
+    let past = json!({"op": "get_road_surface", "session_id": session, "from_patch": 9999});
+    assert_eq!(call(&mut api, past), Err("invalid_argument".into()));
+    let plain = common::world(&mut api);
+    let page = ok(
+        &mut api,
+        json!({"op": "get_road_surface", "session_id": plain}),
+    );
+    assert_eq!(page["patches"], json!([]));
+    assert_eq!(page["ground_z"], 0.0);
+}
+
+#[test]
+fn a_map_without_a_buildable_surface_is_refused() {
+    let mut api = api();
+    let cliff = fixture("opendrive/flat.xodr").replace(
+        "</planView>",
+        r#"</planView><elevationProfile><elevation s="0" a="0" b="3" c="0" d="0"/></elevationProfile>"#,
+    );
+    for op in ["validate_map", "create_world"] {
+        let mut request = json!({"op": op, "map": {"xodr": cliff}});
+        if op == "create_world" {
+            request["seed"] = json!(1);
+        }
+        assert_eq!(call(&mut api, request), Err("invalid_map".into()), "{op}");
+    }
+    let limits = sim_api::Limits {
+        max_surface_triangles: 100,
+        ..sim_api::Limits::default()
+    };
+    let mut api = sim_api::Api::new(limits, sim_api::FileAccess::Disabled);
+    let request = json!({"op": "create_world", "seed": 1, "map": inline("opendrive/flat.xodr")});
+    assert_eq!(call(&mut api, request), Err("limit_exceeded".into()));
 }

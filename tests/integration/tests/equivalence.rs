@@ -211,3 +211,62 @@ fn the_same_scenario_gives_identical_outcomes_everywhere() {
     assert_eq!(cli[0]["result"].to_string(), api.to_string(), "CLI");
     assert_eq!(through_mcp(&steps).to_string(), api.to_string(), "MCP");
 }
+
+/// A drive on an elevated map: the outcome, and the surface it happened on.
+fn map_requests() -> Vec<Vec<(&'static str, Value)>> {
+    let create = (
+        "create_world",
+        json!({"seed": 11, "map": {"path": "opendrive/hill-junction.xodr"}}),
+    );
+    let lane = json!({"road": "1", "section": 0, "lane": -1});
+    let drive = vec![
+        create.clone(),
+        (
+            "spawn_actor",
+            json!({"session_id": "s-1", "at": {"lane": lane}}),
+        ),
+        (
+            "control_vehicle",
+            json!({"session_id": "s-1", "actor_id": 1, "throttle": 0.8, "steer": 0.02}),
+        ),
+        (
+            "advance_simulation",
+            json!({"session_id": "s-1", "ticks": 420}),
+        ),
+        ("get_world_snapshot", json!({"session_id": "s-1"})),
+    ];
+    let surface = vec![create, ("get_road_surface", json!({"session_id": "s-1"}))];
+    let scenario = vec![(
+        "run_scenario",
+        json!({"scenario": {"path": "scenarios/hill_drive.json"}}),
+    )];
+    vec![drive, surface, scenario]
+}
+
+#[test]
+fn a_drive_on_a_map_is_identical_everywhere() {
+    for steps in map_requests() {
+        let api = through_the_api(&steps).to_string();
+        assert_eq!(through_the_command_line(&steps).to_string(), api, "CLI");
+        assert_eq!(through_mcp(&steps).to_string(), api, "MCP");
+    }
+    let [drive, surface, scenario] = &map_requests()[..] else {
+        panic!("three runs");
+    };
+    // The car really climbed, and the surface really is there.
+    let car = through_the_api(drive)["snapshot"]["entities"][0]["pose"].clone();
+    assert!(car["x"].as_f64().unwrap() > 20.0, "{car}");
+    assert!(car["z"].as_f64().unwrap() > 2.0, "{car}");
+    assert!(through_the_api(surface)["triangles_total"].as_u64() > Some(100));
+    assert_eq!(through_the_api(scenario)["events_total"], 3);
+}
+
+#[test]
+#[ignore = "needs Godot and the built extension: ci/godot-smoke.sh"]
+fn godot_drives_on_a_map_like_the_api() {
+    for (index, steps) in map_requests().iter().enumerate() {
+        let api = through_the_api(steps).to_string();
+        let godot = through_godot(&format!("map-{index}.jsonl"), steps).to_string();
+        assert_eq!(godot, api, "run {index}");
+    }
+}

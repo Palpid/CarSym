@@ -116,8 +116,10 @@ impl World {
     ) -> Result<CommandOutcome, SimError> {
         let Orientation { x, y, z, w } = orientation;
         let off_unit = (x * x + y * y + z * z + w * w - 1.0).abs();
-        let turn = orientation.yaw() - pose.yaw;
-        let off_heading = turn.sin().atan2(turn.cos()).abs();
+        // Compared as directions: a heading may be any number of turns.
+        let ((sin, cos), (wanted_sin, wanted_cos)) =
+            (orientation.yaw().sin_cos(), pose.yaw.sin_cos());
+        let off_heading = (sin - wanted_sin).hypot(cos - wanted_cos);
         if !(off_unit <= 1.0e-6 && off_heading <= 1.0e-6) {
             return Err(SimError::InvalidPose);
         }

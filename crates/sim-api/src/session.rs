@@ -2,11 +2,12 @@
 //! and scenarios both go through here.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sim_core::{
-    Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose, Timestep,
-    WorldConfig, WorldSnapshot,
+    Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose, SurfaceMesh,
+    Timestep, WorldConfig, WorldSnapshot,
 };
 use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
@@ -22,7 +23,8 @@ pub fn vehicle_spec() -> VehicleSpec {
 pub(crate) struct Session {
     simulation: Simulation,
     map: Option<LaneGraph>,
-    spec: VehicleSpec,
+    /// The road surface of `map`, the same that physics collides with.
+    surface: Option<Arc<SurfaceMesh>>,
     timestep: Timestep,
     /// Every living actor, with the ticks of its inputs not yet applied.
     actors: BTreeMap<EntityId, BTreeSet<u64>>,
@@ -106,17 +108,19 @@ impl Session {
         };
         let spec = vehicle_spec();
         let config = WorldConfig { seed, timestep };
+        let surface = map
+            .as_ref()
+            .map(|graph| map::surface(graph, limits))
+            .transpose()?
+            .map(|surface| Arc::new(surface.mesh));
+        let scene = Scene {
+            obstacles,
+            surface: surface.clone(),
+        };
         Ok(Self {
-            simulation: Simulation::new(
-                config,
-                spec,
-                &Scene {
-                    obstacles,
-                    surface: None,
-                },
-            )?,
+            simulation: Simulation::new(config, spec, &scene)?,
             map,
-            spec,
+            surface,
             timestep,
             actors: BTreeMap::new(),
             history: VecDeque::new(),
@@ -126,6 +130,14 @@ impl Session {
 
     pub fn map(&self) -> Option<&LaneGraph> {
         self.map.as_ref()
+    }
+
+    pub fn surface(&self) -> Option<&SurfaceMesh> {
+        self.surface.as_deref()
+    }
+
+    pub fn ground_height(&self) -> f64 {
+        self.simulation.ground_height()
     }
 
     pub fn timestep_seconds(&self) -> f64 {
@@ -144,18 +156,20 @@ impl Session {
         if self.actors.len() >= limits.max_actors_per_session {
             return Err(ApiError::limit("actors", limits.max_actors_per_session));
         }
-        let rest = self.spec.rest_height();
         let pose = match at {
-            SpawnAt::Pose(p) => Pose {
-                x: p.x,
-                y: p.y,
-                z: p.z.unwrap_or(rest),
-                yaw: p.yaw,
+            SpawnAt::Pose(p) => match p.z {
+                Some(z) => Pose {
+                    x: p.x,
+                    y: p.y,
+                    z,
+                    yaw: p.yaw,
+                },
+                None => self.simulation.resting_pose(p.x, p.y, p.yaw, None),
             },
-            SpawnAt::Lane(point) => Pose {
-                z: rest,
-                ..map::lane_pose(self.map.as_ref(), point)?
-            },
+            SpawnAt::Lane(point) => {
+                let on = map::lane_pose(self.map.as_ref(), point)?;
+                self.simulation.resting_pose(on.x, on.y, on.yaw, Some(on.z))
+            }
         };
         match self.simulation.apply(Command::Spawn { pose })? {
             CommandOutcome::Spawned { actor_id } => {

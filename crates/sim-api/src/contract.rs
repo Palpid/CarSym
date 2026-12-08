@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use sim_core::{EntityId, EntitySnapshot, Event, Pose, WorldSnapshot};
+use sim_core::{EntityId, EntitySnapshot, Event, Pose, SurfacePatch, WorldSnapshot};
 use sim_map::{DrivingDirection, LaneId, LaneType, Road};
 use sim_physics::BoxObstacle;
 
@@ -38,7 +38,8 @@ pub struct CreateWorld {
     /// Defaults to 1/60.
     #[serde(default)]
     pub timestep_seconds: Option<f64>,
-    /// Provides lane data and spawn points only; physics stays on flat ground.
+    /// Its lanes give spawn points, and its road surface is what vehicles
+    /// drive on. Without one the ground is flat at `z = 0`.
     #[serde(default)]
     pub map: Option<MapSource>,
     /// Fixed boxes on the ground.
@@ -64,7 +65,8 @@ pub struct ActorRef {
 pub struct PoseSpec {
     pub x: f64,
     pub y: f64,
-    /// Defaults to the height at which the vehicle rests on the ground.
+    /// Height of the chassis centre. Defaults to where the vehicle rests on the
+    /// highest road surface below, or on the ground.
     #[serde(default)]
     pub z: Option<f64>,
     /// Radians, counter-clockwise from +X.
@@ -77,7 +79,8 @@ pub struct LanePoint {
     pub road: String,
     pub section: u32,
     pub lane: i32,
-    /// Road coordinate in metres; defaults to where traffic enters the lane.
+    /// Road coordinate in metres; defaults to half a vehicle length inside the
+    /// end where traffic enters the lane.
     #[serde(default)]
     pub s: Option<f64>,
 }
@@ -136,6 +139,15 @@ pub struct GetEvents {
     /// Defaults to, and cannot exceed, the limit of events in a response.
     #[serde(default)]
     pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetRoadSurface {
+    pub session_id: String,
+    /// Index of the first patch wanted; `next_patch` of the previous reply.
+    #[serde(default)]
+    pub from_patch: u32,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -259,6 +271,35 @@ pub struct MapValidation {
     /// Always true: an invalid map is reported as an error.
     pub valid: bool,
     pub summary: MapSummary,
+    pub surface: SurfaceSummary,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SurfaceSummary {
+    pub patches: usize,
+    pub vertices: usize,
+    pub triangles: usize,
+    /// Junctions whose lanes are at too different heights to be paved between.
+    pub unfilled_junctions: Vec<String>,
+}
+
+/// Whole patches of the road surface that vehicles of a world collide with, in
+/// the world frame.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RoadSurfacePage {
+    pub session_id: String,
+    /// Version of this geometry format.
+    pub surface_version: u32,
+    pub patches_total: usize,
+    pub vertices_total: usize,
+    pub triangles_total: usize,
+    /// Height of the infinite flat ground under the surface.
+    pub ground_z: f64,
+    pub from_patch: u32,
+    /// Where to continue, absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_patch: Option<u32>,
+    pub patches: Vec<SurfacePatch>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -271,7 +312,8 @@ pub struct LaneInfo {
     pub s_end: f64,
     pub predecessors: Vec<LaneId>,
     pub successors: Vec<LaneId>,
-    /// Centre of the lane where traffic enters it.
+    /// Centre of the lane at its default spawn point; `z` is the height of the
+    /// road there, not of a vehicle.
     pub spawn_pose: Pose,
     pub width: f64,
 }

@@ -31,13 +31,14 @@ fn capabilities_list_exactly_the_implemented_operations() {
         "advance_simulation",
         "get_events",
         "get_world_snapshot",
+        "get_road_surface",
         "run_scenario",
     ];
     assert_eq!(listed, expected);
     assert_eq!(OPERATIONS.len(), expected.len());
     assert_eq!(capabilities["limits"]["max_sessions"], 8);
     let limitations = capabilities["limitations"].to_string();
-    assert!(limitations.contains("flat ground"), "{limitations}");
+    assert!(limitations.contains("superelevation"), "{limitations}");
 }
 
 #[test]

@@ -72,6 +72,10 @@ fn tests_of(operation: &str) -> Tests {
             ),
             AGENT,
         ],
+        "get_road_surface" => &[
+            (API_FILES, "the_road_surface_of_a_world_is_read_in_pages"),
+            (G03, "a_drive_on_a_map_is_identical_everywhere"),
+        ],
         "run_scenario" => &[
             (API_FILES, "a_scenario_runs_and_repeats_exactly"),
             (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),

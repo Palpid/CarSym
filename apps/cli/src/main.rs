@@ -76,7 +76,6 @@ fn exit_status(code: ErrorCode) -> u8 {
         ErrorCode::InvalidArgument
         | ErrorCode::InvalidMap
         | ErrorCode::UnsupportedMap
-        | ErrorCode::UnsupportedElevation
         | ErrorCode::InvalidSpawn
         | ErrorCode::InvalidScenario
         | ErrorCode::UnstableTimestep

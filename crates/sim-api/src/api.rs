@@ -2,20 +2,22 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
-use sim_core::InputCommand;
+use sim_core::{InputCommand, SurfaceMesh};
 
 use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
     Capabilities, ControlQueued, ErrorCode, EventPage, FileAccess, Limits, MapValidation,
-    OPERATIONS, OperationSummary, Request, Response, WorldCreated, WorldDestroyed, WorldState,
+    OPERATIONS, OperationSummary, Request, Response, RoadSurfacePage, SURFACE_VERSION,
+    SurfaceSummary, WorldCreated, WorldDestroyed, WorldState,
 };
 use crate::{diagnostics, map, scenario, strict};
 
 const LIMITATIONS: &[&str] = &[
-    "Physics has only flat ground at z = 0, plus the declared box obstacles.",
-    "A map provides lane data and spawn points only; it adds no road surface or collisions.",
-    "Lanes above or below the ground cannot be used as spawn points.",
+    "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles.",
+    "The road surface is level across: no superelevation, raised kerbs or terrain, and no markings.",
+    "Where the lanes of a sloping junction overlap at different heights the highest one is driven on.",
+    "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
     "There is one vehicle specification, with placeholder values not measured from a real car.",
     "No traffic, traffic lights, sensors, weather, replay or benchmarks.",
     "Repeatability is only claimed for the same build on the same platform.",
@@ -136,9 +138,16 @@ impl Api {
             Request::RunDiagnostics(_) => Response::RunDiagnostics(Box::new(diagnostics::run())),
             Request::ValidateMap(query) => {
                 let graph = map::load(&query.map, &self.files, None, &limits)?;
+                let surface = map::surface(&graph, &limits)?;
                 Response::ValidateMap(Box::new(MapValidation {
                     valid: true,
                     summary: map::summary(&graph),
+                    surface: SurfaceSummary {
+                        patches: surface.mesh.patches.len(),
+                        vertices: surface.mesh.vertex_count(),
+                        triangles: surface.mesh.triangle_count(),
+                        unfilled_junctions: surface.unfilled_junctions,
+                    },
                 }))
             }
             Request::GetMapInfo(query) => {
@@ -284,6 +293,42 @@ impl Api {
                     session_id: request.session_id,
                     snapshot,
                     events_total,
+                }))
+            }
+            Request::GetRoadSurface(request) => {
+                let session = self.session(&request.session_id)?;
+                let empty = SurfaceMesh::default();
+                let mesh = session.surface().unwrap_or(&empty);
+                let (from, total) = (request.from_patch as usize, mesh.patches.len());
+                if from > 0 && from >= total {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("from_patch {from} is beyond the {total} patches"),
+                    ));
+                }
+                let mut room = limits.max_surface_vertices_per_response;
+                let patches: Vec<_> = mesh.patches[from..]
+                    .iter()
+                    .enumerate()
+                    .take_while(|(index, patch)| {
+                        // At least one, so that paging always advances.
+                        let fits = *index == 0 || patch.vertices.len() <= room;
+                        room = room.saturating_sub(patch.vertices.len());
+                        fits
+                    })
+                    .map(|(_, patch)| patch.clone())
+                    .collect();
+                let next = from + patches.len();
+                Response::GetRoadSurface(Box::new(RoadSurfacePage {
+                    surface_version: SURFACE_VERSION,
+                    patches_total: total,
+                    vertices_total: mesh.vertex_count(),
+                    triangles_total: mesh.triangle_count(),
+                    ground_z: session.ground_height(),
+                    from_patch: request.from_patch,
+                    next_patch: (next < total).then_some(next as u32),
+                    patches,
+                    session_id: request.session_id,
                 }))
             }
             Request::RunScenario(request) => Response::RunScenario(Box::new(scenario::run(

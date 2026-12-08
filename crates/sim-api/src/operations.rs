@@ -10,8 +10,9 @@ use serde_json::Value;
 use crate::{
     ActorDestroyed, ActorList, ActorRef, ActorSpawned, ActorState, AdvanceSimulation, Advanced,
     ApiError, Capabilities, ControlQueued, ControlVehicle, CreateWorld, Diagnostics, ErrorCode,
-    EventPage, GetEvents, MapInfo, MapQuery, MapValidation, NoArguments, RunScenario,
-    ScenarioResult, SessionRef, SpawnActor, WorldCreated, WorldDestroyed, WorldState,
+    EventPage, GetEvents, GetRoadSurface, MapInfo, MapQuery, MapValidation, NoArguments,
+    RoadSurfacePage, RunScenario, ScenarioResult, SessionRef, SpawnActor, WorldCreated,
+    WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -148,6 +149,9 @@ operations! {
     GetWorldSnapshot(SessionRef) -> WorldState, "get_world_snapshot", false,
         "sim_core::World::snapshot",
         "Get the complete observable state of a world.";
+    GetRoadSurface(GetRoadSurface) -> RoadSurfacePage, "get_road_surface", false,
+        "sim_map::LaneGraph::surface",
+        "Page through the road surface triangles that the vehicles of a world drive on.";
     RunScenario(RunScenario) -> ScenarioResult, "run_scenario", false,
         "sim_physics::Simulation",
         "Run a declarative scenario in a temporary world and return the outcome.";
