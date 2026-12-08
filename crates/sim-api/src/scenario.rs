@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sim_core::InputCommand;
 
-use crate::session::{EventLog, Session};
+use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{API_VERSION, ApiError, ErrorCode, FileAccess, Limits, Scenario};
 use crate::{ScenarioResult, ScenarioSource, map};
 
@@ -17,6 +17,7 @@ pub(crate) fn run(
         ScenarioSource::Path(path) => (read(&path, files, limits)?, Some(path)),
     };
     validate(&scenario, limits)?;
+    let watch = Watch::start(cancel, limits);
 
     let graph = scenario
         .map
@@ -57,9 +58,12 @@ pub(crate) fn run(
         }
         // Run up to the next input in one go.
         let next = pending.peek().map_or(u64::from(scenario.ticks), |i| i.tick);
-        let advance = session.advance((next - tick) as u32, cancel, &mut log, limits);
+        let advance = session.advance((next - tick) as u32, &watch, &mut log, limits);
         completed += advance.completed;
-        cancelled = advance.cancelled;
+        if advance.stopped == Some(Stop::Deadline) {
+            return Err(ApiError::deadline(limits.max_request_millis, completed));
+        }
+        cancelled = advance.stopped == Some(Stop::Cancelled);
     }
 
     Ok(ScenarioResult {

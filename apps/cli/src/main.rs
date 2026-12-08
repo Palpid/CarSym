@@ -80,7 +80,7 @@ fn exit_status(code: ErrorCode) -> u8 {
         | ErrorCode::UnknownActor
         | ErrorCode::UnknownLane
         | ErrorCode::FileNotFound => 4,
-        ErrorCode::LimitExceeded => 5,
+        ErrorCode::LimitExceeded | ErrorCode::DeadlineExceeded => 5,
         ErrorCode::PathNotAllowed | ErrorCode::FileAccessDisabled => 6,
     }
 }

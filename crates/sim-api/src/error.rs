@@ -21,6 +21,8 @@ pub enum ErrorCode {
     /// The input is for a tick the world has already passed.
     StaleInput,
     LimitExceeded,
+    /// The request ran out of time; `completed_ticks` says how far it got.
+    DeadlineExceeded,
     /// The vehicle would not fit at the requested spawn pose.
     InvalidSpawn,
     InvalidMap,
@@ -46,6 +48,10 @@ pub struct ApiError {
     /// What the caller can do about it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// Only for `deadline_exceeded`: the steps that were run and, in a session,
+    /// stay applied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_ticks: Option<u32>,
 }
 
 impl ApiError {
@@ -54,6 +60,7 @@ impl ApiError {
             code,
             message: message.into(),
             hint: None,
+            completed_ticks: None,
         }
     }
 
@@ -61,6 +68,17 @@ impl ApiError {
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    pub(crate) fn deadline(millis: u64, completed_ticks: u32) -> Self {
+        Self {
+            completed_ticks: Some(completed_ticks),
+            ..Self::new(
+                ErrorCode::DeadlineExceeded,
+                format!("the request ran over {millis} ms after {completed_ticks} completed ticks"),
+            )
+            .with_hint("ask for fewer ticks at a time; completed ticks stay applied")
+        }
     }
 
     pub(crate) fn limit(what: &str, limit: usize) -> Self {

@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sim_core::InputCommand;
 
-use crate::session::{EventLog, Session};
+use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
     Capabilities, ControlQueued, ErrorCode, FileAccess, Limits, MapValidation, OPERATIONS,
@@ -242,12 +242,19 @@ impl Api {
                 }
                 let session = self.session(&request.session_id)?;
                 let mut log = EventLog::default();
-                let advance = session.advance(request.ticks, cancel, &mut log, &limits);
+                let watch = Watch::start(cancel, &limits);
+                let advance = session.advance(request.ticks, &watch, &mut log, &limits);
+                if advance.stopped == Some(Stop::Deadline) {
+                    return Err(ApiError::deadline(
+                        limits.max_request_millis,
+                        advance.completed,
+                    ));
+                }
                 Response::AdvanceSimulation(Box::new(Advanced {
                     tick: session.tick(),
                     session_id: request.session_id,
                     completed_ticks: advance.completed,
-                    cancelled: advance.cancelled,
+                    cancelled: advance.stopped == Some(Stop::Cancelled),
                     events: log.events,
                     events_total: log.total,
                 }))

@@ -2,6 +2,7 @@
 //! and scenarios both go through here.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use sim_core::{
     Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose, Timestep,
@@ -29,7 +30,41 @@ pub(crate) struct Session {
 
 pub(crate) struct Advance {
     pub completed: u32,
-    pub cancelled: bool,
+    pub stopped: Option<Stop>,
+}
+
+/// Why an advance ended before its last step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop {
+    Cancelled,
+    Deadline,
+}
+
+/// When the running request must give up, asked before every step.
+pub(crate) struct Watch<'a> {
+    cancel: &'a dyn Fn() -> bool,
+    started: Instant,
+    allowed: Duration,
+}
+
+impl<'a> Watch<'a> {
+    pub fn start(cancel: &'a dyn Fn() -> bool, limits: &Limits) -> Self {
+        Self {
+            cancel,
+            started: Instant::now(),
+            allowed: Duration::from_millis(limits.max_request_millis),
+        }
+    }
+
+    fn stop(&self) -> Option<Stop> {
+        if (self.cancel)() {
+            Some(Stop::Cancelled)
+        } else if self.started.elapsed() >= self.allowed {
+            Some(Stop::Deadline)
+        } else {
+            None
+        }
+    }
 }
 
 /// The events of one or more steps, listing at most a fixed number of them.
@@ -143,19 +178,19 @@ impl Session {
         Ok((entity.ok_or_else(unknown)?, queued))
     }
 
-    /// Steps up to `ticks` times, asking `cancel` before each step.
+    /// Steps up to `ticks` times, asking `watch` before each step.
     pub fn advance(
         &mut self,
         ticks: u32,
-        cancel: &dyn Fn() -> bool,
+        watch: &Watch,
         log: &mut EventLog,
         limits: &Limits,
     ) -> Advance {
         let mut completed = 0;
-        let mut cancelled = false;
+        let mut stopped = None;
         while completed < ticks {
-            if cancel() {
-                cancelled = true;
+            stopped = watch.stop();
+            if stopped.is_some() {
                 break;
             }
             let events = self.simulation.step();
@@ -168,9 +203,6 @@ impl Session {
         for queued in self.actors.values_mut() {
             *queued = queued.split_off(&now);
         }
-        Advance {
-            completed,
-            cancelled,
-        }
+        Advance { completed, stopped }
     }
 }

@@ -215,3 +215,82 @@ fn a_cancelled_advance_stops_early() {
     let tick = snapshot["snapshot"]["tick"].as_u64().unwrap();
     assert!(tick > 0 && tick < 36_000, "ran to {tick}");
 }
+
+fn call_params(tool: &str, arguments: Value) -> Value {
+    json!({"name": tool, "arguments": arguments})
+}
+
+/// A control for tick `t` followed, without waiting, by the advance that
+/// consumes tick `t`: run in the other order, the control is stale.
+#[test]
+fn pipelined_requests_run_in_arrival_order() {
+    let mut mcp = Mcp::connected();
+    let session = mcp.tool("create_world", json!({"seed": 1}))["session_id"].clone();
+    let at = json!({"pose": {"x": 0.0, "y": 0.0, "yaw": 0.0}});
+    mcp.tool("spawn_actor", json!({"session_id": session, "at": at}));
+    for tick in 0..300 {
+        let control = json!({"session_id": session, "actor_id": 1, "throttle": 0.5,
+                             "tick": tick});
+        let control = mcp.post("tools/call", call_params("control_vehicle", control));
+        let advance = json!({"session_id": session, "ticks": 1});
+        let advance = mcp.post("tools/call", call_params("advance_simulation", advance));
+        for _ in 0..2 {
+            let response = mcp.receive();
+            let id = response["id"].as_u64().unwrap();
+            assert!(id == control || id == advance, "{response}");
+            assert_ne!(
+                response["result"]["isError"], true,
+                "tick {tick}: {response}"
+            );
+        }
+    }
+}
+
+#[test]
+fn requests_in_flight_are_bounded() {
+    let mut mcp = Mcp::connected();
+    let session = mcp.tool("create_world", json!({"seed": 1}))["session_id"].clone();
+    for i in 0..128 {
+        let at = json!({"pose": {"x": 0.0, "y": f64::from(i) * 4.0, "yaw": 0.0}});
+        mcp.tool("spawn_actor", json!({"session_id": session, "at": at}));
+    }
+    let long = json!({"session_id": session, "ticks": 36_000});
+    let long = mcp.post("tools/call", call_params("advance_simulation", long));
+    let flood: Vec<u64> = (0..200)
+        .map(|_| mcp.post("tools/call", call_params("get_capabilities", json!({}))))
+        .collect();
+    // Those that did not fit are answered while the long one still runs.
+    let refused = mcp.receive();
+    assert!(
+        flood.contains(&refused["id"].as_u64().unwrap()),
+        "{refused}"
+    );
+    let text = refused["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("limit_exceeded"), "{refused}");
+    mcp.send(
+        &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                "params": {"requestId": long}}),
+    );
+    // Every other request is answered one way or the other.
+    let mut answered = 1;
+    let mut accepted = 0;
+    while answered < flood.len() {
+        let response = mcp.receive();
+        if response["id"] != long {
+            answered += 1;
+            accepted += usize::from(response["result"]["isError"] != true);
+        }
+    }
+    assert!((1..=64).contains(&accepted), "{accepted} were queued");
+    assert!(mcp.call("get_capabilities", json!({})).is_ok());
+}
+
+#[test]
+fn arguments_that_are_not_an_object_are_invalid_params() {
+    let mut mcp = Mcp::connected();
+    let response = mcp.request(
+        "tools/call",
+        json!({"name": "get_capabilities", "arguments": "x"}),
+    );
+    assert_eq!(response["error"]["code"], -32602, "{response}");
+}

@@ -4,22 +4,26 @@
 //! from that crate, and this binary only speaks the protocol. Standard output
 //! carries protocol messages and nothing else; diagnostics go to standard error.
 
+mod queue;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use clap::Parser;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    InitializeResult, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-    Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
+    CustomResult, ErrorCode, Implementation, InitializeResult, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::Value;
-use sim_api::{Api, ApiError, ErrorCode, FileAccess, Limits, OPERATIONS, Operation, Request};
+use sim_api::{Api, ApiError, FileAccess, Limits, OPERATIONS, Operation};
+
+use crate::queue::{InOrder, Queue, Ticket};
 
 /// Room for the JSON-RPC envelope around the arguments of one request.
 const ENVELOPE_BYTES: usize = 4 * 1024;
@@ -37,9 +41,7 @@ struct Arguments {
 }
 
 struct Server {
-    api: Arc<Mutex<Api>>,
-    /// Set once the client is gone, to stop any simulation still running.
-    closed: Arc<AtomicBool>,
+    queue: Queue,
 }
 
 fn tool(operation: &Operation) -> Result<Tool, ErrorData> {
@@ -73,6 +75,20 @@ impl ServerHandler for Server {
             )
     }
 
+    /// A `tools/call` whose parameters do not parse, such as arguments that are
+    /// not an object, arrives here; the default answer would be "not found".
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        Err(if request.method == "tools/call" {
+            ErrorData::invalid_params("`name` must be a string and `arguments` an object", None)
+        } else {
+            ErrorData::new(ErrorCode::METHOD_NOT_FOUND, request.method, None)
+        })
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -95,27 +111,17 @@ impl ServerHandler for Server {
             ));
         }
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        let api = Arc::clone(&self.api);
-        let closed = Arc::clone(&self.closed);
-        let cancellation = context.ct;
-        // Simulating is CPU bound: keep the protocol loop free to read
-        // cancellations meanwhile.
-        let work = tokio::task::spawn_blocking(move || {
-            let request = Request::parse(&name, arguments)?;
-            // A poisoned lock means an earlier request panicked; say so instead
-            // of trusting the state it left.
-            let mut api = api.lock().map_err(|_: PoisonError<_>| {
-                ApiError::new(ErrorCode::Internal, "an earlier request failed, restart")
-            })?;
-            let cancel = || cancellation.is_cancelled() || closed.load(Ordering::Relaxed);
-            if cancel() {
-                return Err(ApiError::new(ErrorCode::Internal, "cancelled"));
-            }
-            api.execute_cancellable(request, &cancel)
-        });
-        let outcome = work
-            .await
-            .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+        // Nothing may be awaited between the arrival of the call and this.
+        let queued = self.queue.submit(name, arguments, context.ct);
+        if let Some(ticket) = context.extensions.get::<Ticket>() {
+            ticket.release();
+        }
+        // Simulating is CPU bound and runs on the worker, which keeps the
+        // protocol loop free to read cancellations meanwhile.
+        let outcome = match queued {
+            Ok(reply) => reply.await.unwrap_or_else(|_| Err(queue::stopped())),
+            Err(refused) => Err(refused),
+        };
         let result = match outcome {
             Ok(response) => CallToolResult::structured(
                 serde_json::to_value(response)
@@ -131,12 +137,11 @@ async fn serve(files: FileAccess) -> Result<(), Box<dyn std::error::Error>> {
     let limits = Limits::default();
     let closed = Arc::new(AtomicBool::new(false));
     let server = Server {
-        api: Arc::new(Mutex::new(Api::new(limits, files))),
-        closed: Arc::clone(&closed),
+        queue: Queue::start(Api::new(limits, files), Arc::clone(&closed))?,
     };
     let transport = AsyncRwTransport::new_server(tokio::io::stdin(), tokio::io::stdout())
         .with_max_line_length(limits.max_request_bytes + ENVELOPE_BYTES);
-    let service = server.serve(transport).await?;
+    let service = server.serve(InOrder::new(transport)).await?;
     let ended = service.waiting().await;
     closed.store(true, Ordering::Relaxed);
     ended?;

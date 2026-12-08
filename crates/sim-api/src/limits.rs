@@ -22,6 +22,9 @@ pub struct Limits {
     pub max_events_per_response: usize,
     /// Roads and lanes listed by get_map_info.
     pub max_listed_map_items: usize,
+    /// Wall-clock time one request may spend simulating, checked before every
+    /// step. How far it gets then depends on the machine.
+    pub max_request_millis: u64,
 }
 
 impl Default for Limits {
@@ -39,6 +42,7 @@ impl Default for Limits {
             max_request_bytes: 8 << 20,
             max_events_per_response: 1_000,
             max_listed_map_items: 2_000,
+            max_request_millis: 60_000,
         }
     }
 }

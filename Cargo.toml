@@ -36,4 +36,6 @@ sim-core = { path = "crates/sim-core" }
 sim-map = { path = "crates/sim-map" }
 sim-physics = { path = "crates/sim-physics" }
 thiserror = "2.0.21"
-tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
+# For the cancellation token that rmcp hands to each request.
+tokio-util = "0.7"
