@@ -81,6 +81,12 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - FAIL: las barreras enganchan al coche al rozar con ángulo pequeño (alto); una grabación hostil supera el límite de 128 actores (medio); grabaciones sin puntos de control se aceptan (bajo).
 - Decisión del propietario (2026-12-09): una sola ronda de arreglos, sin más Critics, y cerrar H1.
 
+### H1-9 (dbb5539, 152dac1)
+
+- Barreras sin enganches (contactos de unión ignorados), replays hostiles acotados, puntos de control obligatorios.
+- `bash ci/check.sh` repetido por el coordinador: "PASSED: every check ran". Sin tercera ronda del Critic, por decisión del propietario.
+- H1 cerrado con huecos conocidos: Windows, máquina limpia real (G07), licencia propia, prueba humana de barreras y repetición.
+
 ## Siguiente paso
 
-H1-9: arreglar los tres defectos de la ronda 2 y cerrar H1.
+Prototipo P2P de dos equipos (ver `odd/tasks/h2-traffic-p2p-decisions.md`).
