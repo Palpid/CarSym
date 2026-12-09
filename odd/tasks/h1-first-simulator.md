@@ -75,6 +75,12 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 - G08: grabación en Godot reproducida por API, CLI y MCP con hashes idénticos, y a la inversa (misma compilación y plataforma).
 - Gaps: no se graban `.xodr` sueltos; máximo 36.000 ticks; dos compilaciones con la misma versión no se distinguen; sin prueba humana de barreras ni repetición.
 
+### H1-6, ronda 2
+
+- PASS: listado barato sin cargar contenido no validado, costes acotados, FIFO, mapas sin carreteras, ids reservados, limpieza de `.partial`, tarball reproducible, G08 en 60 conducciones aleatorias.
+- FAIL: las barreras enganchan al coche al rozar con ángulo pequeño (alto); una grabación hostil supera el límite de 128 actores (medio); grabaciones sin puntos de control se aceptan (bajo).
+- Decisión del propietario (2026-12-09): una sola ronda de arreglos, sin más Critics, y cerrar H1.
+
 ## Siguiente paso
 
-Segunda ronda del Critic.
+H1-9: arreglar los tres defectos de la ronda 2 y cerrar H1.
