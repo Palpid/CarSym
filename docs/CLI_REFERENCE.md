@@ -154,7 +154,7 @@ simctl replay run vuelta.carsymrec
 - `replay_recording` ejecuta la grabación en un mundo temporal y devuelve `matched`, la primera `divergence` (`kind`: `state`, `events` o `command`; `tick`; `last_matching_tick`), los hashes esperados y obtenidos y la instantánea final.
 - `open_replay` crea una sesión que `advance_simulation` alimenta desde la grabación; informa en `replay` y rechaza mandos, apariciones y retiradas.
 - **Solo la misma compilación en la misma plataforma.** Otra versión de la aplicación, otro sistema o arquitectura dan `unsupported_recording`; otro contenido del mapa, `recording_mismatch`. Dos compilaciones distintas con el mismo número de versión no se distinguen y pueden divergir.
-- El archivo es JSON con `format: "carsym-recording"` y `version: 1`, y se trata como no fiable: campos desconocidos, desorden, puntos de control ausentes o tamaños excesivos se rechazan.
+- El archivo es JSON con `format: "carsym-recording"` y `version: 1`, y se trata como no fiable: campos desconocidos, desorden, puntos de control ausentes o tamaños excesivos se rechazan. Las órdenes se comprueban como las tomaría el mundo: solo se puede quitar o conducir un vehículo que existe, el límite de 128 vivos a la vez se aplica también al reproducir, y el intervalo de puntos de control debe ser el de esta compilación (60 ticks), de modo que no se puede elegir uno tan largo que no exija ninguno.
 - Límites: 36 000 ticks, 50 000 órdenes y 8 MiB. Al llegar al máximo la grabación se cierra y se marca `truncated`.
 
 ## Escenarios
@@ -193,6 +193,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 | Cajas de barreras y obstáculos de un paquete | 2 048 |
 | Entradas por escenario | 10 000 |
 | Grabación | 36 000 ticks, 50 000 órdenes y 8 MiB |
+| Trabajo de una grabación | 1 000 000 de vehículo-pasos (vehículos vivos sumados paso a paso) |
 | Mapa | 4 MiB y 200 000 nodos XML |
 | Paquete de mapa | 8 MiB |
 | Línea de petición o archivo de escenario | 8 MiB |

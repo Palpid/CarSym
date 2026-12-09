@@ -15,6 +15,8 @@ pub struct Recorder {
     setup: Setup,
     limits: RecordingLimits,
     ticks: u64,
+    /// Vehicles alive summed over the steps so far.
+    actor_ticks: u64,
     commands: Vec<RecordedCommand>,
     checkpoints: Vec<Checkpoint>,
     events: Hasher,
@@ -33,6 +35,7 @@ impl Recorder {
             setup,
             limits,
             ticks: 0,
+            actor_ticks: 0,
             commands: Vec::new(),
             checkpoints: Vec::new(),
             events: Hasher::default(),
@@ -82,6 +85,7 @@ impl Recorder {
             });
         }
         self.ticks += 1;
+        self.actor_ticks += snapshot.entities.len() as u64;
         self.events.step(snapshot);
         if self.ticks.is_multiple_of(u64::from(CHECKPOINT_INTERVAL)) {
             let Digest { state, events } = self.events.digest(snapshot);
@@ -93,7 +97,9 @@ impl Recorder {
         }
         // Room is kept so that a step never has to be recorded by halves.
         let full = self.commands.len() + 2 * self.limits.max_actors >= self.limits.max_commands;
-        if self.ticks >= u64::from(self.limits.max_ticks) || full {
+        // A replay of one more step may not take more than is allowed.
+        let spent = self.actor_ticks + self.limits.max_actors as u64 > self.limits.max_actor_ticks;
+        if self.ticks >= u64::from(self.limits.max_ticks) || full || spent {
             self.sealed = Some(self.events.digest(snapshot));
         }
     }

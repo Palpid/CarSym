@@ -71,7 +71,7 @@ pub(crate) fn open(
         vehicle: recording.vehicle.clone(),
         map: session.map().map(map::summary),
     };
-    session.play(recording);
+    session.play(recording, limits);
     Ok((session, opened))
 }
 

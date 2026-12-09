@@ -241,6 +241,73 @@ fn hostile_recordings_are_refused() {
     );
 }
 
+/// A copy of `recording` whose commands are `commands`, over `ticks` steps,
+/// with the right number of checkpoints.
+fn with_commands(recording: &Value, ticks: u64, commands: Vec<Value>) -> Value {
+    let mut hostile = recording.clone();
+    hostile["ticks"] = ticks.into();
+    hostile["commands"] = commands.into();
+    // Hashes that no run gives, but well formed and in the right places.
+    let hash = "0".repeat(64);
+    hostile["checkpoints"] = (1..=ticks / 60)
+        .map(|n| json!({"tick": n * 60, "state": hash, "events": hash}))
+        .collect();
+    hostile
+}
+
+fn spawn_command(tick: u64, x: f64) -> Value {
+    json!({"type": "spawn", "tick": tick, "pose": {"x": x, "y": 0.0, "z": 0.5, "yaw": 0.0}})
+}
+
+#[test]
+fn a_recording_cannot_outlive_its_actor_limit_with_commands_that_do_nothing() {
+    let mut api = api();
+    let (saved, _) = record(&mut api);
+    let recording = &saved["recording"];
+    // A spawn, then the removal of an actor that never existed, over and over:
+    // the old count went down for each removal and never reached the limit.
+    let commands: Vec<Value> = (0..2_000)
+        .flat_map(|i| {
+            [
+                spawn_command(0, 10.0 * f64::from(i)),
+                json!({"type": "destroy", "tick": 0, "actor_id": 900_000 + i}),
+            ]
+        })
+        .collect();
+    let hostile = with_commands(recording, 36_000, commands);
+    assert_eq!(replay(&mut api, &hostile).unwrap_err(), "invalid_recording");
+    // Removing an actor twice, or one that is already gone.
+    let twice = vec![
+        spawn_command(0, 0.0),
+        json!({"type": "destroy", "tick": 1, "actor_id": 1}),
+        json!({"type": "destroy", "tick": 1, "actor_id": 1}),
+    ];
+    let hostile = with_commands(recording, 10, twice);
+    assert_eq!(replay(&mut api, &hostile).unwrap_err(), "invalid_recording");
+}
+
+#[test]
+fn a_recording_cannot_demand_more_work_than_the_server_allows() {
+    let mut api = api();
+    let (saved, _) = record(&mut api);
+    // The most vehicles for the most ticks: far more work than a replay may take.
+    let commands: Vec<Value> = (0..128)
+        .map(|i| spawn_command(0, 10.0 * f64::from(i)))
+        .collect();
+    let hostile = with_commands(&saved["recording"], 36_000, commands);
+    assert_eq!(replay(&mut api, &hostile).unwrap_err(), "limit_exceeded");
+}
+
+#[test]
+fn a_recording_must_carry_the_checkpoints_of_its_length() {
+    let mut api = api();
+    let (saved, _) = record(&mut api);
+    let mut hostile = saved["recording"].clone();
+    hostile["checkpoint_interval"] = 3_600.into();
+    hostile["checkpoints"] = json!([]);
+    assert_eq!(replay(&mut api, &hostile).unwrap_err(), "invalid_recording");
+}
+
 #[test]
 fn recording_files_are_confined_bounded_and_never_overwritten() {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("replay-root");

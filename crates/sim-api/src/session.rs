@@ -81,6 +81,7 @@ pub(crate) fn recording_limits(limits: &Limits) -> RecordingLimits {
         max_commands: limits.max_recording_commands,
         max_actors: limits.max_actors_per_session,
         max_obstacles: limits.max_obstacles,
+        max_actor_ticks: limits.max_recording_actor_ticks,
     }
 }
 
@@ -208,8 +209,9 @@ impl Session {
     }
 
     /// Hands a new world over to a recording.
-    pub fn play(&mut self, recording: Recording) {
-        self.player = Some(Player::start(recording, &mut self.simulation));
+    pub fn play(&mut self, recording: Recording, limits: &Limits) {
+        let max_actors = limits.max_actors_per_session;
+        self.player = Some(Player::start(recording, &mut self.simulation, max_actors));
         self.sync_actors();
     }
 

@@ -1,5 +1,5 @@
 use serde::Serialize;
-use sim_core::{Command, Event, InputCommand};
+use sim_core::{Command, CommandOutcome, Event, InputCommand};
 use sim_physics::Simulation;
 
 use crate::format::Hasher;
@@ -35,6 +35,10 @@ pub struct Player {
     recording: Recording,
     /// Index of the next command.
     next: usize,
+    /// Most vehicles that may be alive at once.
+    max_actors: usize,
+    /// Vehicles alive now, as the commands that were accepted left them.
+    alive: usize,
     events: Hasher,
     checked: u32,
     last_match: u64,
@@ -45,11 +49,14 @@ pub struct Player {
 
 impl Player {
     /// `recording` must have passed [`Recording::check`], and `simulation` be
-    /// new. The commands of the first tick are applied.
-    pub fn start(recording: Recording, simulation: &mut Simulation) -> Self {
+    /// new. The commands of the first tick are applied. No more than
+    /// `max_actors` vehicles are ever alive, whatever the commands say.
+    pub fn start(recording: Recording, simulation: &mut Simulation, max_actors: usize) -> Self {
         let mut player = Self {
             recording,
             next: 0,
+            max_actors,
+            alive: 0,
             events: Hasher::default(),
             checked: 0,
             last_match: 0,
@@ -157,6 +164,13 @@ impl Player {
                 break;
             }
             self.next += 1;
+            if matches!(command, RecordedCommand::Spawn { .. }) && self.alive >= self.max_actors {
+                self.diverge(
+                    tick,
+                    "the recording holds more vehicles than allowed".to_string(),
+                );
+                continue;
+            }
             let command = match command {
                 RecordedCommand::Spawn { pose, .. } => Command::Spawn { pose },
                 RecordedCommand::Destroy { actor_id, .. } => Command::Destroy { actor_id },
@@ -176,16 +190,93 @@ impl Player {
                     gear,
                 }),
             };
-            if let Err(error) = simulation.apply(command)
-                && self.divergence.is_none()
-            {
-                self.divergence = Some(Divergence {
-                    kind: DivergenceKind::Command,
-                    tick,
-                    last_matching_tick: self.last_match,
-                    detail: error.to_string(),
-                });
+            match simulation.apply(command) {
+                Ok(CommandOutcome::Spawned { .. }) => self.alive += 1,
+                // Only a command that was accepted changes the count.
+                Ok(CommandOutcome::Destroyed { .. }) => {
+                    self.alive = self.alive.saturating_sub(1);
+                }
+                Ok(CommandOutcome::InputQueued) => {}
+                Err(error) => self.diverge(tick, error.to_string()),
             }
         }
+    }
+
+    fn diverge(&mut self, tick: u64, detail: String) {
+        if self.divergence.is_none() {
+            self.divergence = Some(Divergence {
+                kind: DivergenceKind::Command,
+                tick,
+                last_matching_tick: self.last_match,
+                detail,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sim_core::WorldConfig;
+    use sim_physics::{Scene, VehicleSpec};
+
+    use super::*;
+    use crate::{FORMAT, VERSION};
+
+    fn recording(commands: serde_json::Value) -> Recording {
+        let hash = "0".repeat(64);
+        serde_json::from_value(serde_json::json!({
+            "format": FORMAT, "version": VERSION, "app_version": crate::APP_VERSION,
+            "platform": crate::platform(), "seed": 1, "timestep_seconds": 1.0 / 60.0,
+            "vehicle": "sedan", "ticks": 2, "truncated": false, "checkpoint_interval": 60,
+            "commands": commands, "checkpoints": [],
+            "end": {"state": hash, "events": hash},
+        }))
+        .unwrap()
+    }
+
+    fn spawn(x: f64) -> serde_json::Value {
+        serde_json::json!({"type": "spawn", "tick": 0, "pose": {"x": x, "y": 0.0, "z": 0.9, "yaw": 0.0}})
+    }
+
+    #[test]
+    fn the_actor_limit_holds_even_for_a_recording_that_was_not_checked() {
+        let mut simulation = Simulation::new(
+            WorldConfig::new(1),
+            VehicleSpec::default(),
+            &Scene::default(),
+        )
+        .unwrap();
+        let commands = serde_json::json!([spawn(0.0), spawn(20.0), spawn(40.0)]);
+        let player = Player::start(recording(commands), &mut simulation, 2);
+        assert_eq!(player.alive, 2);
+        assert_eq!(player.divergence().unwrap().kind, DivergenceKind::Command);
+    }
+
+    #[test]
+    fn a_refused_removal_does_not_free_a_place() {
+        let mut simulation = Simulation::new(
+            WorldConfig::new(1),
+            VehicleSpec::default(),
+            &Scene::default(),
+        )
+        .unwrap();
+        let bogus = serde_json::json!({"type": "destroy", "tick": 0, "actor_id": 77});
+        let commands = serde_json::json!([spawn(0.0), bogus, spawn(20.0)]);
+        let player = Player::start(recording(commands), &mut simulation, 2);
+        assert_eq!(player.alive, 2);
+        let commands = serde_json::json!([
+            spawn(0.0),
+            spawn(20.0),
+            {"type": "destroy", "tick": 0, "actor_id": 77},
+            spawn(40.0)
+        ]);
+        let mut simulation = Simulation::new(
+            WorldConfig::new(1),
+            VehicleSpec::default(),
+            &Scene::default(),
+        )
+        .unwrap();
+        let player = Player::start(recording(commands), &mut simulation, 2);
+        assert_eq!(player.alive, 2);
     }
 }

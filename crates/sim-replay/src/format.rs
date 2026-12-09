@@ -1,10 +1,12 @@
 //! The recording and what makes one acceptable. A recording file is untrusted:
 //! everything that decides how much work a replay does is checked first.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use sim_core::{BoxObstacle, EntityId, Pose, WorldSnapshot};
 
-use crate::{APP_VERSION, FORMAT, ReplayError, VERSION, platform};
+use crate::{APP_VERSION, CHECKPOINT_INTERVAL, FORMAT, ReplayError, VERSION, platform};
 
 /// Longest name kept in a recording, in bytes.
 const MAX_NAME_BYTES: usize = 64;
@@ -21,6 +23,8 @@ pub struct RecordingLimits {
     /// Vehicles alive at once.
     pub max_actors: usize,
     pub max_obstacles: usize,
+    /// Vehicles alive summed over every step: the work of replaying.
+    pub max_actor_ticks: u64,
 }
 
 /// The map of a recorded world, identified by content.
@@ -182,24 +186,45 @@ impl Recording {
         self.check_digests()
     }
 
+    /// Commands are checked as the world would take them: ids are handed out
+    /// in order of spawning, and only a living vehicle can be removed or
+    /// driven. That makes the count of living vehicles, and so the work of the
+    /// replay, exact.
     fn check_commands(&self, limits: &RecordingLimits) -> Result<(), ReplayError> {
         let invalid = |reason: &str| Err(ReplayError::Invalid(reason.to_string()));
-        let (mut previous, mut alive) = (0, 0_usize);
+        let (mut previous, mut next_id) = (0, 1_u64);
+        let mut alive = BTreeSet::new();
+        let mut work = 0_u64;
         for command in &self.commands {
             let tick = command.tick();
             if tick < previous {
                 return invalid("commands are not ordered by tick");
             }
+            // Vehicles alive since the last command run for the steps between.
+            work = work.saturating_add(
+                alive.len() as u64 * (tick.min(self.ticks) - previous.min(self.ticks)),
+            );
             previous = tick;
-            match command {
-                RecordedCommand::Spawn { .. } => alive += 1,
-                RecordedCommand::Destroy { .. } => alive = alive.saturating_sub(1),
+            match *command {
+                RecordedCommand::Spawn { .. } => {
+                    alive.insert(next_id);
+                    next_id += 1;
+                }
+                RecordedCommand::Destroy { actor_id, .. } => {
+                    if !alive.remove(&actor_id.0) {
+                        return invalid("a command names a vehicle that is not there");
+                    }
+                }
                 RecordedCommand::Input { .. } if tick >= self.ticks => {
                     return invalid("an input never applies");
                 }
-                RecordedCommand::Input { .. } => {}
+                RecordedCommand::Input { actor_id, .. } => {
+                    if !alive.contains(&actor_id.0) {
+                        return invalid("a command names a vehicle that is not there");
+                    }
+                }
             }
-            if alive > limits.max_actors {
+            if alive.len() > limits.max_actors {
                 return Err(ReplayError::Limit {
                     what: "actors",
                     limit: limits.max_actors,
@@ -208,6 +233,13 @@ impl Recording {
         }
         if previous > self.ticks {
             return invalid("a command lies beyond the last tick");
+        }
+        work = work.saturating_add(alive.len() as u64 * (self.ticks - previous));
+        if work > limits.max_actor_ticks {
+            return Err(ReplayError::Limit {
+                what: "vehicle-steps in a replay",
+                limit: usize::try_from(limits.max_actor_ticks).unwrap_or(usize::MAX),
+            });
         }
         Ok(())
     }
@@ -218,6 +250,11 @@ impl Recording {
         let interval = u64::from(self.checkpoint_interval);
         if !(1..=u64::from(MAX_INTERVAL)).contains(&interval) {
             return invalid("`checkpoint_interval` is out of range");
+        }
+        // The interval is the one that recordings are made with, so that a
+        // file cannot pick one long enough to need no checkpoint at all.
+        if interval != u64::from(CHECKPOINT_INTERVAL) {
+            return invalid("`checkpoint_interval` is not the one of this build");
         }
         let expected = self.ticks / interval;
         let regular = self.checkpoints.len() as u64 == expected

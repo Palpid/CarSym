@@ -39,6 +39,9 @@ pub struct Limits {
     pub max_recording_ticks: u32,
     /// Spawns, removals and changes of controls a recording holds.
     pub max_recording_commands: usize,
+    /// Vehicles alive summed over the steps of a recording; replaying costs about
+    /// as much as that many steps of one vehicle.
+    pub max_recording_actor_ticks: u64,
     pub max_recording_bytes: usize,
     /// Wall-clock time one request may spend simulating, checked before every
     /// step. How far it gets then depends on the machine.
@@ -67,6 +70,7 @@ impl Default for Limits {
             max_listed_map_items: 2_000,
             max_recording_ticks: 36_000,
             max_recording_commands: 50_000,
+            max_recording_actor_ticks: 1_000_000,
             max_recording_bytes: 8 << 20,
             max_request_millis: 60_000,
         }

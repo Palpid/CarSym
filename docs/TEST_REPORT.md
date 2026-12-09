@@ -223,3 +223,13 @@ Todo en una misma máquina y compilación (Linux x86_64). No se afirma nada entr
 | Sin barreras: el coche caía de la calzada elevada | Barreras y obstáculos en el paquete, como geometría del núcleo | Rojo solo de compilación | 730e4e5 |
 
 Mapas adversos tras acotar el coste (compilación de lanzamiento): 111 ms, 120 ms y 359 ms (este último rechazado por el límite).
+
+### H1-9: arreglos de la ronda 2
+
+| Hallazgo | Corrección | Rojo observado | Commit |
+|---|---|---|---|
+| Un coche que roza una barrera con 1-6 grados pierde 14-22 m/s y gira hasta 100 grados | Las cajas unidas de una barrera ignoran los contactos sobre las caras de junta (`BoxObstacle::joined`, gancho de contactos de Rapier) | Cadena de tramos de 3 m: pérdida de 9 a 20 m/s en un tick en los 3 vehículos; una caja larga, menos de 0,15 m/s | ver `git log` |
+| Un `destroy` de un actor inexistente descontaba un vivo y eludía el límite de 128 | Las órdenes se validan con ids reales; el reproductor cuenta solo órdenes aceptadas y aplica el límite; tope de vehículo-pasos | La grabación hostil se aceptaba | ver `git log` |
+| `checkpoint_interval` enorme con `checkpoints: []` se aceptaba | El intervalo debe ser el de la compilación | Se aceptaba | ver `git log` |
+
+Prueba de deslizamiento: `sim-physics --test barrier` (sedán, compacto y furgoneta; 1, 2, 4 y 6 grados; 14 y 22 m/s; sin dirección) compara la cadena con una caja larga.
