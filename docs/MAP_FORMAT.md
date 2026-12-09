@@ -57,7 +57,7 @@ Se declaran en coordenadas de carretera. El núcleo las convierte en cajas, que 
 ```
 
 - `t` son metros a la izquierda de la línea de referencia, hasta el centro del objeto (máximo 200).
-- Una barrera se parte en tramos rectos de 3 m como máximo que siguen la elevación; sus extremos se solapan y bajan 0,3 m bajo la calzada.
+- Una barrera se parte en tramos rectos de 3 m como máximo que siguen la elevación; sus extremos se solapan y bajan 0,3 m bajo la calzada. Los tramos de una misma barrera van marcados como unidos (`joined`): la física ignora los contactos que empujan sobre las caras de extremo compartidas, de modo que un coche que roza la barrera desliza por ella sin engancharse en las juntas. La geometría dibujada y la de colisión siguen siendo las mismas cajas.
 - Tamaños entre 0 (excluido) y 50 m. El tramo `s_start`–`s_end` y el punto `s` deben estar dentro de la carretera.
 - Un mapa admite 2 048 cajas en total (`max_map_boxes`).
 - Las versiones de la aplicación que solo conocen `schema_version` 1 rechazan estos paquetes como no soportados.

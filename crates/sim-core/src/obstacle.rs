@@ -19,6 +19,15 @@ pub struct BoxObstacle {
     /// raises that end. For barriers along a slope.
     #[serde(default)]
     pub pitch: f64,
+    /// Whether this box continues the previous one as a single surface, as the
+    /// pieces of a barrier do. The two end faces they share are not solid, so a
+    /// car sliding along the chain is not caught on the seam.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub joined: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl BoxObstacle {

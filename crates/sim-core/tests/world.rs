@@ -511,6 +511,7 @@ fn the_pitch_of_a_box_raises_its_forward_end_along_its_yaw() {
         half_extents: [1.0; 3],
         yaw: std::f64::consts::FRAC_PI_2,
         pitch: 0.3,
+        joined: false,
     };
     let q = obstacle.orientation();
     // The box's own +X in the world.

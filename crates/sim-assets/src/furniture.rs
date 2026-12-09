@@ -96,8 +96,9 @@ pub(crate) fn build(
         let mut from = at(0)?;
         for index in 1..=count {
             let to = at(index)?;
-            let piece = segment(from, to, barrier)
+            let mut piece = segment(from, to, barrier)
                 .ok_or_else(|| invalid("folds onto a point of the road"))?;
+            piece.joined = index > 1;
             furniture.barriers.push(piece);
             from = to;
         }
@@ -119,6 +120,7 @@ pub(crate) fn build(
             half_extents: [length / 2.0, width / 2.0, height / 2.0],
             yaw: on.yaw,
             pitch: 0.0,
+            joined: false,
         });
     }
     Ok(furniture)
@@ -152,5 +154,6 @@ fn segment(from: Pose, to: Pose, barrier: &Barrier) -> Option<BoxObstacle> {
         ],
         yaw,
         pitch,
+        joined: false,
     })
 }

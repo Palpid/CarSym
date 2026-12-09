@@ -47,6 +47,53 @@ const GROUND_BELOW_ROAD: f64 = 0.1;
 /// How far above the pose the surface under a new vehicle is looked for.
 const SURFACE_SEARCH_LIFT: f64 = 1.0;
 
+/// The end faces of obstacles that are not solid because another box continues
+/// the surface there (see `BoxObstacle::joined`).
+///
+/// Two boxes side by side are two surfaces to the solver, and a car sliding
+/// along them is pushed back by the end face of the box it is leaving or
+/// entering whenever the overlap along the seam is shallower than how far it
+/// presses into the wall. Ignoring contacts that push along a shared end face
+/// leaves the long face, which is what the car should feel.
+#[derive(Debug, Default)]
+struct Seams {
+    /// Per obstacle: whether its start and its end face are shared.
+    ends: Vec<[bool; 2]>,
+}
+
+/// How closely a contact normal must follow a box's length to count as pushing
+/// on an end face: the cosine of the angle.
+const END_FACE_COS: f64 = 0.7;
+
+impl PhysicsHooks for Seams {
+    fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
+        let (colliders, first, second) = (context.colliders, context.collider1, context.collider2);
+        let Some(manifold) = context.rigid_mut() else {
+            return;
+        };
+        let rail = |handle: ColliderHandle| {
+            let collider = &colliders[handle];
+            let index = usize::try_from(collider.user_data).ok()?;
+            Some((
+                self.ends.get(index)?,
+                collider.position().rotation * Vector::X,
+            ))
+        };
+        // The normal points from the first collider to the second.
+        let (rail, outward) = match (rail(first), rail(second)) {
+            (Some(found), _) => (found, *manifold.normal),
+            (None, Some(found)) => (found, -*manifold.normal),
+            (None, None) => return,
+        };
+        let (ends, along) = rail;
+        let alignment = outward.dot(along);
+        let end = usize::from(alignment > 0.0);
+        if alignment.abs() > END_FACE_COS && ends[end] {
+            manifold.solver_contacts.clear();
+        }
+    }
+}
+
 /// Obstacles and the ground carry their identity in `Collider::user_data`.
 const GROUND_TAG: u128 = u128::MAX;
 const ACTOR_TAG: u128 = 1 << 64;
@@ -55,6 +102,7 @@ pub(crate) struct Engine {
     spec: VehicleSpec,
     /// The boxes of the scene, in its order, to check spawns against.
     obstacles: Vec<(Pose, Cuboid)>,
+    seams: Seams,
     /// Height of the infinite flat ground.
     ground: f64,
     /// The patches of the road surface, with their bounds.
@@ -101,19 +149,31 @@ impl Engine {
             colliders.insert(ColliderBuilder::new(shape).user_data(GROUND_TAG));
         }
         let mut obstacles = Vec::new();
+        let mut seams = Seams::default();
         for (index, obstacle) in scene.obstacles.iter().enumerate() {
             let [x, y, z] = obstacle.half_extents;
             let position = pose(obstacle.center, obstacle.orientation());
             obstacles.push((position, Cuboid::new(Vector::new(x, y, z))));
-            colliders.insert(
-                ColliderBuilder::cuboid(x, y, z)
-                    .position(position)
-                    .user_data(index as u128),
-            );
+            let ends = [
+                obstacle.joined,
+                scene
+                    .obstacles
+                    .get(index + 1)
+                    .is_some_and(|next| next.joined),
+            ];
+            seams.ends.push(ends);
+            let mut collider = ColliderBuilder::cuboid(x, y, z)
+                .position(position)
+                .user_data(index as u128);
+            if ends.contains(&true) {
+                collider = collider.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
+            }
+            colliders.insert(collider);
         }
         Ok(Self {
             spec,
             obstacles,
+            seams,
             ground,
             road,
             highest,
@@ -576,7 +636,7 @@ impl Dynamics for Engine {
                 &mut self.multibody_joints,
                 &mut self.soft_bodies,
                 &mut self.ccd,
-                &(),
+                &self.seams,
                 &(),
             );
             // A contact can begin and end within one tick.
