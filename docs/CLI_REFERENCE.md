@@ -76,6 +76,8 @@ END
 | `get_obstacles` | `session_id` |
 | `enable_traffic` | `session_id`, `seed`, `vehicles` (1 a `max_traffic_vehicles`, 256) |
 | `get_traffic` | `session_id` |
+| `enable_signals` | `session_id`, `mode` (`synthetic` u `off`), `seed?` (0), `green_seconds?` (5 a 120, 20), `amber_seconds?` (1 a 10, 3), `all_red_seconds?` (0 a 10, 2), `junctions?` (hasta 256 ids de cruce; por defecto todos los de al menos dos carriles de entrada) |
+| `get_signals` | `session_id` |
 | `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `vehicle?` (`sedan`), `record?` (false), `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0,"pitch?":0}]` |
 | `destroy_world`, `list_actors`, `get_world_snapshot` | `session_id` |
 | `spawn_actor` | `session_id`, `at`: `{"pose":{"x","y","z?","yaw"}}` `{"lane":{"road","section","lane","s?"}}` o `{"spawn_point":NOMBRE}` (solo con un mapa de paquete) |
@@ -136,6 +138,10 @@ Al crear un mundo con mapa se genera una malla de triángulos con la elevación,
 ## Obstáculos y barreras
 
 `get_obstacles` lista las cajas fijas de un mundo: `index` (el que nombran los eventos de colisión), `kind` (`request`, las de `create_world`; `barrier` y `obstacle`, las del paquete), `center`, `half_extents`, `yaw` y `pitch`. Primero van las de la petición.
+
+## Semáforos
+
+`enable_signals` exige tráfico ya activado (`enable_traffic`; si no, `invalid_argument`) y se rechaza en mundos con `record` o en reproducción. `mode: "synthetic"` genera para cada cruce un plan de dos fases de tiempo fijo, con desfase sembrado; `mode: "off"` los quita. Valores fuera de rango, cruces desconocidos o un mapa sin cruces dan `invalid_argument`; un modo desconocido o un campo extra, `invalid_request`. Volver a llamar sustituye los semáforos, y repetir `enable_traffic` los pierde. `get_signals` (y el campo `signals` de `get_traffic`) devuelve por cada línea de parada: `junction`, `lane`, `phase` (0 o 1), `state` (`green`, `amber` o `red`), `seconds_to_change` y `plan_source`. **`plan_source` es siempre `synthetic`**: no existen ciclos reales y `sim-map` no lee `<signal>`/`<controller>` de OpenDRIVE (el valor `map` está reservado en el contrato, pero ninguna operación lo produce). Los semáforos entran en `state_hash`. Reglas: `docs/TRAFFIC_MODEL.md`.
 
 ## Tráfico
 
@@ -217,7 +223,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 - El controlador de vehículo de Rapier no retiene un coche en pendiente: solo se compensa cuando está frenado y casi parado (velocidad en el plano de 0,1 m/s como máximo). Sin freno rueda cuesta abajo; no hay freno motor.
 - Hay tres vehículos con valores provisionales no medidos de coches reales; no se admiten especificaciones propias.
 - Los paquetes de mapa solo contienen OpenDRIVE: sin decorado, sin firma y sin desinstalación.
-- El tráfico es cinemático y no entra en el mundo físico ni en las grabaciones; no hay semáforos, sensores, meteorología ni benchmarks. Detalle en `docs/TRAFFIC_MODEL.md`.
+- El tráfico es cinemático y no entra en el mundo físico ni en las grabaciones; los semáforos son opcionales, de tiempo fijo y sintéticos; no hay sensores, meteorología ni benchmarks. Detalle en `docs/TRAFFIC_MODEL.md`.
 - Una petición que supera su tiempo termina con `deadline_exceeded` y `completed_ticks`. En `advance_simulation` esos ticks quedan aplicados y la sesión sigue siendo utilizable; sus eventos se leen con `get_events`. Hasta dónde llega depende de la máquina. El tiempo se comprueba entre pasos: un paso en curso no se interrumpe.
 - No hay opciones para cambiar ese tiempo ni para cancelar en la CLI; interrumpir el proceso descarta las sesiones.
 - Las colisiones entre vehículos se han probado hasta 300 m/s de velocidad de aproximación, con pasos de 1/60 y 1/30 s. Por encima, o con pasos mayores, no hay garantía.

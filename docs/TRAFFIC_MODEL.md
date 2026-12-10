@@ -1,4 +1,4 @@
-# Modelo de tráfico (H2-2)
+# Modelo de tráfico (H2-2, semáforos H2-3)
 
 Tráfico determinista y sin cabeza en el núcleo Rust: el crate `sim-traffic` mueve vehículos IA por los carriles de un mapa OpenDRIVE cargado por `sim-map`. No usa Godot ni red. Las operaciones `enable_traffic` y `get_traffic` de `sim-api` lo exponen igual por la CLI (`simctl session`) y por MCP.
 
@@ -50,6 +50,29 @@ La zona de conflicto es el cruce entero (`<junction>`). Regla, por reserva *prim
 
 Consecuencia comprobada por test: nunca hay dos vehículos en carriles distintos del mismo cruce, y en un mismo carril el hueco nunca es negativo. Es conservadora: dos movimientos que no se cruzan (por ejemplo, los dos sentidos de una recta) también se turnan.
 
+## Semáforos (H2-3)
+
+Opcionales: se activan con `enable_signals` (después de `enable_traffic`) y funcionan dentro de `sim-traffic`, sin Godot ni reloj.
+
+**Los planes son sintéticos.** No existen ciclos reales abiertos de Barcelona (`docs/DATA_LICENSES.md`) y `sim-map` no lee `<signal>`, `<signalReference>` ni `<controller>` de OpenDRIVE; por eso todo plan se genera aquí y se etiqueta `plan_source: "synthetic"` en cada salida. El valor `"map"` está reservado en el contrato pero nada lo produce. Son supuestos, no datos.
+
+**Plan.** Por cruce, dos fases de tiempo fijo. Los carriles de entrada (los que terminan en una conexión del cruce) se dividen por el rumbo con que llegan: el primero, por orden de id, y los paralelos o opuestos a él forman el grupo 0; los perpendiculares, el grupo 1. Cada fase dura `verde + ámbar + todo-rojo` (por defecto 20 + 3 + 2 s; rangos 5 a 120, 1 a 10 y 0 a 10 s) y el grupo 1 va media vuelta por detrás, de modo que verde y ámbar de un grupo nunca coinciden con verde o ámbar del otro. El ciclo es `2 × (verde + ámbar + todo-rojo)` (50 s). El desfase de cada cruce sale de `SimRng(seed)`. Por defecto se señalizan los cruces con al menos dos carriles de entrada; `junctions` permite elegirlos.
+
+**Evaluación.** Las duraciones se redondean a pasos; el estado es función pura de `tick`, plan y desfase (aritmética entera), así que es reproducible y se puede evaluar en cualquier paso. El tiempo hasta el próximo cambio se calcula del mismo modo. El estado y los planes entran en `state_hash`.
+
+**Comportamiento de los vehículos.** Un vehículo cuyo siguiente carril es un cruce señalizado:
+
+- **Rojo:** trata la línea de parada (final del carril) como un líder parado (IDM con líder virtual quieto, hasta 120 m) y se detiene antes de ella.
+- **Ámbar:** para si puede frenar con su deceleración cómoda (`v²/2b` cabe antes de la línea); si no puede, pasa solo si llega a la línea antes de que acabe el ámbar; si ni puede parar cómodamente ni llegar, frena lo que pueda (máximo 9 m/s²).
+- **Verde:** sigue la regla de cruce de siempre.
+- **Dentro del cruce:** nadie lo frena; lo despeja.
+- **Red de seguridad:** al terminar el paso, ningún vehículo pasa a un carril de cruce si su señal está en rojo; si no pudo frenar a tiempo, se queda en la línea con velocidad 0 (una parada brusca que el modelo normal evita).
+- Los semáforos **no sustituyen** la reserva *primero en llegar*: con verde sigue haciendo falta la reserva (no hay dos carriles distintos del cruce ocupados a la vez). Una reserva hecha antes de que la señal se ponga en contra se devuelve al soltar el vehículo, para que quien espera en rojo no bloquee el cruce a los que tienen verde. Los que esperan en rojo no piden reserva.
+
+Comprobado por test: ningún vehículo cruza una línea en rojo en 10 minutos (circuito, con su cruce en T, y un cruce sintético de cuatro ramales), colas que arrancan en verde, ámbar, exclusión del cruce con verde y ausencia de bloqueo en 30 minutos. Ver `docs/TEST_REPORT.md` (incluye qué mutaciones muerden y que los tests no se escribieron en rojo).
+
+Límites: sin flechas de giro (todos los movimientos de un grupo comparten fase), sin detección de vehículos ni coordinación entre cruces (ola verde), sin fase peatonal, sin ciclos reales. Conectar dos cruces señalizados seguidos no se ha probado. Un vehículo que llega con el ámbar ya en curso y a velocidad alta puede frenar por encima de la deceleración cómoda.
+
 ## Otros actores como líderes
 
 `advance_simulation` pasa al tráfico la pose y velocidad de los vehículos del mundo físico (por ejemplo, el del jugador). Un actor cuenta como líder de un vehículo de tráfico si está delante (dentro de 120 m), a menos de 1,8 m de su eje, y va en el mismo sentido (coseno del ángulo entre rumbos mayor que 0,5). Es una comprobación geométrica en línea recta, no sigue el carril: en una curva cerrada puede no verlo hasta tenerlo recto delante, y un actor que cruza en perpendicular no se tiene en cuenta.
@@ -57,7 +80,8 @@ Consecuencia comprobada por test: nunca hay dos vehículos en carriles distintos
 ## API
 
 - `enable_traffic { session_id, seed, vehicles }`: de 1 a `max_traffic_vehicles` (256). El mundo necesita mapa y no puede estar grabado. Se rechaza con `invalid_argument` si el mapa no tiene sitio para tantos vehículos. Repetirlo sustituye el tráfico.
-- `get_traffic { session_id }`: vehículos por id, `despawned`, `tick` y `state_hash`.
+- `get_traffic { session_id }`: vehículos por id, `signals` (vacío si no hay), `despawned`, `tick` y `state_hash`.
+- `enable_signals { session_id, mode, seed?, green_seconds?, amber_seconds?, all_red_seconds?, junctions? }`: `mode` es `synthetic` u `off`; requiere tráfico y mundo sin `record`; entradas acotadas (ver `docs/CLI_REFERENCE.md`). `get_signals { session_id }`: por cada línea de parada, `junction`, `lane`, `phase`, `state`, `seconds_to_change` y `plan_source`, más los tiempos en vigor (`timings`).
 - El tráfico se mueve dentro de `advance_simulation`, un paso por paso del mundo.
 
 Primero los vehículos se reparten por los carriles que no son de cruce, en reposo y con huecos de al menos `min_gap`.
@@ -80,10 +104,25 @@ El circuito admite como mucho 168 vehículos con semilla 1 (la colocación inici
 ## Qué no se modela
 
 - Cambios de carril y adelantamientos.
-- Semáforos (H2-3), señales de stop o ceda, prioridad por la derecha: la regla del cruce no distingue vías principal y secundaria.
+- Señales de stop o ceda y prioridad por la derecha: la regla del cruce no distingue vías principal y secundaria. Los semáforos (H2-3) se describen arriba, con sus límites.
 - Peatones y ciclistas.
 - Colisiones entre el tráfico y el mundo físico: el jugador puede atravesar un coche IA, y el tráfico solo frena ante otros actores según el apartado anterior.
 - Carriles `bidirectional`: se ignoran.
 - Dos conexiones consecutivas de cruce sin carretera entre ellas: la reserva es de un solo salto.
 - Grabación y reproducción: el tráfico no entra en las grabaciones, y `enable_traffic` se rechaza en mundos con `record`.
 - Perfiles horarios de demanda (H2-5) y nivel de detalle (H2-6).
+
+### Con semáforos
+
+Misma máquina y método (`cargo run --release -p sim-traffic --example throughput`, release, mediana de cinco ejecuciones de 6 000 pasos):
+
+| Mapa | Vehículos | Semáforos | Ticks/s |
+|---|---|---|---|
+| carsym-circuit | 100 | no | 188 722 |
+| carsym-circuit | 100 | sí | 158 654 |
+| carsym-circuit | 160 | sí | 93 772 |
+| 8 cruces sintéticos de 4 ramales | **200** | no | 88 415 |
+| 8 cruces sintéticos de 4 ramales | **200** | **sí** | **60 151** |
+| 8 cruces sintéticos de 4 ramales | 400 | sí | 25 883 |
+
+200 coches con semáforos van a unas 1 000 veces el tiempo real. Las cifras varían entre ejecuciones (las de arriba de H2-2 se midieron en otra sesión). El test `two_hundred_vehicles_with_signals_run_far_faster_than_real_time` comprueba en depuración, de forma holgada, el doble del tiempo real.

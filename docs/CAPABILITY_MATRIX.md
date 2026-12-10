@@ -38,6 +38,8 @@ Las columnas CLI y MCP se rellenan preguntando a los binarios reales. En CLI, `s
 | `run_scenario` | `sim_physics::Simulation` | `scenario run`, `session` | `run_scenario` | NO | `a_scenario_runs_and_repeats_exactly`, `the_same_scenario_gives_identical_outcomes_everywhere` |
 | `enable_traffic` | `sim_traffic::Traffic::new` | `session` | `enable_traffic` | NO | `traffic_is_enabled_stepped_with_the_world_and_read`, `the_same_seed_gives_the_same_traffic_through_the_api`, `traffic_is_driven_from_a_session`, `an_agent_can_add_traffic_to_a_world_and_read_it` |
 | `get_traffic` | `sim_traffic::Traffic::vehicles` | `session` | `get_traffic` | NO | `traffic_is_enabled_stepped_with_the_world_and_read`, `the_same_seed_gives_the_same_traffic_through_the_api`, `traffic_is_driven_from_a_session`, `an_agent_can_add_traffic_to_a_world_and_read_it` |
+| `enable_signals` | `sim_traffic::Traffic::enable_signals` | `session` | `enable_signals` | NO | `signals_are_enabled_read_labelled_synthetic_and_repeatable`, `signal_requests_are_validated_and_bounded`, `signals_are_driven_from_a_session`, `an_agent_can_add_signals_to_traffic_and_read_them` |
+| `get_signals` | `sim_traffic::Traffic::signal_heads` | `session` | `get_signals` | NO | `signals_are_enabled_read_labelled_synthetic_and_repeatable`, `signal_requests_are_validated_and_bounded`, `signals_are_driven_from_a_session`, `an_agent_can_add_signals_to_traffic_and_read_them` |
 
 ## Gaps
 

@@ -57,7 +57,9 @@ Los mapas se instalan en el directorio de datos del usuario (`docs/MAP_FORMAT.md
 | `open_replay` | sí | Crea una sesión alimentada por una grabación |
 | `run_scenario` | no | Ejecuta un escenario en un mundo temporal |
 | `enable_traffic` | sí | Llena los carriles del mapa de un mundo con vehículos IA a partir de una semilla |
-| `get_traffic` | no | Pose, velocidad y carril de cada vehículo IA, y un hash de su estado |
+| `get_traffic` | no | Pose, velocidad y carril de cada vehículo IA, sus semáforos y un hash de su estado |
+| `enable_signals` | sí | Pone semáforos de tiempo fijo (planes sintéticos, desde una semilla) en los cruces del tráfico de un mundo, o los quita |
+| `get_signals` | no | Estado de cada semáforo, tiempo hasta su próximo cambio y origen del plan (`plan_source`) |
 
 Todas publican `inputSchema` y `outputSchema`. Los argumentos y el formato de escenario se describen en `docs/CLI_REFERENCE.md`.
 

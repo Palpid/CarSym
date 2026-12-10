@@ -234,6 +234,14 @@ Mapas adversos tras acotar el coste (compilación de lanzamiento): 111 ms, 120 m
 
 Prueba de deslizamiento: `sim-physics --test barrier` (sedán, compacto y furgoneta; 1, 2, 4 y 6 grados; 14 y 22 m/s; sin dirección) compara la cadena con una caja larga.
 
+## Semáforos (H2-3)
+
+Tests: `sim-traffic --test signals` (10), `--test throughput`, `sim-api --test traffic`, y los de CLI y MCP citados en `docs/CAPABILITY_MATRIX.md`. Cubren: ciclo del plan y exclusión de fases verdes, determinismo con `state_hash` (incluye semáforos), ningún vehículo cruza una línea de parada en rojo (propiedad sobre 10 minutos, circuito y cruce sintético de 4 ramales, 3 semillas), cola en rojo y reanudación en verde, ámbar (para quien puede frenar con deceleración cómoda, pasa quien no), exclusión del cruce con verde, ausencia de bloqueo en 30 minutos (cruce y circuito) y validación de entradas.
+
+Honestidad sobre el orden: **los tests se escribieron después de la implementación; no hubo RED previo**. En su lugar se comprobaron dos mutaciones (revertidas): (1) con `signal_stops` sin el caso rojo fallan `vehicles_queue_at_red_and_resume_on_green` y `a_signal_does_not_hold_the_junction_while_a_car_waits_at_red`, y las pruebas de propiedad siguen pasando porque la red de seguridad de `advance` (nunca entrar en rojo) las cubre; (2) quitando además esa red fallan también `nobody_crosses_a_stop_line_on_red_on_the_circuit`, `nobody_crosses_a_stop_line_on_red_at_a_crossing` y `amber_stops_those_who_can_and_lets_through_those_who_cannot`. El circuito solo tiene un cruce en T; el cruce de 4 ramales es un mapa sintético de los tests (`tests/common`).
+
+Rendimiento (`cargo run --release -p sim-traffic --example throughput`, mediana de 5, 6 000 pasos): ver `docs/TRAFFIC_MODEL.md`.
+
 ## Tráfico IA (H2-2)
 
 Tests de `sim-traffic` (`--test model`, `--test throughput`) y de `sim-api --test traffic`; se escribieron junto al código y se comprobó con una mutación que muerden (sin la regla de exclusión del cruce fallan `two_vehicles_are_never_in_the_same_junction_on_different_lanes` y `vehicles_of_one_lane_never_overlap_on_the_circuit`). No se ejecutaron en rojo antes de la implementación. Rendimiento y límites: `docs/TRAFFIC_MODEL.md`.
