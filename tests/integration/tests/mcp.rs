@@ -296,3 +296,50 @@ fn arguments_that_are_not_an_object_are_invalid_params() {
     );
     assert_eq!(response["error"]["code"], -32602, "{response}");
 }
+
+#[test]
+fn an_agent_can_package_install_and_drive_a_map() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mcp-packages");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("hill")).unwrap();
+    for file in ["manifest.json", "map.xodr", "LICENSES"] {
+        let from = fixtures().join("packages/hill").join(file);
+        std::fs::copy(from, root.join("hill").join(file)).unwrap();
+    }
+    let data = root.join("data");
+    let mut mcp = Mcp::start_with(
+        &["--root", root.to_str().unwrap()],
+        &[("CARSYM_DATA_DIR", &data)],
+    );
+    mcp.initialize();
+
+    let escape = json!({"source": "hill", "output": "../escaped.carsymmap"});
+    assert_eq!(
+        mcp.call("create_map_package", escape),
+        Err("path_not_allowed".into())
+    );
+    let pack = json!({"source": "hill", "output": "hill.carsymmap"});
+    mcp.tool("create_map_package", pack);
+    let file = json!({"path": "hill.carsymmap"});
+    assert_eq!(
+        mcp.tool("validate_map_package", file.clone())["valid"],
+        true
+    );
+    assert_eq!(mcp.tool("install_map_package", file)["id"], "hill-junction");
+    let maps = mcp.tool("list_maps", json!({}))["maps"].to_string();
+    assert!(maps.contains("hill-junction"), "{maps}");
+    let info = mcp.tool("get_map_package", json!({"id": "hill-junction"}));
+    assert_eq!(info["spawn_points"][0]["name"], "salida");
+    assert_eq!(
+        mcp.tool("list_vehicles", json!({}))["vehicles"][1]["id"],
+        "compact"
+    );
+
+    let session = mcp.tool(
+        "create_world",
+        json!({"seed": 1, "map": {"package": "hill-junction"}, "vehicle": "compact"}),
+    )["session_id"]
+        .clone();
+    let at = json!({"spawn_point": "salida"});
+    mcp.tool("spawn_actor", json!({"session_id": session, "at": at}));
+}

@@ -1,8 +1,10 @@
 use schemars::JsonSchema;
 use serde::Serialize;
+use sim_assets::AssetError;
 use sim_core::SimError;
 use sim_map::MapError;
 use sim_physics::PhysicsError;
+use sim_replay::ReplayError;
 
 /// Machine-readable reason for a refusal. The serialized names are part of the
 /// contract and do not change within an API version.
@@ -28,8 +30,19 @@ pub enum ErrorCode {
     InvalidMap,
     /// Valid OpenDRIVE using a feature the importer does not implement.
     UnsupportedMap,
-    UnsupportedElevation,
     InvalidScenario,
+    /// A recording is damaged or inconsistent.
+    InvalidRecording,
+    /// A recording of another format version, build or platform.
+    UnsupportedRecording,
+    /// The installed map is not the one the recording was made on.
+    RecordingMismatch,
+    /// A map package is damaged, unsafe or inconsistent.
+    InvalidPackage,
+    /// A package of another format or application version.
+    UnsupportedPackage,
+    /// No included or installed map has the id.
+    UnknownMap,
     UnstableTimestep,
     FileNotFound,
     PathNotAllowed,
@@ -97,9 +110,9 @@ impl From<SimError> for ApiError {
             | SimError::InvalidPose
             | SimError::InvalidInput { .. } => ErrorCode::InvalidArgument,
             SimError::UnknownEntity(_) => ErrorCode::UnknownActor,
-            SimError::SpawnBelowGround { .. } | SimError::SpawnOverlaps { .. } => {
-                ErrorCode::InvalidSpawn
-            }
+            SimError::SpawnBelowGround { .. }
+            | SimError::SpawnUnsupported { .. }
+            | SimError::SpawnOverlaps { .. } => ErrorCode::InvalidSpawn,
             SimError::StaleInput { .. } => ErrorCode::StaleInput,
             SimError::InputQueueFull { .. } | SimError::EventQueueFull { .. } => {
                 ErrorCode::LimitExceeded
@@ -118,7 +131,9 @@ impl From<PhysicsError> for ApiError {
                 ..api
             }
             .with_hint("use a shorter timestep_seconds; the default is 1/60"),
-            PhysicsError::InvalidSpec { .. } | PhysicsError::InvalidObstacle { .. } => api,
+            PhysicsError::InvalidSpec { .. }
+            | PhysicsError::InvalidObstacle { .. }
+            | PhysicsError::InvalidSurface { .. } => api,
         }
     }
 }
@@ -136,5 +151,38 @@ impl From<MapError> for ApiError {
             | MapError::DanglingReference { .. } => ErrorCode::InvalidMap,
         };
         Self::new(code, error.to_string())
+    }
+}
+
+impl From<ReplayError> for ApiError {
+    fn from(error: ReplayError) -> Self {
+        let code = match error {
+            ReplayError::Invalid(_) => ErrorCode::InvalidRecording,
+            ReplayError::Unsupported(_) => ErrorCode::UnsupportedRecording,
+            ReplayError::Limit { .. } => ErrorCode::LimitExceeded,
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+impl From<AssetError> for ApiError {
+    fn from(error: AssetError) -> Self {
+        let code = match &error {
+            AssetError::Archive(_)
+            | AssetError::Entry { .. }
+            | AssetError::Manifest(_)
+            | AssetError::Hash { .. } => ErrorCode::InvalidPackage,
+            AssetError::Unsupported(_) => ErrorCode::UnsupportedPackage,
+            AssetError::Limit { .. } => ErrorCode::LimitExceeded,
+            AssetError::Map(map) => return map.clone().into(),
+            AssetError::NotFound(_) => ErrorCode::UnknownMap,
+            AssetError::Reserved(_) => ErrorCode::InvalidArgument,
+            AssetError::NoDataDirectory | AssetError::Io { .. } => ErrorCode::IoError,
+        };
+        let api = Self::new(code, error.to_string());
+        match code {
+            ErrorCode::UnknownMap => api.with_hint("list_maps lists the maps"),
+            _ => api,
+        }
     }
 }

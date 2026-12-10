@@ -4,7 +4,7 @@
 //! are polynomials in `s`.
 
 use crate::MapError;
-use crate::geometry::{Cubic, Shape, active};
+use crate::geometry::{Cubic, Shape, active, within};
 use crate::graph::WIDTH_SLACK;
 use crate::parse::{ParsedMap, RoadData, Section};
 
@@ -12,6 +12,12 @@ use crate::parse::{ParsedMap, RoadData, Section};
 const MAX_STEPS: usize = 1_000_000;
 
 pub(crate) fn lanes(map: &ParsedMap) -> Result<(), MapError> {
+    if map.roads.is_empty() {
+        return Err(MapError::Invalid {
+            context: "document".to_string(),
+            reason: "there are no roads".to_string(),
+        });
+    }
     let mut budget = MAX_STEPS;
     for road in map.roads.values() {
         let ends = road.sections.iter().skip(1).map(|s| s.s);
@@ -22,6 +28,14 @@ pub(crate) fn lanes(map: &ParsedMap) -> Result<(), MapError> {
             }
         }
     }
+    Ok(())
+}
+
+fn charge(budget: &mut usize, cost: usize) -> Result<(), MapError> {
+    *budget = budget.checked_sub(cost).ok_or(MapError::TooLarge {
+        what: "lane validation step",
+        limit: MAX_STEPS,
+    })?;
     Ok(())
 }
 
@@ -46,20 +60,28 @@ fn check_side(
     let widths: Vec<_> = (1..=count).map(|n| &section.lanes[&(side * n)]).collect();
 
     let mut breaks = vec![section.s, end];
-    breaks.extend(road.geometry.iter().map(|g| g.s));
-    breaks.extend(road.lane_offset.iter().map(|r| r.s));
+    let (start, last) = (section.s, end);
+    breaks.extend(
+        within(&road.geometry, |g| g.s, start, last)
+            .iter()
+            .map(|g| g.s),
+    );
+    breaks.extend(
+        within(&road.lane_offset, |r| r.s, start, last)
+            .iter()
+            .map(|r| r.s),
+    );
     for lane in &widths {
         breaks.extend(lane.width.iter().map(|r| section.s + r.s));
     }
+    // Gathering and sorting them is charged before it is done.
+    charge(budget, breaks.len())?;
     breaks.retain(|&s| s >= section.s && s <= end);
     breaks.sort_by(f64::total_cmp);
     breaks.dedup();
 
     let steps = breaks.len().saturating_sub(1).saturating_mul(widths.len());
-    *budget = budget.checked_sub(steps).ok_or(MapError::TooLarge {
-        what: "lane validation step",
-        limit: MAX_STEPS,
-    })?;
+    charge(budget, steps)?;
 
     for pair in breaks.windows(2) {
         let (from, length) = (pair[0], pair[1] - pair[0]);

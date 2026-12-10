@@ -8,6 +8,8 @@ pub enum PhysicsError {
     },
     #[error("obstacle {index} needs finite values, positive half extents and a nearby centre")]
     InvalidObstacle { index: usize },
+    #[error("road surface patch {index} is not a usable triangle mesh")]
+    InvalidSurface { index: usize },
     #[error("timestep {seconds} s is too long for this suspension, the limit is {max_seconds} s")]
     UnstableTimestep { seconds: f64, max_seconds: f64 },
 }

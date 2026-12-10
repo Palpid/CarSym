@@ -101,10 +101,29 @@ impl World {
 
     pub fn apply(&mut self, command: Command) -> Result<CommandOutcome, SimError> {
         match command {
-            Command::Spawn { pose } => self.spawn(pose),
+            Command::Spawn { pose } => self.spawn(pose, Orientation::from_yaw(pose.yaw)),
             Command::Destroy { actor_id } => self.destroy(actor_id),
             Command::Input(input) => self.queue_input(input),
         }
+    }
+
+    /// [`Command::Spawn`] for a vehicle tilted to the surface it stands on.
+    /// `orientation` must be a unit quaternion heading `pose.yaw`.
+    pub fn spawn_oriented(
+        &mut self,
+        pose: Pose,
+        orientation: Orientation,
+    ) -> Result<CommandOutcome, SimError> {
+        let Orientation { x, y, z, w } = orientation;
+        let off_unit = (x * x + y * y + z * z + w * w - 1.0).abs();
+        // Compared as directions: a heading may be any number of turns.
+        let ((sin, cos), (wanted_sin, wanted_cos)) =
+            (orientation.yaw().sin_cos(), pose.yaw.sin_cos());
+        let off_heading = (sin - wanted_sin).hypot(cos - wanted_cos);
+        if !(off_unit <= 1.0e-6 && off_heading <= 1.0e-6) {
+            return Err(SimError::InvalidPose);
+        }
+        self.spawn(pose, orientation)
     }
 
     /// [`World::step_with`] for a world in which nothing moves.
@@ -201,7 +220,7 @@ impl World {
             .collect()
     }
 
-    fn spawn(&mut self, pose: Pose) -> Result<CommandOutcome, SimError> {
+    fn spawn(&mut self, pose: Pose, orientation: Orientation) -> Result<CommandOutcome, SimError> {
         self.check_spawn(pose)?;
         let actor_id = EntityId(self.next_id);
         self.next_id += 1;
@@ -210,7 +229,7 @@ impl World {
             actor_id,
             Entity {
                 pose,
-                orientation: Orientation::from_yaw(pose.yaw),
+                orientation,
                 velocity: Velocity::default(),
                 control,
             },

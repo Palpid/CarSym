@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use sim_assets::MapStore;
 use sim_core::InputCommand;
 
 use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{API_VERSION, ApiError, ErrorCode, FileAccess, Limits, Scenario};
-use crate::{ScenarioResult, ScenarioSource, map};
+use crate::{DEFAULT_VEHICLE, ScenarioResult, ScenarioSource, map, vehicle};
 
 pub(crate) fn run(
     source: ScenarioSource,
     events_from: u32,
     files: &FileAccess,
+    maps: &MapStore,
     limits: &Limits,
     cancel: &dyn Fn() -> bool,
 ) -> Result<ScenarioResult, ApiError> {
@@ -20,15 +22,17 @@ pub(crate) fn run(
     validate(&scenario, limits)?;
     let watch = Watch::start(cancel, limits);
 
-    let graph = scenario
+    let loaded = scenario
         .map
         .as_ref()
-        .map(|source| map::load(source, files, path.as_deref(), limits))
+        .map(|source| map::load(source, files, maps, path.as_deref(), limits))
         .transpose()?;
+    let spec = vehicle(scenario.vehicle.as_deref().unwrap_or(DEFAULT_VEHICLE))?;
     let mut session = Session::new(
         scenario.seed,
         scenario.timestep_seconds,
-        graph,
+        loaded,
+        spec,
         scenario.obstacles,
         limits,
     )?;
@@ -70,13 +74,15 @@ pub(crate) fn run(
         cancelled = advance.stopped == Some(Stop::Cancelled);
     }
 
+    let mut snapshot = session.snapshot();
+    snapshot.events.truncate(limits.max_events_per_response);
     Ok(ScenarioResult {
         completed_ticks: completed,
         cancelled,
         actors,
         events: log.events,
         events_total: log.total,
-        snapshot: session.snapshot(),
+        snapshot,
     })
 }
 

@@ -109,3 +109,35 @@ fn a_scenario_can_be_read_from_any_event() {
     assert_eq!(page["events_total"], 5);
     assert_eq!(spawned(&page), [4, 5]);
 }
+
+#[test]
+fn a_snapshot_lists_no_more_events_than_a_reply_may() {
+    let mut api = api();
+    let session = world(&mut api);
+    for i in 0..5 {
+        spawn(&mut api, &session, 0.0, f64::from(i) * 4.0);
+    }
+    ok(
+        &mut api,
+        json!({"op": "advance_simulation", "session_id": session, "ticks": 1}),
+    );
+    let state = ok(
+        &mut api,
+        json!({"op": "get_world_snapshot", "session_id": session}),
+    );
+    assert_eq!(state["snapshot"]["events"].as_array().unwrap().len(), 2);
+    assert_eq!(state["events_total"], 5);
+
+    let spawns: Vec<Value> = (0..5)
+        .map(|i| {
+            json!({"name": format!("c{i}"),
+                   "at": {"pose": {"x": 0.0, "y": f64::from(i) * 4.0, "yaw": 0.0}}})
+        })
+        .collect();
+    let scenario = json!({"version": 1, "seed": 1, "ticks": 1, "spawns": spawns});
+    let outcome = ok(
+        &mut api,
+        json!({"op": "run_scenario", "scenario": {"inline": scenario}}),
+    );
+    assert_eq!(outcome["snapshot"]["events"].as_array().unwrap().len(), 2);
+}

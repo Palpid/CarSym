@@ -6,6 +6,7 @@ use crate::PhysicsError;
 pub const GRAVITY: f64 = 9.81;
 
 /// Which axle the engine drives.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DriveLayout {
@@ -18,6 +19,7 @@ pub enum DriveLayout {
 ///
 /// The [`Default`] values are hand-picked placeholders for a mid-size car. They
 /// are not measured from any real vehicle and are not claimed to match CARLA.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VehicleSpec {
@@ -90,6 +92,43 @@ impl Default for VehicleSpec {
 }
 
 impl VehicleSpec {
+    /// The vehicles that can be chosen, by id; the first is the default.
+    ///
+    /// All values are placeholders, picked by hand so that the three differ in
+    /// size and weight. None is measured from a real vehicle.
+    pub fn catalog() -> [(&'static str, Self); 3] {
+        let sedan = Self::default();
+        let compact = Self {
+            mass_kg: 1100.0,
+            chassis_half_extents: [1.9, 0.85, 0.4],
+            wheelbase: 2.45,
+            track: 1.5,
+            wheel_radius: 0.31,
+            max_engine_force: 4_500.0,
+            max_reverse_force: 2_200.0,
+            max_brake_force: 9_000.0,
+            ..sedan
+        };
+        let van = Self {
+            mass_kg: 2200.0,
+            chassis_half_extents: [2.4, 1.0, 0.6],
+            wheelbase: 3.1,
+            track: 1.7,
+            wheel_radius: 0.36,
+            mount_height: -0.4,
+            suspension_stiffness: 35.0,
+            damping_compression: 3.5,
+            damping_relaxation: 4.5,
+            max_suspension_force: 30_000.0,
+            max_engine_force: 7_000.0,
+            max_reverse_force: 3_500.0,
+            max_brake_force: 15_000.0,
+            max_speed: 40.0,
+            ..sedan
+        };
+        [("sedan", sedan), ("compact", compact), ("van", van)]
+    }
+
     /// Height of the chassis centre above flat ground when settled, which is the
     /// natural `z` to spawn at.
     pub fn rest_height(&self) -> f64 {

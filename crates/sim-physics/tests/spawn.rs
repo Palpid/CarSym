@@ -6,7 +6,10 @@ use sim_core::{CollisionTarget, Command, CommandOutcome, EntityId, Pose, SimErro
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
 
 fn sim(obstacles: Vec<BoxObstacle>) -> Simulation {
-    let scene = Scene { obstacles };
+    let scene = Scene {
+        obstacles,
+        ..Scene::default()
+    };
     Simulation::new(WorldConfig::new(1), VehicleSpec::default(), &scene).unwrap()
 }
 
@@ -40,12 +43,87 @@ fn a_spawn_into_the_ground_is_refused() {
         );
     }
     assert!(sim.snapshot().entities.is_empty());
-    // Dropping from above is fine.
+}
+
+#[test]
+fn a_spawn_far_above_every_surface_is_refused() {
+    let mut sim = sim(Vec::new());
+    let rest = VehicleSpec::default().rest_height();
+    for z in [rest + 1.1, 3.0, 500.0, 1.0e6] {
+        let pose = Pose {
+            z,
+            ..Pose::default()
+        };
+        assert!(
+            matches!(
+                spawn_at(&mut sim, pose),
+                Err(SimError::SpawnUnsupported { .. })
+            ),
+            "{z}"
+        );
+    }
+    // A short drop is fine.
     let pose = Pose {
-        z: 3.0,
+        z: rest + 0.9,
         ..Pose::default()
     };
     spawn_at(&mut sim, pose).unwrap();
+}
+
+#[test]
+fn the_top_of_an_obstacle_is_a_supporting_surface() {
+    let platform = BoxObstacle {
+        center: [0.0, 0.0, 2.5],
+        half_extents: [10.0, 10.0, 2.5],
+        yaw: 0.0,
+        pitch: 0.0,
+        joined: false,
+    };
+    let mut sim = sim(vec![platform]);
+    let rest = VehicleSpec::default().rest_height();
+    let pose = Pose {
+        z: 5.0 + rest,
+        ..Pose::default()
+    };
+    spawn_at(&mut sim, pose).unwrap();
+}
+
+#[test]
+fn a_spawn_with_wheels_inside_a_low_box_is_refused() {
+    // Lower than the underside of the chassis, so only the wheels reach it.
+    let kerb = BoxObstacle {
+        center: [10.0, 0.8, 0.15],
+        half_extents: [3.0, 0.2, 0.15],
+        yaw: 0.0,
+        pitch: 0.0,
+        joined: false,
+    };
+    let mut sim = sim(vec![kerb]);
+    assert_eq!(
+        spawn(&mut sim, 10.0, 0.0, 0.0),
+        Err(SimError::SpawnOverlaps {
+            other: CollisionTarget::Obstacle { index: 0 },
+        })
+    );
+    spawn(&mut sim, 10.0, -2.0, 0.0).unwrap();
+}
+
+#[test]
+fn a_spawn_with_wheels_inside_a_parked_car_is_refused() {
+    let mut sim = sim(Vec::new());
+    let first = spawn(&mut sim, 0.0, 0.0, 0.0).unwrap();
+    sim.step();
+    // High enough that the two chassis boxes clear each other, not the wheels.
+    let pose = Pose {
+        z: VehicleSpec::default().rest_height() + 0.9,
+        ..Pose::default()
+    };
+    assert_eq!(
+        spawn_at(&mut sim, pose),
+        Err(SimError::SpawnOverlaps {
+            other: CollisionTarget::Actor { actor_id: first },
+        })
+    );
 }
 
 #[test]
@@ -54,6 +132,8 @@ fn a_spawn_inside_an_obstacle_is_refused() {
         center: [10.0, 0.0, 1.0],
         half_extents: [0.2, 3.0, 1.0],
         yaw: 0.0,
+        pitch: 0.0,
+        joined: false,
     };
     let mut sim = sim(vec![wall]);
     let blocked = Err(SimError::SpawnOverlaps {

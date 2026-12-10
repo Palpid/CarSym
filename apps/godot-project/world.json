@@ -1,5 +1,0 @@
-{
-  "seed": 1,
-  "obstacles": [{ "center": [40.0, 0.0, 1.0], "half_extents": [0.5, 3.0, 1.0] }],
-  "spawn": { "pose": { "x": 0.0, "y": 0.0, "yaw": 0.0 } }
-}

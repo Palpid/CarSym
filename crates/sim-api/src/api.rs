@@ -2,22 +2,28 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
-use sim_core::InputCommand;
+use sim_assets::MapStore;
+use sim_core::{InputCommand, SurfaceMesh};
 
 use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
-    Capabilities, ControlQueued, ErrorCode, EventPage, FileAccess, Limits, MapValidation,
-    OPERATIONS, OperationSummary, Request, Response, WorldCreated, WorldDestroyed, WorldState,
+    Capabilities, ControlQueued, DEFAULT_VEHICLE, ErrorCode, EventPage, FileAccess, Limits,
+    MapValidation, OPERATIONS, ObstacleList, OperationSummary, Request, Response, RoadSurfacePage,
+    SURFACE_VERSION, SurfaceSummary, WorldCreated, WorldDestroyed, WorldState, vehicle,
 };
-use crate::{diagnostics, map, scenario, strict};
+use crate::{diagnostics, map, maps, replay, scenario, strict};
+use sim_replay::Setup;
 
 const LIMITATIONS: &[&str] = &[
-    "Physics has only flat ground at z = 0, plus the declared box obstacles.",
-    "A map provides lane data and spawn points only; it adds no road surface or collisions.",
-    "Lanes above or below the ground cannot be used as spawn points.",
-    "There is one vehicle specification, with placeholder values not measured from a real car.",
-    "No traffic, traffic lights, sensors, weather, replay or benchmarks.",
+    "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles; guard rails are chains of boxes up to 3 m long.",
+    "The road surface is level across: no superelevation, raised kerbs or terrain, and no markings.",
+    "Where the lanes of a sloping junction overlap at different heights the highest one is driven on.",
+    "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
+    "The vehicles of list_vehicles have placeholder values not measured from real cars, and a world uses one kind.",
+    "Map packages hold OpenDRIVE only: no scenery, no markings and no signature; there is no uninstall.",
+    "No traffic, traffic lights, sensors, weather or benchmarks.",
+    "A recording replays only with the same build on the same platform and the same map package; it needs a map package or no map, and holds at most 36000 ticks.",
     "Repeatability is only claimed for the same build on the same platform.",
     "Sessions live in the memory of one process; a request runs while no other does.",
     "A request stops with deadline_exceeded once its time is up; a step is never interrupted.",
@@ -28,6 +34,8 @@ const LIMITATIONS: &[&str] = &[
 pub struct Api {
     limits: Limits,
     files: FileAccess,
+    /// Where map packages are installed.
+    maps: MapStore,
     sessions: BTreeMap<String, Session>,
     /// Never decreases, so that a stale id cannot reach a newer session.
     sessions_created: u64,
@@ -71,13 +79,22 @@ impl Reply {
 }
 
 impl Api {
+    /// Uses the map packages of the current user.
     pub fn new(limits: Limits, files: FileAccess) -> Self {
         Self {
             limits,
             files,
+            maps: MapStore::from_environment(),
             sessions: BTreeMap::new(),
             sessions_created: 0,
         }
+    }
+
+    /// Replaces where map packages are installed.
+    #[must_use]
+    pub fn with_map_store(mut self, maps: MapStore) -> Self {
+        self.maps = maps;
+        self
     }
 
     pub fn limits(&self) -> &Limits {
@@ -135,41 +152,69 @@ impl Api {
             Request::GetCapabilities(_) => Response::GetCapabilities(Box::new(self.capabilities())),
             Request::RunDiagnostics(_) => Response::RunDiagnostics(Box::new(diagnostics::run())),
             Request::ValidateMap(query) => {
-                let graph = map::load(&query.map, &self.files, None, &limits)?;
+                let graph = map::load(&query.map, &self.files, &self.maps, None, &limits)?.graph;
+                let surface = map::surface(&graph, &limits)?;
                 Response::ValidateMap(Box::new(MapValidation {
                     valid: true,
                     summary: map::summary(&graph),
+                    surface: SurfaceSummary {
+                        patches: surface.mesh.patches.len(),
+                        vertices: surface.mesh.vertex_count(),
+                        triangles: surface.mesh.triangle_count(),
+                        unfilled_junctions: surface.unfilled_junctions,
+                    },
                 }))
             }
             Request::GetMapInfo(query) => {
-                let graph = map::load(&query.map, &self.files, None, &limits)?;
+                let graph = map::load(&query.map, &self.files, &self.maps, None, &limits)?.graph;
                 Response::GetMapInfo(Box::new(map::info(&graph, &limits)?))
             }
             Request::CreateWorld(request) => {
                 if self.sessions.len() >= limits.max_sessions {
                     return Err(ApiError::limit("sessions", limits.max_sessions));
                 }
-                let graph = request
+                let name = request.vehicle.as_deref().unwrap_or(DEFAULT_VEHICLE);
+                let spec = vehicle(name)?;
+                let loaded = request
                     .map
                     .as_ref()
-                    .map(|source| map::load(source, &self.files, None, &limits))
+                    .map(|source| map::load(source, &self.files, &self.maps, None, &limits))
                     .transpose()?;
-                let session = Session::new(
+                let identity = loaded.as_ref().and_then(|loaded| loaded.identity.clone());
+                if request.record && loaded.is_some() && identity.is_none() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "a recording names its map by package, and this one is not",
+                    )
+                    .with_hint("use a map package, or no map"));
+                }
+                let obstacles = request.record.then(|| request.obstacles.clone());
+                let mut session = Session::new(
                     request.seed,
                     request.timestep_seconds,
-                    graph,
+                    loaded,
+                    spec,
                     request.obstacles,
                     &limits,
                 )?;
-                self.sessions_created += 1;
-                let session_id = format!("s-{}", self.sessions_created);
-                let created = WorldCreated {
-                    session_id: session_id.clone(),
+                if let Some(obstacles) = obstacles {
+                    let setup = Setup {
+                        seed: request.seed,
+                        timestep_seconds: session.timestep_seconds(),
+                        vehicle: name.to_string(),
+                        map: identity,
+                        obstacles,
+                    };
+                    session.record(setup, &limits);
+                }
+                let mut created = WorldCreated {
+                    session_id: String::new(),
                     seed: request.seed,
                     timestep_seconds: session.timestep_seconds(),
+                    vehicle: name.to_string(),
                     map: session.map().map(map::summary),
                 };
-                self.sessions.insert(session_id, session);
+                created.session_id = self.keep(session);
                 Response::CreateWorld(Box::new(created))
             }
             Request::DestroyWorld(request) => {
@@ -242,6 +287,7 @@ impl Api {
                 if request.ticks > max {
                     return Err(ApiError::limit("ticks", max as usize));
                 }
+                let request_id = request.session_id.clone();
                 let session = self.session(&request.session_id)?;
                 let mut log = EventLog::default();
                 let watch = Watch::start(cancel, &limits);
@@ -259,6 +305,7 @@ impl Api {
                     cancelled: advance.stopped == Some(Stop::Cancelled),
                     events: log.events,
                     events_total: log.total,
+                    replay: self.session(&request_id)?.replay_state(),
                 }))
             }
             Request::GetEvents(request) => {
@@ -277,20 +324,114 @@ impl Api {
                 }))
             }
             Request::GetWorldSnapshot(request) => {
-                let snapshot = self.session(&request.session_id)?.snapshot();
+                let mut snapshot = self.session(&request.session_id)?.snapshot();
+                let events_total = snapshot.events.len();
+                snapshot.events.truncate(limits.max_events_per_response);
                 Response::GetWorldSnapshot(Box::new(WorldState {
                     session_id: request.session_id,
                     snapshot,
+                    events_total,
                 }))
             }
+            Request::GetRoadSurface(request) => {
+                let session = self.session(&request.session_id)?;
+                let empty = SurfaceMesh::default();
+                let mesh = session.surface().unwrap_or(&empty);
+                let (from, total) = (request.from_patch as usize, mesh.patches.len());
+                if from > 0 && from >= total {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("from_patch {from} is beyond the {total} patches"),
+                    ));
+                }
+                let mut room = limits.max_surface_vertices_per_response;
+                let patches: Vec<_> = mesh.patches[from..]
+                    .iter()
+                    .enumerate()
+                    .take_while(|(index, patch)| {
+                        // At least one, so that paging always advances.
+                        let fits = *index == 0 || patch.vertices.len() <= room;
+                        room = room.saturating_sub(patch.vertices.len());
+                        fits
+                    })
+                    .map(|(_, patch)| patch.clone())
+                    .collect();
+                let next = from + patches.len();
+                Response::GetRoadSurface(Box::new(RoadSurfacePage {
+                    surface_version: SURFACE_VERSION,
+                    patches_total: total,
+                    vertices_total: mesh.vertex_count(),
+                    triangles_total: mesh.triangle_count(),
+                    ground_z: session.ground_height(),
+                    from_patch: request.from_patch,
+                    next_patch: (next < total).then_some(next as u32),
+                    patches,
+                    session_id: request.session_id,
+                }))
+            }
+            Request::GetObstacles(request) => {
+                let obstacles = self.session(&request.session_id)?.boxes().to_vec();
+                Response::GetObstacles(Box::new(ObstacleList {
+                    session_id: request.session_id,
+                    obstacles,
+                }))
+            }
+            Request::SaveRecording(request) => {
+                let recording = self.session(&request.session_id)?.recording()?;
+                Response::SaveRecording(Box::new(replay::save(
+                    request,
+                    recording,
+                    &self.files,
+                    &limits,
+                )?))
+            }
+            Request::OpenReplay(request) => {
+                if self.sessions.len() >= limits.max_sessions {
+                    return Err(ApiError::limit("sessions", limits.max_sessions));
+                }
+                let (session, mut opened) =
+                    replay::open(request.recording, &self.files, &self.maps, &limits)?;
+                opened.session_id = self.keep(session);
+                Response::OpenReplay(Box::new(opened))
+            }
+            Request::ReplayRecording(request) => Response::ReplayRecording(Box::new(replay::run(
+                request.recording,
+                &self.files,
+                &self.maps,
+                &limits,
+                cancel,
+            )?)),
+            Request::ListMaps(_) => Response::ListMaps(Box::new(maps::list(&self.maps, &limits)?)),
+            Request::GetMapPackage(request) => {
+                Response::GetMapPackage(Box::new(maps::describe(&request.id, &self.maps, &limits)?))
+            }
+            Request::ValidateMapPackage(request) => Response::ValidateMapPackage(Box::new(
+                maps::validate(&request.path, &self.files, &limits)?,
+            )),
+            Request::CreateMapPackage(request) => {
+                Response::CreateMapPackage(Box::new(maps::create(request, &self.files, &limits)?))
+            }
+            Request::InstallMapPackage(request) => Response::InstallMapPackage(Box::new(
+                maps::install(&request.path, &self.files, &self.maps, &limits)?,
+            )),
+            Request::ListVehicles(_) => Response::ListVehicles(Box::new(maps::vehicles())),
             Request::RunScenario(request) => Response::RunScenario(Box::new(scenario::run(
                 request.scenario,
                 request.events_from,
                 &self.files,
+                &self.maps,
                 &limits,
                 cancel,
             )?)),
         })
+    }
+
+    /// Stores a session under a new id.
+    fn keep(&mut self, session: Session) -> String {
+        self.sessions_created += 1;
+        let session_id = format!("s-{}", self.sessions_created);
+        self.sessions.insert(session_id.clone(), session);
+        session_id
     }
 
     fn session(&mut self, session_id: &str) -> Result<&mut Session, ApiError> {

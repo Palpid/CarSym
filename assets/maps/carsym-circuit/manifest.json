@@ -1,0 +1,30 @@
+{
+  "id": "carsym-circuit",
+  "version": "1.1.0",
+  "schema_version": 2,
+  "source_commit": "none: original work, not derived from other sources",
+  "license": "LicenseRef-CarSym-Unreleased",
+  "attribution": "CarSym project",
+  "min_app_version": "0.1.0",
+  "spawn_points": [
+    { "name": "salida", "road": "1", "section": 0, "lane": -1, "s": 10.0 },
+    { "name": "recta-alta", "road": "5", "section": 0, "lane": -1, "s": 10.0 },
+    { "name": "sentido-contrario", "road": "2", "section": 0, "lane": 1, "s": 60.0 },
+    { "name": "ramal", "road": "3", "section": 0, "lane": 1, "s": 30.0 }
+  ],
+  "barriers": [
+    { "road": "4", "s_start": 0.0, "s_end": 154.247779607694, "t": -6.2, "height": 1.2, "width": 0.4 },
+    { "road": "4", "s_start": 0.0, "s_end": 154.247779607694, "t": 6.2, "height": 1.2, "width": 0.4 },
+    { "road": "5", "s_start": 0.0, "s_end": 163.775804095728, "t": -6.2, "height": 1.2, "width": 0.4 },
+    { "road": "5", "s_start": 0.0, "s_end": 163.775804095728, "t": 6.2, "height": 1.2, "width": 0.4 },
+    { "road": "6", "s_start": 0.0, "s_end": 154.247779607694, "t": -6.2, "height": 1.2, "width": 0.4 },
+    { "road": "6", "s_start": 0.0, "s_end": 154.247779607694, "t": 6.2, "height": 1.2, "width": 0.4 }
+  ],
+  "obstacles": [
+    { "road": "1", "s": 35.0, "t": -6.0, "length": 1.0, "width": 1.0, "height": 1.0 },
+    { "road": "1", "s": 45.0, "t": 6.0, "length": 2.0, "width": 1.0, "height": 0.8 },
+    { "road": "2", "s": 40.0, "t": 6.0, "length": 1.0, "width": 1.0, "height": 1.0 },
+    { "road": "2", "s": 60.0, "t": -6.0, "length": 3.0, "width": 1.0, "height": 1.2 },
+    { "road": "3", "s": 25.0, "t": -5.5, "length": 1.5, "width": 1.0, "height": 1.0 }
+  ]
+}

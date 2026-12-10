@@ -1142,9 +1142,25 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
+ "sim-assets",
  "sim-core",
  "sim-map",
  "sim-physics",
+ "sim-replay",
+ "thiserror",
+]
+
+[[package]]
+name = "sim-assets"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sim-core",
+ "sim-map",
  "thiserror",
 ]
 
@@ -1178,6 +1194,20 @@ dependencies = [
  "serde",
  "serde_json",
  "sim-core",
+ "sim-map",
+ "thiserror",
+]
+
+[[package]]
+name = "sim-replay"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sim-core",
+ "sim-physics",
  "thiserror",
 ]
 

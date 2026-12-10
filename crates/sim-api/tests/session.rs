@@ -21,6 +21,12 @@ fn capabilities_list_exactly_the_implemented_operations() {
         "run_diagnostics",
         "validate_map",
         "get_map_info",
+        "list_maps",
+        "get_map_package",
+        "validate_map_package",
+        "create_map_package",
+        "install_map_package",
+        "list_vehicles",
         "create_world",
         "destroy_world",
         "spawn_actor",
@@ -31,13 +37,18 @@ fn capabilities_list_exactly_the_implemented_operations() {
         "advance_simulation",
         "get_events",
         "get_world_snapshot",
+        "get_road_surface",
+        "get_obstacles",
+        "save_recording",
+        "replay_recording",
+        "open_replay",
         "run_scenario",
     ];
     assert_eq!(listed, expected);
     assert_eq!(OPERATIONS.len(), expected.len());
     assert_eq!(capabilities["limits"]["max_sessions"], 8);
     let limitations = capabilities["limitations"].to_string();
-    assert!(limitations.contains("flat ground"), "{limitations}");
+    assert!(limitations.contains("superelevation"), "{limitations}");
 }
 
 #[test]
@@ -334,13 +345,16 @@ fn extreme_but_valid_worlds_do_not_panic() {
     for i in 0..40 {
         spawn(&mut api, &session, 0.0, f64::from(i) * 1.801);
     }
-    for (x, z) in [(1.0e7, 1.0e7), (-1.0e7, 100.0), (50.0, 1.0e7)] {
+    for x in [1.0e7, -1.0e7, 50.0] {
         ok(
             &mut api,
             json!({"op": "spawn_actor", "session_id": session,
-                   "at": {"pose": {"x": x, "y": 0.0, "z": z, "yaw": 1e300}}}),
+                   "at": {"pose": {"x": x, "y": 0.0, "yaw": 1e300}}}),
         );
     }
+    let high = json!({"op": "spawn_actor", "session_id": session,
+                      "at": {"pose": {"x": 90.0, "y": 0.0, "z": 500.0, "yaw": 0.0}}});
+    assert_eq!(call(&mut api, high), Err("invalid_spawn".into()));
     ok(
         &mut api,
         json!({"op": "advance_simulation", "session_id": session, "ticks": 120}),

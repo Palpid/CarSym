@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "seed": 11,
+  "map": { "path": "../opendrive/hill-junction.xodr" },
+  "spawns": [
+    { "name": "climbing", "at": { "lane": { "road": "1", "section": 0, "lane": -1 } } },
+    { "name": "braked", "at": { "lane": { "road": "3", "section": 0, "lane": -1, "s": 20.0 } } },
+    { "name": "rolling", "at": { "pose": { "x": 20.0, "y": 2.0, "yaw": 3.141592653589793 } } }
+  ],
+  "inputs": [
+    { "tick": 0, "actor": "braked", "brake": 1.0, "gear": 1 },
+    { "tick": 30, "actor": "climbing", "throttle": 0.7, "gear": 1 },
+    { "tick": 360, "actor": "climbing", "throttle": 0.0, "brake": 0.4, "gear": 1 }
+  ],
+  "ticks": 600
+}

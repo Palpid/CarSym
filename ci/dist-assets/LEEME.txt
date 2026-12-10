@@ -1,0 +1,66 @@
+CarSym @VERSION@ para Linux x86_64 (compilación @COMMIT@)
+
+Versión de desarrollo. El propietario aún no ha elegido licencia para el código
+ni el contenido de CarSym (LicenseRef-CarSym-Unreleased): no se concede licencia
+para redistribuir este paquete.
+
+REQUISITOS
+- Linux x86_64 con glibc @GLIBC@ o posterior.
+- Escritorio X11 o Wayland con OpenGL 3.3. Con --headless no hacen falta.
+- No necesita Godot, Rust, Python ni conexión a Internet.
+
+JUGAR
+  tar -xzf carsym-@VERSION@-linux-x86_64.tar.gz
+  cd carsym-@VERSION@-linux-x86_64
+  ./carsym.x86_64
+
+Elija mapa, vehículo y punto de salida y pulse "Conducir". El circuito incluido
+("Circuito CarSym") va dentro del programa.
+
+  W/S/A/D o flechas  acelerar, frenar y girar
+  E                  marcha atrás
+  C                  cámara exterior o interior
+  G                  guardar la grabación de la partida
+  R                  reiniciar
+  Esc                volver al menú
+  Mando: gatillos y stick, Y marcha, RB cámara, X grabar, Start reiniciar,
+  Back menú
+
+No separe los archivos carsym.x86_64, carsym.pck y libgodot_bridge.so.
+
+GRABACIONES
+G guarda la partida desde el principio (hasta 10 minutos) en
+~/.local/share/carsym/recordings; "Reproducir grabación", en el menú, la muestra
+e indica si diverge. También: ./simctl replay run ARCHIVO. Solo se reproducen con
+la misma versión del programa en el mismo tipo de equipo.
+
+INSTALAR UN MAPA
+En el menú, "Instalar mapa desde archivo…"; ejemplos/hill-junction.carsymmap
+sirve para probarlo. O desde la terminal:
+  ./simctl map install ejemplos/hill-junction.carsymmap
+Los mapas se guardan en ~/.local/share/carsym/maps. Para quitar uno, borre su
+archivo. maps/carsym-circuit.carsymmap es una copia del mapa incluido: sirve para
+inspeccionarlo y no hace falta instalarlo.
+
+LÍNEA DE ÓRDENES
+  ./simctl doctor
+  ./simctl map list
+  ./simctl map info carsym-circuit
+  ./simctl --help
+
+SERVIDOR MCP (stdio)
+Configure su cliente MCP con la ruta completa:
+  "carsym": { "command": "/ruta/sim-mcp-server", "args": ["--root", "/ruta/mapas"] }
+--root es la única carpeta en la que puede leer o escribir archivos; sin ella no
+toca ninguno.
+
+COMPROBAR LA DESCARGA
+  sha256sum -c SHA256SUMS
+Detecta archivos dañados; el paquete no está firmado.
+
+LICENCIAS DE TERCEROS
+En licenses/: AVISOS.md (lista de componentes), Godot Engine, bibliotecas de
+Rust y la biblioteca estándar. sbom.cdx.json es el inventario en formato
+CycloneDX.
+
+El vehículo y sus valores son provisionales y los gráficos son esquemáticos.

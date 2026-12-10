@@ -3,7 +3,7 @@
 use godot::prelude::*;
 use sim_api::FileAccess;
 
-use crate::driver::{Controls, Driver, Frame, Stage};
+use crate::driver::{Catalog, Controls, Driver, Frame, Stage};
 
 struct SimulationExtension;
 
@@ -75,6 +75,53 @@ impl SimBridge {
         reply(self.driver.frame(delta, controls).map(frame))
     }
 
+    /// Writes the drive so far to the data directory of the user.
+    #[func]
+    fn save_recording(&mut self) -> VarDictionary {
+        reply(self.driver.save_recording().map(|saved| {
+            vdict! {
+                "name" => &GString::from(&saved.name),
+                "path" => &GString::from(&saved.path),
+                "ticks" => saved.ticks as i64,
+                "truncated" => saved.truncated,
+            }
+        }))
+    }
+
+    /// The names of the saved recordings, newest first.
+    #[func]
+    fn recordings(&self) -> VarDictionary {
+        reply(self.driver.recordings().map(|names| {
+            let names: PackedStringArray = names.iter().map(GString::from).collect();
+            vdict! { "names" => &names }
+        }))
+    }
+
+    /// Like `start`, for a saved recording; `frame` then ignores the controls.
+    #[func]
+    fn replay(&mut self, name: GString) -> VarDictionary {
+        reply(self.driver.replay(&name.to_string()).map(stage))
+    }
+
+    /// The maps and vehicles to choose from.
+    #[func]
+    fn catalog(&mut self) -> VarDictionary {
+        reply(self.driver.catalog().map(catalog))
+    }
+
+    /// Installs the map package at `path`, picked by the player.
+    #[func]
+    fn install_map(&mut self, path: GString) -> VarDictionary {
+        let installed = self.driver.install_map(&path.to_string());
+        reply(installed.map(|id| vdict! { "id" => &GString::from(&id) }))
+    }
+
+    /// Ends the running world.
+    #[func]
+    fn stop(&mut self) -> VarDictionary {
+        reply(self.driver.stop().map(|()| VarDictionary::new()))
+    }
+
     /// The authoritative snapshot as JSON, or an empty string without a world.
     #[func]
     fn snapshot_json(&self) -> GString {
@@ -101,21 +148,60 @@ fn vector([x, y, z]: [f64; 3]) -> Vector3 {
     Vector3::new(x as real, y as real, z as real)
 }
 
+fn catalog(catalog: Catalog) -> VarDictionary {
+    let maps: VarArray = catalog
+        .maps
+        .iter()
+        .map(|map| {
+            let spawn_points: PackedStringArray =
+                map.spawn_points.iter().map(GString::from).collect();
+            let entry = vdict! {
+                "id" => &GString::from(&map.id),
+                "included" => map.included,
+                "spawn_points" => &spawn_points,
+                "error" => &GString::from(map.error.as_deref().unwrap_or_default()),
+            };
+            entry.to_variant()
+        })
+        .collect();
+    let vehicles: PackedStringArray = catalog.vehicles.iter().map(GString::from).collect();
+    vdict! { "maps" => &maps, "vehicles" => &vehicles }
+}
+
 fn stage(stage: Stage) -> VarDictionary {
+    let road: VarArray = stage
+        .road
+        .iter()
+        .map(|surface| {
+            let vertices: PackedVector3Array =
+                surface.vertices.iter().map(|&v| vector(v)).collect();
+            let normals: PackedVector3Array = surface.normals.iter().map(|&v| vector(v)).collect();
+            let entry = vdict! {
+                "kind" => &GString::from(&surface.kind),
+                "vertices" => &vertices,
+                "normals" => &normals,
+            };
+            entry.to_variant()
+        })
+        .collect();
     let obstacles: VarArray = stage
         .obstacles
         .iter()
         .map(|o| {
+            let [x, y, z, w] = o.rotation.map(|v| v as real);
             let obstacle = vdict! {
                 "position" => vector(o.position),
                 "size" => vector(o.size),
-                "yaw" => o.yaw,
+                "rotation" => Quaternion::new(x, y, z, w).normalized(),
+                "barrier" => o.barrier,
             };
             obstacle.to_variant()
         })
         .collect();
     let wheels: PackedVector3Array = stage.wheel_positions.into_iter().map(vector).collect();
     vdict! {
+        "road" => &road,
+        "ground_height" => stage.ground_height,
         "obstacles" => &obstacles,
         "chassis_size" => vector(stage.chassis_size),
         "wheel_positions" => &wheels,
@@ -139,10 +225,19 @@ fn frame(frame: Frame) -> VarDictionary {
             actor.to_variant()
         })
         .collect();
-    vdict! {
+    let mut dictionary = vdict! {
         "tick" => frame.tick as i64,
         "player_id" => frame.player_id as i64,
         "collisions" => frame.collisions as i64,
         "actors" => &actors,
+    };
+    if let Some(replay) = frame.replay {
+        let progress = vdict! {
+            "ticks" => replay.ticks as i64,
+            "finished" => replay.finished,
+            "divergence" => replay.divergence.map_or(-1, |tick| tick as i64),
+        };
+        dictionary.set("replay", &progress);
     }
+    dictionary
 }

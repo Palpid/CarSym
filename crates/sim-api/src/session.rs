@@ -2,27 +2,61 @@
 //! and scenarios both go through here.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sim_assets::SpawnPoint;
 use sim_core::{
-    Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose, Timestep,
-    WorldConfig, WorldSnapshot,
+    Command, CommandOutcome, EntityId, EntitySnapshot, Event, InputCommand, Pose, SurfaceMesh,
+    Timestep, WorldConfig, WorldSnapshot,
 };
 use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
+use sim_replay::{Player, Recorder, Recording, RecordingLimits, Setup};
 
-use crate::{ApiError, ErrorCode, Limits, SpawnAt, map};
+use crate::map::{self, LoadedMap};
+use crate::{
+    ApiError, ErrorCode, LanePoint, Limits, ObstacleKind, ObstacleView, ReplayState, SpawnAt,
+};
 
-/// The specification of every vehicle of every session. Presentation reads it to
-/// draw a car of the size that is simulated.
+/// The vehicle of a world that names none.
+pub const DEFAULT_VEHICLE: &str = "sedan";
+
+/// The specification of the default vehicle.
 pub fn vehicle_spec() -> VehicleSpec {
     VehicleSpec::default()
+}
+
+/// The specification of a vehicle of the catalog. Presentation reads it to draw
+/// a car of the size that is simulated.
+pub fn vehicle(id: &str) -> Result<VehicleSpec, ApiError> {
+    VehicleSpec::catalog()
+        .into_iter()
+        .find(|(name, _)| *name == id)
+        .map(|(_, spec)| spec)
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("unknown vehicle `{id}`"),
+            )
+            .with_hint("list_vehicles lists them")
+        })
 }
 
 pub(crate) struct Session {
     simulation: Simulation,
     map: Option<LaneGraph>,
+    /// Of the map package, if the map came from one.
+    spawn_points: Vec<SpawnPoint>,
     spec: VehicleSpec,
+    /// Watches the world if it was created with `record`.
+    recorder: Option<Recorder>,
+    /// Drives the world if it is a replay.
+    player: Option<Player>,
+    /// Every fixed box of the world, in the order of collision indices.
+    boxes: Vec<ObstacleView>,
+    /// The road surface of `map`, the same that physics collides with.
+    surface: Option<Arc<SurfaceMesh>>,
     timestep: Timestep,
     /// Every living actor, with the ticks of its inputs not yet applied.
     actors: BTreeMap<EntityId, BTreeSet<u64>>,
@@ -30,6 +64,25 @@ pub(crate) struct Session {
     history: VecDeque<Event>,
     /// Events dropped from the front of `history`.
     dropped: u64,
+}
+
+fn views(kind: ObstacleKind, shapes: Vec<BoxObstacle>, from: usize) -> Vec<ObstacleView> {
+    shapes
+        .into_iter()
+        .zip(from as u32..)
+        .map(|(shape, index)| ObstacleView { index, kind, shape })
+        .collect()
+}
+
+pub(crate) fn recording_limits(limits: &Limits) -> RecordingLimits {
+    RecordingLimits {
+        max_bytes: limits.max_recording_bytes,
+        max_ticks: limits.max_recording_ticks,
+        max_commands: limits.max_recording_commands,
+        max_actors: limits.max_actors_per_session,
+        max_obstacles: limits.max_obstacles,
+        max_actor_ticks: limits.max_recording_actor_ticks,
+    }
 }
 
 pub(crate) struct Advance {
@@ -93,7 +146,8 @@ impl Session {
     pub fn new(
         seed: u64,
         timestep_seconds: Option<f64>,
-        map: Option<LaneGraph>,
+        map: Option<LoadedMap>,
+        spec: VehicleSpec,
         obstacles: Vec<BoxObstacle>,
         limits: &Limits,
     ) -> Result<Self, ApiError> {
@@ -104,12 +158,36 @@ impl Session {
             Some(seconds) => Timestep::from_seconds(seconds)?,
             None => Timestep::default(),
         };
-        let spec = vehicle_spec();
+        // The request's own come first, so that their indices do not depend on
+        // what a map holds.
+        let mut boxes = views(ObstacleKind::Request, obstacles, 0);
+        let (map, spawn_points) = match map {
+            Some(loaded) => {
+                boxes.extend(views(ObstacleKind::Barrier, loaded.barriers, boxes.len()));
+                boxes.extend(views(ObstacleKind::Obstacle, loaded.obstacles, boxes.len()));
+                (Some(loaded.graph), loaded.spawn_points)
+            }
+            None => (None, Vec::new()),
+        };
         let config = WorldConfig { seed, timestep };
+        let surface = map
+            .as_ref()
+            .map(|graph| map::surface(graph, limits))
+            .transpose()?
+            .map(|surface| Arc::new(surface.mesh));
+        let scene = Scene {
+            obstacles: boxes.iter().map(|b| b.shape).collect(),
+            surface: surface.clone(),
+        };
         Ok(Self {
-            simulation: Simulation::new(config, spec, &Scene { obstacles })?,
+            simulation: Simulation::new(config, spec, &scene)?,
             map,
+            spawn_points,
             spec,
+            recorder: None,
+            player: None,
+            boxes,
+            surface,
             timestep,
             actors: BTreeMap::new(),
             history: VecDeque::new(),
@@ -117,8 +195,77 @@ impl Session {
         })
     }
 
+    /// Records the world from now on, which must be its first tick.
+    pub fn record(&mut self, setup: Setup, limits: &Limits) {
+        self.recorder = Some(Recorder::new(setup, recording_limits(limits)));
+    }
+
+    pub fn recording(&self) -> Result<Recording, ApiError> {
+        let recorder = self.recorder.as_ref().ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidArgument, "the world is not recorded")
+                .with_hint("create_world with record set to true")
+        })?;
+        Ok(recorder.finish(&self.snapshot())?)
+    }
+
+    /// Hands a new world over to a recording.
+    pub fn play(&mut self, recording: Recording, limits: &Limits) {
+        let max_actors = limits.max_actors_per_session;
+        self.player = Some(Player::start(recording, &mut self.simulation, max_actors));
+        self.sync_actors();
+    }
+
+    pub fn replay_state(&self) -> Option<ReplayState> {
+        let player = self.player.as_ref()?;
+        Some(ReplayState {
+            ticks: player.recording().ticks,
+            finished: player.finished(&self.simulation),
+            checkpoints_checked: player.checkpoints_checked(),
+            divergence: player.divergence().cloned(),
+        })
+    }
+
+    pub fn player(&mut self) -> Option<(&mut Player, &Simulation)> {
+        self.player
+            .as_mut()
+            .map(|player| (player, &self.simulation))
+    }
+
+    fn sync_actors(&mut self) {
+        self.actors = self
+            .simulation
+            .snapshot()
+            .entities
+            .iter()
+            .map(|entity| (entity.id, BTreeSet::new()))
+            .collect();
+    }
+
+    /// A replay takes its commands from the recording only.
+    fn refuse_replay(&self) -> Result<(), ApiError> {
+        match self.player {
+            Some(_) => Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "the session is a replay: only advance_simulation drives it",
+            )),
+            None => Ok(()),
+        }
+    }
+
     pub fn map(&self) -> Option<&LaneGraph> {
         self.map.as_ref()
+    }
+
+    pub fn surface(&self) -> Option<&SurfaceMesh> {
+        self.surface.as_deref()
+    }
+
+    pub fn boxes(&self) -> &[ObstacleView] {
+        &self.boxes
+    }
+
+    pub fn ground_height(&self) -> f64 {
+        self.simulation.ground_height()
     }
 
     pub fn timestep_seconds(&self) -> f64 {
@@ -134,25 +281,47 @@ impl Session {
     }
 
     pub fn spawn(&mut self, at: &SpawnAt, limits: &Limits) -> Result<(EntityId, Pose), ApiError> {
+        self.refuse_replay()?;
         if self.actors.len() >= limits.max_actors_per_session {
             return Err(ApiError::limit("actors", limits.max_actors_per_session));
         }
-        let rest = self.spec.rest_height();
         let pose = match at {
-            SpawnAt::Pose(p) => Pose {
-                x: p.x,
-                y: p.y,
-                z: p.z.unwrap_or(rest),
-                yaw: p.yaw,
+            SpawnAt::Pose(p) => match p.z {
+                Some(z) => Pose {
+                    x: p.x,
+                    y: p.y,
+                    z,
+                    yaw: p.yaw,
+                },
+                None => self.simulation.resting_pose(p.x, p.y, p.yaw, None),
             },
-            SpawnAt::Lane(point) => Pose {
-                z: rest,
-                ..map::lane_pose(self.map.as_ref(), point)?
-            },
+            SpawnAt::Lane(point) => self.on_lane(point)?,
+            SpawnAt::SpawnPoint(name) => {
+                let point = self
+                    .spawn_points
+                    .iter()
+                    .find(|point| point.name == *name)
+                    .ok_or_else(|| {
+                        ApiError::new(
+                            ErrorCode::InvalidArgument,
+                            format!("the world's map has no spawn point `{name}`"),
+                        )
+                        .with_hint("only map packages have spawn points; see get_map_package")
+                    })?;
+                self.on_lane(&LanePoint {
+                    road: point.road.clone(),
+                    section: point.section,
+                    lane: point.lane,
+                    s: Some(point.s),
+                })?
+            }
         };
         match self.simulation.apply(Command::Spawn { pose })? {
             CommandOutcome::Spawned { actor_id } => {
                 self.actors.insert(actor_id, BTreeSet::new());
+                if let Some(recorder) = &mut self.recorder {
+                    recorder.spawned(actor_id, pose);
+                }
                 Ok((actor_id, pose))
             }
             other => Err(ApiError::new(
@@ -162,13 +331,24 @@ impl Session {
         }
     }
 
+    /// Standing on the road of a lane.
+    fn on_lane(&self, point: &LanePoint) -> Result<Pose, ApiError> {
+        let on = map::lane_pose(self.map.as_ref(), point, &self.spec)?;
+        Ok(self.simulation.resting_pose(on.x, on.y, on.yaw, Some(on.z)))
+    }
+
     pub fn destroy(&mut self, actor_id: EntityId) -> Result<(), ApiError> {
+        self.refuse_replay()?;
         self.simulation.apply(Command::Destroy { actor_id })?;
         self.actors.remove(&actor_id);
+        if let Some(recorder) = &mut self.recorder {
+            recorder.destroyed(actor_id);
+        }
         Ok(())
     }
 
     pub fn control(&mut self, input: InputCommand, limits: &Limits) -> Result<(), ApiError> {
+        self.refuse_replay()?;
         let limit = limits.max_queued_inputs_per_actor;
         let full = self
             .actors
@@ -226,11 +406,23 @@ impl Session {
         let mut completed = 0;
         let mut stopped = None;
         while completed < ticks {
+            if let Some(player) = &mut self.player
+                && player.finished(&self.simulation)
+            {
+                player.conclude(&self.simulation);
+                break;
+            }
             stopped = watch.stop();
             if stopped.is_some() {
                 break;
             }
-            let events = self.simulation.step();
+            let events = match &mut self.player {
+                Some(player) => player.step(&mut self.simulation),
+                None => self.simulation.step(),
+            };
+            if let Some(recorder) = &mut self.recorder {
+                recorder.stepped(&self.simulation.snapshot());
+            }
             let skipped = log.skip.saturating_sub(log.total).min(events.len());
             log.total += events.len();
             let room = limits.max_events_per_response - log.events.len();
@@ -244,6 +436,9 @@ impl Session {
             self.history.drain(..excess);
             self.dropped += excess as u64;
             completed += 1;
+        }
+        if self.player.is_some() {
+            self.sync_actors();
         }
         let now = self.simulation.tick();
         for queued in self.actors.values_mut() {

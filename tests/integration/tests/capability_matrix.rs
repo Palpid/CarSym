@@ -16,6 +16,10 @@ const API_EVENTS: &str = "crates/sim-api/tests/events.rs";
 const CLI: &str = "apps/cli/tests/cli.rs";
 const MCP: &str = "tests/integration/tests/mcp.rs";
 const G03: &str = "tests/integration/tests/equivalence.rs";
+const API_CIRCUIT: &str = "crates/sim-api/tests/circuit.rs";
+const G08: &str = "tests/integration/tests/replay.rs";
+const API_REPLAY: &str = "crates/sim-api/tests/replay.rs";
+const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
 const COMMANDS: &[(&str, &[&str])] = &[
@@ -23,6 +27,13 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("run_diagnostics", &["doctor"]),
     ("validate_map", &["map", "validate"]),
     ("get_map_info", &["map", "info"]),
+    ("list_maps", &["map", "list"]),
+    ("get_map_package", &["map", "info"]),
+    ("validate_map_package", &["map", "validate"]),
+    ("create_map_package", &["map", "pack"]),
+    ("install_map_package", &["map", "install"]),
+    ("list_vehicles", &["vehicle", "list"]),
+    ("replay_recording", &["replay", "run"]),
     ("run_scenario", &["scenario", "run"]),
 ];
 
@@ -30,6 +41,12 @@ type Tests = &'static [(&'static str, &'static str)];
 
 const DRIVE: (&str, &str) = (API_SESSION, "a_vehicle_can_be_spawned_driven_and_observed");
 const AGENT: (&str, &str) = (MCP, "an_agent_can_create_drive_and_observe_a_world");
+const PACKAGES: (&str, &str) = (
+    API_PACKAGES,
+    "a_package_is_created_validated_installed_and_driven_on",
+);
+const AGENT_PACKAGES: (&str, &str) = (MCP, "an_agent_can_package_install_and_drive_a_map");
+const CLI_PACKAGES: (&str, &str) = (CLI, "map_packages_are_managed_from_the_command_line");
 const SAME: (&str, &str) = (G03, "the_same_requests_give_identical_snapshots_everywhere");
 /// Needs Godot, so it runs from `ci/godot-smoke.sh`.
 const GODOT: (&str, &str) = (G03, "the_godot_render_loop_matches_the_api");
@@ -49,6 +66,19 @@ fn tests_of(operation: &str) -> Tests {
             (MCP, "files_outside_the_configured_root_are_refused"),
         ],
         "get_map_info" => &[(API_FILES, "a_map_is_validated_and_described"), AGENT],
+        "list_maps"
+        | "get_map_package"
+        | "validate_map_package"
+        | "create_map_package"
+        | "install_map_package" => &[PACKAGES, CLI_PACKAGES, AGENT_PACKAGES],
+        "list_vehicles" => &[
+            (
+                API_PACKAGES,
+                "vehicles_are_listed_as_placeholders_and_chosen_per_world",
+            ),
+            CLI_PACKAGES,
+            AGENT_PACKAGES,
+        ],
         "create_world" => &[DRIVE, SAME, GODOT],
         "destroy_world" => &[
             (
@@ -72,6 +102,42 @@ fn tests_of(operation: &str) -> Tests {
             ),
             AGENT,
         ],
+        "get_road_surface" => &[
+            (API_FILES, "the_road_surface_of_a_world_is_read_in_pages"),
+            (G03, "a_drive_on_a_map_is_identical_everywhere"),
+        ],
+        "get_obstacles" => &[
+            (
+                API_CIRCUIT,
+                "a_car_leaving_the_high_corner_at_speed_is_stopped_by_the_barrier",
+            ),
+            (G03, "a_drive_on_a_map_is_identical_everywhere"),
+        ],
+        "save_recording" | "open_replay" => &[
+            (
+                API_REPLAY,
+                "a_replay_can_be_stepped_and_watched_but_not_driven",
+            ),
+            (
+                G08,
+                "a_drive_recorded_in_godot_replays_identically_in_cli_and_mcp",
+            ),
+            (
+                G08,
+                "recordings_from_cli_and_mcp_replay_identically_in_godot",
+            ),
+        ],
+        "replay_recording" => &[
+            (
+                API_REPLAY,
+                "a_recorded_drive_replays_to_the_same_state_and_events",
+            ),
+            (API_REPLAY, "hostile_recordings_are_refused"),
+            (
+                G08,
+                "a_recording_replays_identically_through_the_api_cli_and_mcp",
+            ),
+        ],
         "run_scenario" => &[
             (API_FILES, "a_scenario_runs_and_repeats_exactly"),
             (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),
@@ -88,6 +154,13 @@ const GUI: &[(&str, &str)] = &[
     ("control_vehicle", "ControlVehicle"),
     ("advance_simulation", "AdvanceSimulation"),
     ("get_world_snapshot", "GetWorldSnapshot"),
+    ("get_road_surface", "GetRoadSurface"),
+    ("get_obstacles", "GetObstacles"),
+    ("save_recording", "SaveRecording"),
+    ("open_replay", "OpenReplay"),
+    ("list_maps", "ListMaps"),
+    ("list_vehicles", "ListVehicles"),
+    ("install_map_package", "InstallMapPackage"),
 ];
 
 /// Checks [`GUI`] against the code of the bridge. Skipped when it was deleted
@@ -112,7 +185,7 @@ const GAPS: &[(&str, &str, &str)] = &[
     (
         "especificación de vehículo propia",
         "sim_physics::VehicleSpec",
-        "solo se usa la especificación por defecto; la GUI lee sus dimensiones para dibujar, CLI y MCP no las exponen",
+        "solo se puede elegir uno de los vehículos provisionales de `list_vehicles`; no se aceptan especificaciones nuevas",
     ),
     (
         "muestreo de la línea central de un carril",

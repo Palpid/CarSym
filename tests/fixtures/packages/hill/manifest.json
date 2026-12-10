@@ -1,0 +1,12 @@
+{
+  "id": "hill-junction",
+  "version": "1.0.0",
+  "schema_version": 1,
+  "source_commit": "none: original test fixture",
+  "license": "LicenseRef-CarSym-Unreleased",
+  "attribution": "CarSym project",
+  "min_app_version": "0.1.0",
+  "spawn_points": [
+    { "name": "salida", "road": "1", "section": 0, "lane": -1, "s": 5.0 }
+  ]
+}

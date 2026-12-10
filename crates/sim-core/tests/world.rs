@@ -477,3 +477,50 @@ fn timesteps_below_the_minimum_are_rejected() {
     }
     Timestep::from_seconds(sim_core::MIN_TIMESTEP).unwrap();
 }
+
+#[test]
+fn an_orientation_that_disagrees_with_the_heading_is_refused() {
+    let mut world = World::new(WorldConfig::new(1));
+    let pose = Pose {
+        yaw: 1.0,
+        ..Pose::default()
+    };
+    let scaled = Orientation {
+        w: 2.0,
+        ..Orientation::from_yaw(1.0)
+    };
+    for orientation in [
+        Orientation::from_yaw(0.5),
+        Orientation::from_yaw(1.0 + std::f64::consts::PI),
+        scaled,
+    ] {
+        assert_eq!(
+            world.spawn_oriented(pose, orientation),
+            Err(SimError::InvalidPose)
+        );
+    }
+    world
+        .spawn_oriented(pose, Orientation::from_yaw(1.0))
+        .unwrap();
+}
+
+#[test]
+fn the_pitch_of_a_box_raises_its_forward_end_along_its_yaw() {
+    let obstacle = sim_core::BoxObstacle {
+        center: [0.0; 3],
+        half_extents: [1.0; 3],
+        yaw: std::f64::consts::FRAC_PI_2,
+        pitch: 0.3,
+        joined: false,
+    };
+    let q = obstacle.orientation();
+    // The box's own +X in the world.
+    let forward = [
+        1.0 - 2.0 * (q.y * q.y + q.z * q.z),
+        2.0 * (q.x * q.y + q.w * q.z),
+        2.0 * (q.x * q.z - q.w * q.y),
+    ];
+    for (actual, expected) in forward.into_iter().zip([0.0, 0.3_f64.cos(), 0.3_f64.sin()]) {
+        assert!((actual - expected).abs() < 1e-12, "{forward:?}");
+    }
+}

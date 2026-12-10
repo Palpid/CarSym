@@ -20,6 +20,8 @@ pub enum SimError {
     EventQueueFull { limit: usize },
     #[error("spawn height {z} m puts the vehicle into the ground, the lowest is {min_z} m")]
     SpawnBelowGround { z: f64, min_z: f64 },
+    #[error("nothing within {max_drop} m under a wheel supports a vehicle at that pose")]
+    SpawnUnsupported { max_drop: f64 },
     #[error("spawn overlaps {}", describe(.other))]
     SpawnOverlaps { other: CollisionTarget },
     #[error("input queue is full ({limit} entries); step the world before queuing more")]

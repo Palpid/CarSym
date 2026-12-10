@@ -297,9 +297,12 @@ fn a_thin_wall_stops_a_car_at_speed() {
             center: [distance, 0.0, 1.0],
             half_extents: [0.05, 5.0, 1.0],
             yaw: 0.0,
+            pitch: 0.0,
+            joined: false,
         };
         let scene = Scene {
             obstacles: vec![wall],
+            ..Scene::default()
         };
         let mut sim = Simulation::new(WorldConfig::new(1), spec, &scene).unwrap();
         let pose = Pose {

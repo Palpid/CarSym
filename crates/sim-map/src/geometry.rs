@@ -130,6 +130,15 @@ pub(crate) fn active<T>(
     count.checked_sub(1).map(|index| &records[index])
 }
 
+/// The records, ordered by their start, that start inside `(from, to)`. Found
+/// by bisection: looking through all of them for every lane section of a road
+/// would cost the product of both counts.
+pub(crate) fn within<T>(records: &[T], start: impl Fn(&T) -> f64, from: f64, to: f64) -> &[T] {
+    let first = records.partition_point(|r| start(r) <= from);
+    let end = records.partition_point(|r| start(r) < to);
+    &records[first..end.max(first)]
+}
+
 /// Value and derivative at `s`; zero before the first record.
 pub(crate) fn evaluate(records: &[Cubic], s: f64, from_below: bool) -> (f64, f64) {
     active(records, |r| r.s, s, from_below).map_or((0.0, 0.0), |r| {

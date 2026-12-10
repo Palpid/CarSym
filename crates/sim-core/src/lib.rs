@@ -7,8 +7,10 @@ mod command;
 mod dynamics;
 mod error;
 mod event;
+mod obstacle;
 mod rng;
 mod snapshot;
+mod surface;
 mod time;
 mod world;
 
@@ -18,8 +20,10 @@ pub use dynamics::{
 };
 pub use error::SimError;
 pub use event::Event;
+pub use obstacle::BoxObstacle;
 pub use rng::SimRng;
 pub use snapshot::{Control, EntitySnapshot, WorldSnapshot};
+pub use surface::{SurfaceKind, SurfaceMesh, SurfacePatch};
 pub use time::{MIN_TIMESTEP, Timestep};
 pub use world::{
     EntityId, MAX_COORDINATE, MAX_PENDING_EVENTS, MAX_QUEUED_INPUTS, World, WorldConfig,

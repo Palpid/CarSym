@@ -61,3 +61,175 @@ El banco de pruebas no incluye pares que se aproximan a gran velocidad: esos tic
 - Colisiones por encima de 300 m/s de aproximación o con pasos mayores de 1/30 s: sin probar.
 - Las claves repetidas se rechazan en `simctl session`, no en mensajes MCP.
 - `paramPoly3` sigue sin soporte.
+
+# H1: apariciones, instantáneas, cortafuegos y superficie de calzada
+
+Rama `feature/h1-first-simulator`.
+
+## Endurecimiento (H1-1)
+
+| Hallazgo | Corrección | Rojo observado | Commit |
+|---|---|---|---|
+| Altura de aparición sin límite | Apoyo bajo cada rueda, como máximo 1 m sobre el reposo (`invalid_spawn`) | `sim-physics --test spawn`: la aparición lejos de toda superficie se aceptaba | b24c8a7 |
+| La instantánea listaba hasta 4 096 eventos | Mismo máximo que cualquier respuesta, con `events_total` | `sim-api --test events`: 5 eventos con un máximo de 2 | 8aaf41a |
+| Ruedas dentro de una caja baja o de otro coche | La comprobación de solape llega hasta la parte baja de las ruedas | `sim-physics --test spawn`: ambas apariciones se aceptaban | 0434b85 |
+| El cortafuegos miraba solo el nombre del paquete | Exige además el registro de crates.io | `architecture-tests`: sin violaciones para otro origen | 71c85d1 |
+
+## Superficie de calzada (H1-2)
+
+Commits 584f443 (malla), ff13083 (física), f1ec648 (API) y 0f61f07 (sonda).
+
+| Comprobación | Tolerancia u observación | Test |
+|---|---|---|
+| Carriles de conducción sobre la malla, según el muestreo de `sim-map` | 0,012 m | `sim-map --test surface` (rojo: 6 de 6) |
+| Colina, curva con clotoides e intersecciones, siguiendo el eje del carril | Error de altura de 0,008 a 0,017 m; desvío lateral de hasta 0,62 m (giro en intersección); sin colisiones | `sim-physics --test road` |
+| Coche frenado en una pendiente del 8 % | Rapier solo: 1,04 m por minuto; compensación posterior al controlador: 0,31 m; anterior al controlador: menos de 0,01 m | `sim-physics --test road` |
+| Caída de 10 a 400 m sobre la malla | No la atraviesa | `sim-physics --lib` |
+| Paginación, límites y pendientes imposibles | | `sim-api --test maps_files_scenarios` |
+| Misma salida por API, CLI, MCP y Godot en un mapa con pendiente | Idéntica byte a byte | `integration-tests --test equivalence` |
+
+Los tests de `sim-api` e `integration-tests` de esta tarea se escribieron junto con el código: no se observó su rojo antes de implementar.
+
+La causa del deslizamiento: el controlador lee las velocidades antes de aplicar la gravedad, así que el freno responde un paso tarde.
+
+## Sonda local con Town01
+
+Mapa real de CARLA, no incluido en el repositorio. `cargo run --release -p sim-physics --example drive_map -- <Town01.xodr>`.
+
+- 122 carreteras, 12 intersecciones, 124 carriles de conducción.
+- 134 parches, 16 379 vértices, 23 725 triángulos; ninguna intersección sin rellenar.
+- Importación y validación: 15 a 24 ms. Generación de la malla: 5 a 14 ms. Creación del mundo físico: unos 15 ms.
+- 38 199 puntos de carril y rodadas sobre la malla: ninguno sin superficie; diferencia de altura menor de 0,0001 m.
+- 160 uniones entre carriles: salto máximo 0,0004 m.
+- 124 recorridos (72 por intersecciones), 24 362 m: error de altura máximo 0,008 m, desvío lateral máximo 0,69 m, sin colisiones ni fallos.
+- Town01 es plano: las pendientes solo se han probado con los mapas de `tests/fixtures`.
+
+La primera ejecución dio 9 fallos, por un defecto del controlador de la sonda: se atascaba en el punto de unión entre dos carriles, que retrocede una fracción de milímetro. La malla y la física no se cambiaron.
+
+## Rendimiento
+
+| Caso | 1 vehículo | 100 vehículos |
+|---|---|---|
+| Suelo plano (`--example throughput`) | 130 044 ticks/s | 2 532 ticks/s |
+| Town01 (`--example drive_map`) | 81 000 a 91 000 ticks/s | 1 050 a 1 220 ticks/s |
+
+Mapa sintético de 60 km con 4 carriles (240 000 triángulos), por `simctl session`: `validate_map` 31 ms, `create_world` 225 ms, unos 79 MB de memoria residente. Un mapa de 1 000 km se rechaza con `limit_exceeded` en unos 75 ms.
+
+## Pendiente
+
+- Peralte, altura de bordillos, terreno y marcas viales.
+- Intersecciones en pendiente con carriles solapados: sin mapa de prueba que lo mida.
+- Mapas reales con elevación: ninguno probado.
+- El dibujo de la malla en Godot.
+- El primer paso de un mundo tiene la fase amplia de colisiones vacía (anterior a esta tarea).
+
+## Paquetes de mapa (H1-3)
+
+Commits 6d7e8c8 (`sim-assets`) y a4866b8 (API, CLI y MCP).
+
+| Comprobación | Observación | Test |
+|---|---|---|
+| Formato, hashes, límites, rutas, enlaces, ejecutables y archivos desconocidos | Rojo con implementación vacía: 10 de 10 | `sim-assets --test package` |
+| Instalación atómica y directorio de datos | Rojo con implementación vacía: 7 de 7 | `sim-assets --test store` |
+| Operaciones y reglas de `--root` por API, CLI y MCP | El rojo de `sim-api` fue solo de compilación; los tests de CLI y MCP se escribieron después del código | `sim-api --test packages`, `simctl`, `integration-tests --test mcp` |
+| `carsym-circuit`: vuelta completa en ambos sentidos y los 4 giros, con los 3 vehículos | Desvío lateral menor de 1 m, error de altura menor de 0,08 m, sin colisiones | `sim-api --test circuit` |
+| Sonda del circuito (`--example drive_map`) | 4 377 triángulos, 0 puntos sin superficie, 18 recorridos (2 822 m), altura 0,012 m, lateral 0,49 m | |
+
+## Godot (H1-4)
+
+Commit 95942c6. `bash ci/godot-smoke.sh`:
+
+- Del menú a la conducción; la malla dibujada tiene los mismos triángulos que `get_road_surface`.
+- Una vuelta guiada (3 296 fotogramas) sobre la malla dibujada: error de altura 0,008 m, desvío lateral 0,35 m, cota máxima 8,00 m.
+- Cámaras, teclado, mando, fallo y reinicio, vuelta al menú, instalación de un paquete y conducción en él.
+- G03 sobre `carsym-circuit`: instantánea idéntica por API, CLI, MCP, peticiones de Godot y bucle de dibujo.
+
+El puente (`driver.rs`) tuvo un rojo solo de compilación; las escenas y el test de humo se escribieron juntos, sin rojo previo.
+
+Capturas con ventana (menú, exterior e interior), no incluidas en el repositorio. Defectos que se ven:
+
+- El coche son cajas; las ruedas casi no se ven desde atrás.
+- El interior es esquemático: sin puertas ni retrovisores, el capó es una losa roja y la cabecera ocupa buena parte de arriba.
+- Sin marcas viales: los dos sentidos no se distinguen y el aparcamiento azul puede parecer agua.
+- La calzada elevada flota sobre el césped, sin terraplén ni barreras.
+- Las aceras terminan en corte recto en la intersección.
+- Los puntos de salida se muestran por su nombre interno.
+
+No probado: un mando físico, el diálogo de archivos con el ratón, ni que una persona conduzca.
+
+## Distribución Linux sin conexión (H1-5)
+
+```sh
+bash ci/package-linux.sh   # dist/carsym-0.1.0-linux-x86_64.tar.gz y su .sha256
+bash ci/dist-smoke.sh      # extrae el paquete y lo prueba aislado
+```
+
+Para jugar: extraer el paquete y ejecutar `./carsym.x86_64` (instrucciones en su `LEEME.txt`).
+
+El paquete (37 MB, 95 MB extraído) lleva el juego (`carsym.x86_64`, `carsym.pck`, `libgodot_bridge.so`), `simctl`, `sim-mcp-server`, el mapa incluido como paquete, un mapa de ejemplo para instalar, `LEEME.txt`, licencias, SBOM y `SHA256SUMS`. El empaquetado falla si un binario conserva símbolos o depuración, si aparece una ruta de la máquina de compilación o un fichero inesperado, o si una crate no cumple la política de licencias.
+
+| Comprobación | Resultado |
+|---|---|
+| `ci/check.sh` | `PASSED: every check ran`, incluidos el humo de Godot y G01 |
+| Dos empaquetados seguidos | Mismo SHA-256 del `.tar.gz`, tras fijar `uid` y `unique_id` en `main.tscn`; no probado desde una caché de cargo vacía ni en otra máquina |
+| Aislamiento | `bwrap`: sin red (solo `lo`), entorno vacío, HOME y XDG temporales, sin cargo, rustc ni godot en PATH; ocultos el HOME real, el repositorio, `/tmp` y el directorio de compilación |
+| Juego `--headless` | Arranca y sale sin errores; del menú al circuito, conduce (16 m en 3 s), vuelve, instala `hill-junction`, conduce en él y se cierra con el botón Salir |
+| `simctl` y MCP | `doctor` sano; la misma instantánea en `carsym-circuit` por ambos; cada uno instala el mapa de ejemplo en su directorio temporal |
+| Con pantalla (X11, Radeon RX 580) | Capturas del menú y de la conducción revisadas: correctas, con los gráficos esquemáticos ya descritos |
+
+El juego se conduce añadiendo a la copia extraída un `override.cfg` que carga `ci/dist-assets/smoke_dist.gd`, porque la plantilla oficial ignora `--script`. Ese fichero no se distribuye. El diálogo de archivos se sustituye por su señal.
+
+### Requisitos de glibc
+
+| Binario | glibc mínima |
+|---|---|
+| `carsym.x86_64` (plantilla oficial) | 2.28 |
+| `libgodot_bridge.so`, `simctl`, `sim-mcp-server` | 2.35 |
+
+El mínimo del paquete es 2.35 (Ubuntu 22.04, Debian 12). Quedan fuera las distribuciones con 2.34 o anterior.
+
+### Límites de esta evidencia y pendiente
+
+- Es un **entorno limpio, no una máquina limpia**: mismo núcleo y mismas bibliotecas del sistema que la compilación. G07 queda pendiente de una máquina sin herramientas de desarrollo, y no se ha probado ninguna otra distribución.
+- Sin paquete para Windows (pospuesto).
+- Sin firma: las sumas detectan daños, no el origen.
+- Sin probar: mando físico, diálogo de archivos con el ratón, conducción por una persona, Wayland nativo.
+- Como cualquier juego de Godot, un `override.cfg` junto al ejecutable cambia su configuración y puede cargar scripts.
+- Licencia propia sin elegir: el paquete no se puede redistribuir todavía.
+
+## Grabación y reproducción (H1-7, G08)
+
+| Comprobación | Observación | Test |
+|---|---|---|
+| Grabar, reproducir, primera divergencia, reproducción por pasos, archivos hostiles y límites | Rojo solo de compilación (API nueva); 8 de 8 en verde | `sim-api --test replay` |
+| `simctl replay run` | Rojo: subcomando desconocido | `simctl --test cli` |
+| La misma partida grabada por CLI y por MCP | Archivos idénticos byte a byte; reproducción idéntica por API, CLI y MCP | `integration-tests --test replay` |
+| Partida grabada en Godot, reproducida por API, CLI y MCP | Hashes e instantánea final idénticos | `ci/godot-smoke.sh` |
+| Grabaciones de CLI y MCP reproducidas en Godot | Sin divergencia; instantánea idéntica | `ci/godot-smoke.sh` |
+| Guardar con la tecla G y reproducir desde el menú | Rojo: sin menú de grabaciones | `ci/godot-smoke.sh` |
+
+Todo en una misma máquina y compilación (Linux x86_64). No se afirma nada entre plataformas ni entre compilaciones. Un mando físico no se ha probado.
+
+## Hallazgos del Critic (H1-8)
+
+| Hallazgo | Corrección | Rojo observado | Commit |
+|---|---|---|---|
+| `map install` de una tubería se quedaba colgado | Solo archivos normales en todos los modos | Más de 10 s sin responder | 33ca59b |
+| Coste de comprobar carriles y superficie sin acotar | Se carga al presupuesto de trabajo | Mapa con muchas secciones: 5,58 s | 222b12c |
+| `validate_map` aceptaba un mapa sin carreteras | `invalid_map` | Se aceptaba | 222b12c |
+| Ids como `con` o `nul` válidos | Se rechazan los nombres de dispositivo | Se aceptaban | 1f775ee |
+| Temporales `.partial` sin limpiar | Se borran al instalar, pasada una hora | Seguían allí | 1f775ee |
+| Listar mapas los importaba todos | El listado no importa; cada carga valida | Un mapa defectuoso se marcaba al listar | 53a55a2 |
+| Sin barreras: el coche caía de la calzada elevada | Barreras y obstáculos en el paquete, como geometría del núcleo | Rojo solo de compilación | 730e4e5 |
+
+Mapas adversos tras acotar el coste (compilación de lanzamiento): 111 ms, 120 ms y 359 ms (este último rechazado por el límite).
+
+### H1-9: arreglos de la ronda 2
+
+| Hallazgo | Corrección | Rojo observado | Commit |
+|---|---|---|---|
+| Un coche que roza una barrera con 1-6 grados pierde 14-22 m/s y gira hasta 100 grados | Las cajas unidas de una barrera ignoran los contactos sobre las caras de junta (`BoxObstacle::joined`, gancho de contactos de Rapier) | Cadena de tramos de 3 m: pérdida de 9 a 20 m/s en un tick en los 3 vehículos; una caja larga, menos de 0,15 m/s | ver `git log` |
+| Un `destroy` de un actor inexistente descontaba un vivo y eludía el límite de 128 | Las órdenes se validan con ids reales; el reproductor cuenta solo órdenes aceptadas y aplica el límite; tope de vehículo-pasos | La grabación hostil se aceptaba | ver `git log` |
+| `checkpoint_interval` enorme con `checkpoints: []` se aceptaba | El intervalo debe ser el de la compilación | Se aceptaba | ver `git log` |
+
+Prueba de deslizamiento: `sim-physics --test barrier` (sedán, compacto y furgoneta; 1, 2, 4 y 6 grados; 14 y 22 m/s; sin dirección) compara la cadena con una caja larga.

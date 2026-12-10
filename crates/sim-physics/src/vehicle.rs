@@ -34,15 +34,9 @@ pub(crate) fn new_controller(
         friction_slip: spec.tyre_friction,
         max_suspension_force: spec.max_suspension_force,
     };
-    let (front, left) = (spec.wheelbase / 2.0, spec.track / 2.0);
-    for (x, y) in [
-        (front, left),
-        (front, -left),
-        (-front, left),
-        (-front, -left),
-    ] {
+    for mount in mounts(spec) {
         controller.add_wheel(
-            Vector::new(x, y, spec.mount_height),
+            mount,
             -Vector::Z,
             // The controller rolls along `ground normal x axle`: -Y gives +X.
             -Vector::Y,
@@ -52,6 +46,18 @@ pub(crate) fn new_controller(
         );
     }
     controller
+}
+
+/// Where the suspensions are mounted, in the body frame.
+pub(crate) fn mounts(spec: &VehicleSpec) -> [Vector; WHEELS] {
+    let (front, left) = (spec.wheelbase / 2.0, spec.track / 2.0);
+    [
+        (front, left),
+        (front, -left),
+        (-front, left),
+        (-front, -left),
+    ]
+    .map(|(x, y)| Vector::new(x, y, spec.mount_height))
 }
 
 /// Turns pedals, wheel and gear into per-wheel commands. Every positive gear is

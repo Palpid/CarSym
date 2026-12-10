@@ -9,9 +9,12 @@ use serde_json::Value;
 
 use crate::{
     ActorDestroyed, ActorList, ActorRef, ActorSpawned, ActorState, AdvanceSimulation, Advanced,
-    ApiError, Capabilities, ControlQueued, ControlVehicle, CreateWorld, Diagnostics, ErrorCode,
-    EventPage, GetEvents, MapInfo, MapQuery, MapValidation, NoArguments, RunScenario,
-    ScenarioResult, SessionRef, SpawnActor, WorldCreated, WorldDestroyed, WorldState,
+    ApiError, Capabilities, ControlQueued, ControlVehicle, CreateMapPackage, CreateWorld,
+    Diagnostics, ErrorCode, EventPage, GetEvents, GetRoadSurface, MapInfo, MapList, MapPackageInfo,
+    MapQuery, MapValidation, NoArguments, ObstacleList, PackageCreated, PackageFile, PackageId,
+    PackageInstalled, PackageValidation, RecordingSaved, ReplayOpened, ReplayReport, ReplayRequest,
+    RoadSurfacePage, RunScenario, SaveRecording, ScenarioResult, SessionRef, SpawnActor,
+    VehicleList, WorldCreated, WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -118,6 +121,24 @@ operations! {
     GetMapInfo(MapQuery) -> MapInfo, "get_map_info", false,
         "sim_map::LaneGraph",
         "Describe the roads, driving lanes, connections and spawn points of a map.";
+    ListMaps(NoArguments) -> MapList, "list_maps", false,
+        "sim_assets::MapStore::list",
+        "List the included and installed map packages, checking containers and hashes but not their maps.";
+    GetMapPackage(PackageId) -> MapPackageInfo, "get_map_package", false,
+        "sim_assets::MapStore::load",
+        "Describe one map package: manifest, map and spawn points.";
+    ValidateMapPackage(PackageFile) -> PackageValidation, "validate_map_package", false,
+        "sim_assets::Package::read",
+        "Check a map package file without installing it.";
+    CreateMapPackage(CreateMapPackage) -> PackageCreated, "create_map_package", true,
+        "sim_assets::Package::build",
+        "Make a map package file from a directory with a manifest, a map and licences.";
+    InstallMapPackage(PackageFile) -> PackageInstalled, "install_map_package", true,
+        "sim_assets::MapStore::install",
+        "Validate a local map package file and install it for the current user.";
+    ListVehicles(NoArguments) -> VehicleList, "list_vehicles", false,
+        "sim_physics::VehicleSpec::catalog",
+        "List the vehicles that a world can use; their values are placeholders.";
     CreateWorld(CreateWorld) -> WorldCreated, "create_world", true,
         "sim_physics::Simulation::new",
         "Create a session holding one world with an explicit seed.";
@@ -148,6 +169,21 @@ operations! {
     GetWorldSnapshot(SessionRef) -> WorldState, "get_world_snapshot", false,
         "sim_core::World::snapshot",
         "Get the complete observable state of a world.";
+    GetRoadSurface(GetRoadSurface) -> RoadSurfacePage, "get_road_surface", false,
+        "sim_map::LaneGraph::surface",
+        "Page through the road surface triangles that the vehicles of a world drive on.";
+    GetObstacles(SessionRef) -> ObstacleList, "get_obstacles", false,
+        "sim_assets::Package::barriers",
+        "List the fixed boxes of a world: guard rails and obstacles that vehicles collide with.";
+    SaveRecording(SaveRecording) -> RecordingSaved, "save_recording", true,
+        "sim_replay::Recorder",
+        "Save the inputs and state hashes of a world created with record.";
+    ReplayRecording(ReplayRequest) -> ReplayReport, "replay_recording", false,
+        "sim_replay::Player",
+        "Run a recording in a temporary world and report the first divergence from it.";
+    OpenReplay(ReplayRequest) -> ReplayOpened, "open_replay", true,
+        "sim_replay::Player",
+        "Create a session that advance_simulation drives from a recording.";
     RunScenario(RunScenario) -> ScenarioResult, "run_scenario", false,
         "sim_physics::Simulation",
         "Run a declarative scenario in a temporary world and return the outcome.";

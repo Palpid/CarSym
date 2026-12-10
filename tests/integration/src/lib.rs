@@ -48,6 +48,29 @@ pub fn binary(name: &str) -> PathBuf {
     binaries[name].clone()
 }
 
+/// Runs `res://tests/replay.gd` inside Godot with `args` and the extra
+/// environment, and returns what it wrote to the file `output`.
+pub fn godot(output: &Path, args: &[&str], environment: &[(&str, &Path)]) -> String {
+    let _ = std::fs::remove_file(output);
+    let program = std::env::var_os("GODOT").unwrap_or_else(|| "godot".into());
+    let run = Command::new(program)
+        .args(["--headless", "--path"])
+        .arg(workspace().join("apps/godot-project"))
+        .args(["--script", "res://tests/replay.gd", "--"])
+        .args(args)
+        .arg(output)
+        .envs(environment.iter().copied())
+        .output()
+        .expect("godot");
+    let log = [run.stdout, run.stderr].concat();
+    let log = String::from_utf8_lossy(&log);
+    assert!(
+        run.status.success() && !log.contains("SCRIPT ERROR"),
+        "{log}"
+    );
+    std::fs::read_to_string(output).unwrap()
+}
+
 /// Runs `simctl` in the fixtures directory and returns its replies.
 pub fn simctl(args: &[&str], requests: &[Value]) -> Vec<Value> {
     let mut child = Command::new(binary("simctl"))
@@ -80,8 +103,14 @@ pub struct Mcp {
 impl Mcp {
     /// Starts the server with `args` without performing the handshake.
     pub fn start(args: &[&str]) -> Self {
+        Self::start_with(args, &[])
+    }
+
+    /// Like [`Self::start`], with extra environment variables.
+    pub fn start_with(args: &[&str], environment: &[(&str, &Path)]) -> Self {
         let mut child = Command::new(binary("sim-mcp-server"))
             .args(args)
+            .envs(environment.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

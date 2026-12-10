@@ -16,7 +16,7 @@ const EXIT_STATUS: &str = "\
 Every command prints JSON, one reply per line.
 
 Exit status: 0 success, 1 internal or input/output failure, 2 usage or malformed \
-request, 3 invalid value, map or scenario, 4 not found, 5 resource limit, \
+request, 3 invalid value, map, scenario or recording, or a replay that diverges, 4 not found, 5 resource limit, \
 6 access denied.";
 
 #[derive(Parser)]
@@ -37,12 +37,18 @@ enum Command {
     Capabilities,
     /// Check that this installation works, without a display or a GPU.
     Doctor,
-    /// Inspect OpenDRIVE maps.
+    /// Inspect OpenDRIVE maps and manage map packages.
     #[command(subcommand)]
     Map(MapCommand),
+    /// The vehicles a world can use.
+    #[command(subcommand)]
+    Vehicle(VehicleCommand),
     /// Run declarative scenarios.
     #[command(subcommand)]
     Scenario(ScenarioCommand),
+    /// Check recordings of past worlds.
+    #[command(subcommand)]
+    Replay(ReplayCommand),
     /// Read one JSON request per line from standard input, keeping the worlds
     /// until it closes. Each request names its operation in `op`.
     Session,
@@ -50,10 +56,26 @@ enum Command {
 
 #[derive(Subcommand)]
 enum MapCommand {
-    /// Check that a map can be imported.
+    /// List the included and installed map packages.
+    List,
+    /// Check an OpenDRIVE map, or a .carsymmap package.
     Validate { file: String },
-    /// Describe roads, driving lanes and spawn points.
-    Info { file: String },
+    /// Describe a map package by id, or the roads and lanes of an OpenDRIVE file.
+    Info {
+        /// An id has no dot or slash; write ./name for a file without extension.
+        map: String,
+    },
+    /// Make a .carsymmap package from a directory with manifest.json, map.xodr
+    /// and LICENSES.
+    Pack { source: String, output: String },
+    /// Validate a local .carsymmap package and install it for this user.
+    Install { file: String },
+}
+
+#[derive(Subcommand)]
+enum VehicleCommand {
+    /// List the vehicles; their values are placeholders.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -67,6 +89,13 @@ enum ScenarioCommand {
     },
 }
 
+#[derive(Subcommand)]
+enum ReplayCommand {
+    /// Replay a recording file and compare it with what was recorded; exits 3
+    /// if it diverges. Only for the build and platform that made it.
+    Run { file: String },
+}
+
 fn exit_status(code: ErrorCode) -> u8 {
     match code {
         ErrorCode::Internal | ErrorCode::IoError => 1,
@@ -76,14 +105,19 @@ fn exit_status(code: ErrorCode) -> u8 {
         ErrorCode::InvalidArgument
         | ErrorCode::InvalidMap
         | ErrorCode::UnsupportedMap
-        | ErrorCode::UnsupportedElevation
         | ErrorCode::InvalidSpawn
         | ErrorCode::InvalidScenario
+        | ErrorCode::InvalidRecording
+        | ErrorCode::UnsupportedRecording
+        | ErrorCode::RecordingMismatch
+        | ErrorCode::InvalidPackage
+        | ErrorCode::UnsupportedPackage
         | ErrorCode::UnstableTimestep
         | ErrorCode::StaleInput => 3,
         ErrorCode::UnknownSession
         | ErrorCode::UnknownActor
         | ErrorCode::UnknownLane
+        | ErrorCode::UnknownMap
         | ErrorCode::FileNotFound => 4,
         ErrorCode::LimitExceeded | ErrorCode::DeadlineExceeded => 5,
         ErrorCode::PathNotAllowed | ErrorCode::FileAccessDisabled => 6,
@@ -129,10 +163,28 @@ fn run(command: Command) -> io::Result<u8> {
         Command::Session => return session(&mut api),
         Command::Capabilities => ("get_capabilities", json!({})),
         Command::Doctor => ("run_diagnostics", json!({})),
+        Command::Map(MapCommand::List) => ("list_maps", json!({})),
+        Command::Map(MapCommand::Validate { file }) if file.ends_with(".carsymmap") => {
+            ("validate_map_package", json!({"path": file}))
+        }
         Command::Map(MapCommand::Validate { file }) => {
             ("validate_map", json!({"map": {"path": file}}))
         }
-        Command::Map(MapCommand::Info { file }) => ("get_map_info", json!({"map": {"path": file}})),
+        Command::Map(MapCommand::Info { map }) if !map.contains(['.', '/', '\\']) => {
+            ("get_map_package", json!({"id": map}))
+        }
+        Command::Map(MapCommand::Info { map }) => ("get_map_info", json!({"map": {"path": map}})),
+        Command::Map(MapCommand::Pack { source, output }) => (
+            "create_map_package",
+            json!({"source": source, "output": output}),
+        ),
+        Command::Map(MapCommand::Install { file }) => {
+            ("install_map_package", json!({"path": file}))
+        }
+        Command::Vehicle(VehicleCommand::List) => ("list_vehicles", json!({})),
+        Command::Replay(ReplayCommand::Run { file }) => {
+            ("replay_recording", json!({"recording": {"path": file}}))
+        }
         Command::Scenario(ScenarioCommand::Run { file, events_from }) => (
             "run_scenario",
             json!({"scenario": {"path": file}, "events_from": events_from}),
@@ -140,9 +192,14 @@ fn run(command: Command) -> io::Result<u8> {
     };
     let outcome = Request::parse(op, arguments).and_then(|request| api.execute(request));
     let unhealthy = matches!(&outcome, Ok(Response::RunDiagnostics(report)) if !report.healthy);
+    let diverged = matches!(&outcome, Ok(Response::ReplayRecording(report)) if !report.matched);
     let reply = Reply::new(Some(op.to_string()), None, outcome);
     print(&reply)?;
-    Ok(if unhealthy { 1 } else { status_of(&reply) })
+    Ok(match (unhealthy, diverged) {
+        (true, _) => 1,
+        (_, true) => 3,
+        _ => status_of(&reply),
+    })
 }
 
 /// Answers requests until standard input closes. The exit status is that of

@@ -173,7 +173,142 @@ fn the_command_line_reads_files_outside_the_working_directory() {
 }
 
 #[test]
-fn an_endless_file_is_refused() {
-    let (code, reply) = one(&["map", "validate", "/dev/zero"]);
+fn a_device_and_an_oversized_file_are_refused() {
+    // Endless: nothing but a regular file is opened.
+    #[cfg(unix)]
+    {
+        let (code, reply) = one(&["map", "validate", "/dev/zero"]);
+        assert_eq!(code, 6, "{reply}");
+    }
+    let big = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("oversized.xodr");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(1 << 30)
+        .unwrap();
+    let (code, reply) = one(&["map", "validate", big.to_str().unwrap()]);
     assert_eq!(code, 5, "{reply}");
+    std::fs::remove_file(big).unwrap();
+}
+
+#[test]
+fn map_packages_are_managed_from_the_command_line() {
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-packages");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_simctl"))
+            .args(args)
+            .current_dir(&scratch)
+            .env("CARSYM_DATA_DIR", scratch.join("data"))
+            .output()
+            .unwrap();
+        let reply = replies(&output).remove(0);
+        (output.status.code().unwrap(), reply)
+    };
+    let source = fixtures().join("packages/hill");
+    let (code, reply) = run(&["map", "pack", source.to_str().unwrap(), "hill.carsymmap"]);
+    assert_eq!(code, 0, "{reply}");
+
+    let (code, reply) = run(&["map", "validate", "hill.carsymmap"]);
+    assert_eq!((code, &reply["op"]), (0, &json!("validate_map_package")));
+
+    let (code, reply) = run(&["map", "install", "hill.carsymmap"]);
+    assert_eq!((code, &reply["result"]["id"]), (0, &json!("hill-junction")));
+
+    let (code, reply) = run(&["map", "list"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["maps"][1]["id"], "hill-junction");
+
+    let (code, reply) = run(&["map", "info", "hill-junction"]);
+    assert_eq!((code, &reply["op"]), (0, &json!("get_map_package")));
+    assert_eq!(reply["result"]["spawn_points"][0]["name"], "salida");
+
+    let (code, reply) = run(&["vehicle", "list"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["vehicles"][0]["id"], "sedan");
+
+    let (code, reply) = run(&["map", "info", "nothing"]);
+    assert_eq!((code, &reply["error"]["code"]), (4, &json!("unknown_map")));
+
+    std::fs::write(scratch.join("junk.carsymmap"), b"junk").unwrap();
+    let (code, reply) = run(&["map", "install", "junk.carsymmap"]);
+    assert_eq!(
+        (code, &reply["error"]["code"]),
+        (3, &json!("invalid_package"))
+    );
+}
+
+/// Reading a pipe would block for ever, so only regular files are read.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_is_refused_instead_of_waited_for() {
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fifo");
+    std::fs::create_dir_all(&directory).unwrap();
+    let pipe = directory.join("pipe.carsymmap");
+    let _ = std::fs::remove_file(&pipe);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    for command in [["map", "install"], ["map", "validate"], ["scenario", "run"]] {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_simctl"))
+            .args(command)
+            .arg(&pipe)
+            .env("CARSYM_DATA_DIR", directory.join("data"))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > std::time::Duration::from_secs(10) {
+                child.kill().unwrap();
+                panic!("{command:?} hangs on a pipe");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().unwrap();
+        let reply = String::from_utf8(output.stdout).unwrap();
+        assert!(reply.contains("path_not_allowed"), "{command:?}: {reply}");
+        assert_eq!(output.status.code(), Some(6), "{command:?}");
+    }
+}
+
+#[test]
+fn a_recording_is_saved_by_a_session_and_checked_by_replay_run() {
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-replay");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("drive.carsymrec");
+    let session = [
+        json!({"op": "create_world", "seed": 4, "record": true,
+               "map": {"package": "carsym-circuit"}}),
+        json!({"op": "spawn_actor", "session_id": "s-1", "at": {"spawn_point": "salida"}}),
+        json!({"op": "control_vehicle", "session_id": "s-1", "actor_id": 1, "throttle": 0.6}),
+        json!({"op": "advance_simulation", "session_id": "s-1", "ticks": 150}),
+        json!({"op": "save_recording", "session_id": "s-1", "path": file}),
+    ];
+    let lines: String = session.iter().map(|line| format!("{line}\n")).collect();
+    assert!(simctl(&["session"], &lines).status.success());
+
+    let path = file.to_str().unwrap();
+    let (code, reply) = one(&["replay", "run", path]);
+    assert_eq!(code, 0, "{reply}");
+    assert_eq!(reply["result"]["matched"], true);
+    assert_eq!(reply["result"]["completed_ticks"], 150);
+
+    // A divergence is a reply, and a failing exit status.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let changed = text.replacen("\"throttle\":0.6", "\"throttle\":0.61", 1);
+    assert_ne!(changed, text);
+    std::fs::write(&file, changed).unwrap();
+    let (code, reply) = one(&["replay", "run", path]);
+    assert_eq!((code, &reply["ok"]), (3, &json!(true)), "{reply}");
+    assert_eq!(reply["result"]["matched"], false);
+    assert_eq!(reply["result"]["divergence"]["tick"], 60);
+
+    std::fs::write(&file, "{}").unwrap();
+    let (code, reply) = one(&["replay", "run", path]);
+    assert_eq!(code, 3);
+    assert_eq!(reply["error"]["code"], "invalid_recording");
 }

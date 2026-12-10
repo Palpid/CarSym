@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
-use sim_core::Pose;
+use sim_core::{MAX_COORDINATE, Pose};
 
 use crate::check;
 use crate::geometry::{active, evaluate};
@@ -88,6 +88,10 @@ impl LaneGraph {
         Ok(Self { map, nodes })
     }
 
+    pub(crate) fn parsed(&self) -> &ParsedMap {
+        &self.map
+    }
+
     pub fn header(&self) -> &Header {
         &self.map.header
     }
@@ -125,8 +129,8 @@ impl LaneGraph {
         self.node(id).map(|n| n.predecessors.as_slice())
     }
 
-    /// Checks that every drivable lane can be sampled along its whole length,
-    /// which importing does not.
+    /// Checks that the map is usable: it has a road, and every drivable lane can
+    /// be sampled along its whole length, which importing does not.
     pub fn validate(&self) -> Result<(), MapError> {
         check::lanes(&self.map)
     }
@@ -196,6 +200,44 @@ impl LaneGraph {
             return Err(invalid("position is not finite"));
         }
         Ok(LaneSample { s, pose, width })
+    }
+
+    /// The point `t` metres left of the reference line of `road` at `s`, on the
+    /// road's height, heading along the reference line.
+    pub fn road_point(&self, road: &str, s: f64, t: f64) -> Result<Pose, MapError> {
+        let invalid = |reason: &str| MapError::Invalid {
+            context: format!("road {road} at s = {s}"),
+            reason: reason.to_string(),
+        };
+        let data = self
+            .map
+            .roads
+            .get(road)
+            .ok_or_else(|| invalid("there is no such road"))?;
+        let length = data.road.length;
+        if !(s >= -S_SLACK && s <= length + S_SLACK && t.is_finite()) {
+            return Err(invalid("outside the road"));
+        }
+        let s = s.clamp(0.0, length);
+        let from_below = s >= length;
+        let piece = active(&data.geometry, |g| g.s, s, from_below)
+            .or(data.geometry.first())
+            .ok_or_else(|| invalid("no reference line"))?;
+        let reference = piece.at(s - piece.s);
+        let (sin, cos) = reference.heading.sin_cos();
+        let pose = Pose {
+            x: reference.x - t * sin,
+            y: reference.y + t * cos,
+            z: evaluate(&data.elevation, s, from_below).0,
+            yaw: normalize(reference.heading),
+        };
+        if ![pose.x, pose.y, pose.z, pose.yaw]
+            .iter()
+            .all(|v| v.abs() <= MAX_COORDINATE)
+        {
+            return Err(invalid("position is out of range"));
+        }
+        Ok(pose)
     }
 
     /// Samples the lane in driving order, every `spacing` metres of road `s`

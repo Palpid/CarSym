@@ -14,6 +14,7 @@ mod graph;
 mod model;
 mod parse;
 mod prescan;
+mod surface;
 mod topology;
 
 pub use error::MapError;
@@ -22,6 +23,7 @@ pub use model::{
     Connection, ContactPoint, DrivingDirection, GeoOffset, Header, Junction, Lane, LaneId,
     LaneSample, LaneType, Road, TrafficRule,
 };
+pub use surface::{RoadSurface, SurfaceLimits};
 
 /// Bounds on what an untrusted map may make the importer allocate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

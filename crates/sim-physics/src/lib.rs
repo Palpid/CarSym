@@ -12,6 +12,7 @@ mod spec;
 mod vehicle;
 
 pub use error::PhysicsError;
-pub use scene::{BoxObstacle, Scene};
+pub use scene::Scene;
+pub use sim_core::BoxObstacle;
 pub use simulation::Simulation;
 pub use spec::{DriveLayout, GRAVITY, VehicleSpec};

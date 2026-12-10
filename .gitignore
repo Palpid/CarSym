@@ -1,4 +1,5 @@
 .atl/
 /target/
+/dist/
 /apps/godot-project/.godot/
 /apps/godot-project/bin/
