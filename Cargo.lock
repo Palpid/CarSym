@@ -2428,6 +2428,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "osm2xodr"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "serde_json",
+ "sim-assets",
+ "sim-map",
+ "sim-traffic",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "p2p-demo"
 version = "0.1.0"
 dependencies = [

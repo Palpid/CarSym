@@ -12,6 +12,7 @@ members = [
     "crates/sim-traffic",
     "apps/cli",
     "apps/mcp-server",
+    "apps/osm2xodr",
     "apps/p2p-demo",
     "tests/architecture",
     "tests/integration",

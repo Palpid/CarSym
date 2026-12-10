@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written 2x2 block test fixture for osm2xodr. Original work, MIT licence; not derived from OpenStreetMap data. -->
+<osm version="0.6" generator="hand-written">
+  <node id="11" lat="41.39080" lon="2.16380"/>
+  <node id="12" lat="41.39080" lon="2.16500"/>
+  <node id="13" lat="41.39080" lon="2.16620"/>
+  <node id="21" lat="41.39170" lon="2.16380"/>
+  <node id="22" lat="41.39170" lon="2.16500"/>
+  <node id="23" lat="41.39170" lon="2.16620"/>
+  <node id="31" lat="41.39260" lon="2.16380"/>
+  <node id="32" lat="41.39260" lon="2.16500"/>
+  <node id="33" lat="41.39260" lon="2.16620"/>
+  <node id="100" lat="41.39083" lon="2.16440"/>
+  <node id="41" lat="41.3926" lon="2.1675"/>
+  <node id="51" lat="41.3917" lon="2.1630"/>
+  <way id="100"><nd ref="11"/><nd ref="100"/><nd ref="12"/><nd ref="13"/><tag k="highway" v="residential"/><tag k="name" v="Carrer A"/></way>
+  <way id="101"><nd ref="21"/><nd ref="22"/><nd ref="23"/><tag k="highway" v="residential"/><tag k="oneway" v="yes"/><tag k="name" v="Carrer B"/></way>
+  <way id="102"><nd ref="31"/><nd ref="32"/><nd ref="33"/><nd ref="41"/><tag k="highway" v="tertiary"/><tag k="name" v="Carrer C &amp; D"/></way>
+  <way id="103"><nd ref="11"/><nd ref="21"/><nd ref="31"/><tag k="highway" v="secondary"/><tag k="lanes" v="4"/><tag k="name" v="Avinguda 1"/></way>
+  <way id="104"><nd ref="12"/><nd ref="22"/><nd ref="32"/><tag k="highway" v="residential"/><tag k="oneway" v="-1"/><tag k="name" v="Carrer R"/></way>
+  <way id="105"><nd ref="13"/><nd ref="23"/><nd ref="33"/><tag k="highway" v="primary"/></way>
+  <way id="106"><nd ref="11"/><nd ref="22"/><tag k="highway" v="footway"/></way>
+  <way id="107"><nd ref="21"/><nd ref="51"/><tag k="highway" v="service"/><tag k="service" v="driveway"/></way>
+  <way id="108"><nd ref="11"/><nd ref="31"/><tag k="building" v="yes"/></way>
+</osm>
