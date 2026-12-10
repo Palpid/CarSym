@@ -6,10 +6,12 @@ members = [
     "crates/sim-assets",
     "crates/sim-core",
     "crates/sim-map",
+    "crates/sim-net",
     "crates/sim-physics",
     "crates/sim-replay",
     "apps/cli",
     "apps/mcp-server",
+    "apps/p2p-demo",
     "tests/architecture",
     "tests/integration",
 ]
@@ -38,6 +40,7 @@ sim-api = { path = "crates/sim-api" }
 sim-assets = { path = "crates/sim-assets" }
 sim-core = { path = "crates/sim-core" }
 sim-map = { path = "crates/sim-map" }
+sim-net = { path = "crates/sim-net" }
 sim-physics = { path = "crates/sim-physics" }
 sim-replay = { path = "crates/sim-replay" }
 thiserror = "2.0.21"

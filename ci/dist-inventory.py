@@ -27,6 +27,9 @@ BINARIES = {
 }
 # In order of preference when an expression offers a choice.
 PERMISSIVE = ["Apache-2.0", "MIT", "Zlib", "Unlicense", "Unicode-3.0"]
+# The network prototype is not part of the game package. Its crates and the
+# ones it pulls in (QUIC, TLS, iroh) must not show up in what is shipped.
+NETWORK_PACKAGES = {"sim-net", "p2p-demo", "iroh", "iroh-relay", "noq", "noq-proto", "rustls"}
 # File-level copyleft, accepted for the crates of godot-rust only.
 WEAK_COPYLEFT = "MPL-2.0"
 PROJECT_LICENCE = "LicenseRef-CarSym-Unreleased"
@@ -122,6 +125,9 @@ def main():
         binary: tree("normal,no-proc-macro", [package]) for binary, package in BINARIES.items()
     }
     everything = tree("normal,build", BINARIES.values())
+    networked = sorted(name for name, _ in everything if name in NETWORK_PACKAGES)
+    if networked:
+        sys.exit(f"network crates reached a shipped binary: {', '.join(networked)}")
 
     licences = arguments.output / "licenses"
     common = licences / "common"

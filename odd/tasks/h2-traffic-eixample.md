@@ -1,0 +1,41 @@
+# H2 — Tráfico simulado del Eixample (plan)
+
+Rama prevista: `feature/h2-traffic-eixample` (desde `develop`, tras integrar el prototipo P2P).
+Decisiones previas: `h2-traffic-p2p-decisions.md`. Prototipo P2P: `h2-p2p-prototype.md`.
+
+## Objetivo
+
+Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y coches que reaccionan, sobre unas 4x4 manzanas del Eixample, con demanda por franja horaria basada en datos reales o estimados y documentados.
+
+## Restricciones
+
+- El núcleo es la autoridad; SUMO solo como herramienta previa (offline), nunca en ejecución.
+- Reproducible: mismo mapa + semilla + versión = mismo resultado. Una grabación debe poder repetirse (G08).
+- Licencias de datos leídas y registradas ANTES de incluirlos en el repositorio o en un paquete.
+- Sin red en el juego empaquetado.
+
+## Tareas
+
+- [ ] H2-1 Licencias: leer OSM (ODbL), OMC/IMD y Open Data BCN; registrar qué se puede usar y distribuir (`docs/DATA_LICENSES.md`).
+- [ ] H2-2 Modelo de tráfico en el núcleo: carriles, seguimiento (IDM), cambio de carril simple, prioridad en cruces. Tests deterministas.
+- [ ] H2-3 Semáforos: fases, ciclos, estados por cruce, coches que respetan rojo/ámbar. API + CLI + MCP.
+- [ ] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
+- [ ] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
+- [ ] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
+- [ ] H2-7 Godot: dibujar tráfico y semáforos (solo presentación).
+- [ ] H2-8 Informe: qué es real, qué es estimado, rendimiento, límites.
+
+## Criterios de aceptación
+
+- 4x4 manzanas con al menos 200 coches a tiempo real en esta máquina, medido.
+- Dos ejecuciones con la misma semilla producen el mismo estado.
+- Los coches paran en rojo y no se atraviesan en cruces; test automático.
+- Cada dato externo tiene fuente y licencia documentadas.
+
+## Pendiente fuera de H2
+
+Tráfico repartido entre equipos P2P (quién simula qué), prueba P2P entre dos máquinas reales, remoto git, licencia del proyecto.
+
+## Siguiente paso
+
+Integrar el prototipo P2P en `develop` y empezar por H2-1.

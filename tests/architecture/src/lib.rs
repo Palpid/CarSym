@@ -45,6 +45,12 @@ pub const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-ind
 /// Workspace members allowed to depend on presentation technology.
 pub const PRESENTATION_CRATES: &[&str] = &["godot-bridge"];
 
+/// Workspace members that may use the network. They are outside the core: no
+/// core crate may reach them, and the external packages they pull in (for
+/// example `iroh`) are not in [`ALLOWED_EXTERNAL`]. What they must satisfy
+/// instead is [`network_violations`]: everything external comes from crates.io.
+pub const NETWORK_CRATES: &[&str] = &["sim-net", "p2p-demo"];
+
 /// A resolved dependency graph, keyed by package id.
 #[derive(Debug, Default)]
 pub struct DepGraph {
@@ -95,6 +101,133 @@ pub fn violations(graph: &DepGraph) -> Vec<Violation> {
     found
 }
 
+/// What the network crates reach that is not an external package from
+/// crates.io, or is a presentation crate: a path, git or substitute registry
+/// package could put anything under a familiar name. `path` goes from the
+/// network crate to the offender.
+pub fn network_violations(graph: &DepGraph) -> Vec<Violation> {
+    let mut found = Vec::new();
+    for (root, root_name) in graph
+        .members
+        .iter()
+        .map(|id| (id.as_str(), graph.names[id].as_str()))
+        .filter(|(_, name)| NETWORK_CRATES.contains(name))
+    {
+        let mut seen = BTreeSet::from([root]);
+        let mut queue = VecDeque::from([(root, vec![root_name.to_string()])]);
+        while let Some((id, path)) = queue.pop_front() {
+            for dep in graph.deps.get(id).into_iter().flatten() {
+                if !seen.insert(dep.as_str()) {
+                    continue;
+                }
+                let name = &graph.names[dep];
+                let mut next = path.clone();
+                next.push(name.clone());
+                let member = graph.members.iter().any(|m| m == dep);
+                let acceptable = if member {
+                    !PRESENTATION_CRATES.contains(&name.as_str())
+                } else {
+                    graph.sources.get(dep).is_some_and(|s| s == CRATES_IO)
+                };
+                if acceptable {
+                    queue.push_back((dep, next));
+                } else {
+                    found.push(Violation { path: next });
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The dependencies of one workspace member as Cargo would build it alone, with
+/// all of its features, all target platforms and normal, build and dev
+/// dependencies.
+///
+/// This is deliberately not [`workspace_graph`]: the metadata of a workspace
+/// unifies the features that every member asks for, so a network crate that
+/// enables `tokio/net` or `digest/rand_core` would show those packages under
+/// crates that never asked for them. `cargo tree -p` resolves one member at a
+/// time, which is what a core crate really links.
+pub fn member_graph(member: &str) -> Result<DepGraph, String> {
+    let workspace = workspace_graph().map_err(|e| e.to_string())?;
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let output =
+        std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["tree", "--manifest-path", manifest, "-p", member])
+            .args([
+                "--all-features",
+                "-e",
+                "normal,build,dev",
+                "--target",
+                "all",
+            ])
+            .args(["--prefix", "depth", "--format", "{p}"])
+            .output()
+            .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let member_names: BTreeSet<&str> = workspace
+        .members
+        .iter()
+        .map(|id| workspace.names[id].as_str())
+        .collect();
+    Ok(parse_tree(
+        &String::from_utf8_lossy(&output.stdout),
+        &member_names,
+    ))
+}
+
+/// Parses `cargo tree --prefix depth --format {p}`. A package is identified by
+/// its whole line, so two versions of a crate stay apart. Its source is crates.io
+/// when Cargo prints nothing after the version, and what Cargo prints
+/// otherwise (a path, a git URL or another registry).
+pub fn parse_tree(text: &str, member_names: &BTreeSet<&str>) -> DepGraph {
+    let mut graph = DepGraph::default();
+    let mut stack: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        let Ok(depth) = line[..digits].parse::<usize>() else {
+            continue;
+        };
+        let mut rest = line[digits..].trim_end();
+        for marker in [" (*)", " (proc-macro)", " (*)"] {
+            rest = rest.strip_suffix(marker).unwrap_or(rest);
+        }
+        let Some((name, after)) = rest.split_once(' ') else {
+            continue;
+        };
+        let source = after
+            .split_once(' ')
+            .map(|(_, source)| source.trim().to_string());
+        let id = rest.to_string();
+        let is_member =
+            member_names.contains(name) && source.as_deref().is_some_and(|s| s.starts_with("(/"));
+        graph.names.insert(id.clone(), name.to_string());
+        match source {
+            Some(source) => graph.sources.insert(id.clone(), source),
+            None => graph.sources.insert(id.clone(), CRATES_IO.to_string()),
+        };
+        if is_member && !graph.members.contains(&id) {
+            graph.members.push(id.clone());
+        }
+        stack.truncate(depth);
+        if let Some(parent) = stack.last() {
+            let deps = graph.deps.entry(parent.clone()).or_default();
+            if !deps.contains(&id) {
+                deps.push(id.clone());
+            }
+        }
+        stack.push(id);
+    }
+    // Members are not external: they have no source in the sense of the firewall.
+    for member in &graph.members {
+        graph.sources.remove(member);
+    }
+    graph
+}
+
 /// The graph of this workspace, covering all features, all target platforms and
 /// normal, build and dev dependencies alike.
 pub fn workspace_graph() -> Result<DepGraph, cargo_metadata::Error> {
@@ -137,14 +270,14 @@ fn core_members(graph: &DepGraph) -> impl Iterator<Item = (&str, &str)> {
         .members
         .iter()
         .map(|id| (id.as_str(), graph.names[id].as_str()))
-        .filter(|(_, name)| !PRESENTATION_CRATES.contains(name))
+        .filter(|(_, name)| !PRESENTATION_CRATES.contains(name) && !NETWORK_CRATES.contains(name))
 }
 
 /// A workspace member that is not presentation, or an allowed external package
 /// taken from crates.io and not from a substitute of the same name.
 fn is_allowed(graph: &DepGraph, id: &str, name: &str) -> bool {
     if graph.members.iter().any(|member| member == id) {
-        !PRESENTATION_CRATES.contains(&name)
+        !PRESENTATION_CRATES.contains(&name) && !NETWORK_CRATES.contains(&name)
     } else {
         ALLOWED_EXTERNAL.contains(&name)
             && graph

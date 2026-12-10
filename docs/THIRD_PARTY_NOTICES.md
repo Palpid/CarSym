@@ -47,6 +47,36 @@ Estado el 2026-12-08 (versión 0.1.0): 125 crates de terceros, 8 de ellas bajo M
 - La lista de componentes de Godot se obtiene del editor de la misma versión (4.7.2, compilación de Arch Linux), porque la plantilla oficial no ejecuta scripts externos.
 - Esta es una comprobación automática de identificadores SPDX, no una revisión legal.
 
+## Prototipo P2P (fuera del paquete)
+
+`sim-net` y `p2p-demo` no forman parte de ningún binario empaquetado (ver `docs/P2P_PROTOTYPE.md`) y sus dependencias no entran en el inventario de arriba. Si algún día entraran, el empaquetado fallaría hasta que se amplíe a propósito la política de licencias, como se explica abajo. Versiones de `Cargo.lock` del 2026-12-10:
+
+| Crate | Versión | Licencia (SPDX) | Usado por | Repositorio |
+|---|---|---|---|---|
+| iroh | 1.6.0 | MIT OR Apache-2.0 | sim-net | https://github.com/n0-computer/iroh |
+| iroh-tickets | 1.0.0 | MIT OR Apache-2.0 | sim-net | https://github.com/n0-computer/iroh-tickets |
+| bytes | 1 | MIT | sim-net | https://github.com/tokio-rs/bytes |
+
+Árbol completo: 181 crates de terceros que solo enlaza el prototipo (los demás son los del producto). Resumen por licencia de esas 181:
+
+| Licencia (SPDX) | Crates | Ejemplos |
+|---|---|---|
+| MIT OR Apache-2.0 (y las variantes `Apache-2.0 OR MIT` y `MIT/Apache-2.0`) | 99 | aead, aes, base64, rustls-pki-types |
+| MIT | 40 | data-encoding, cordyceps, convert_case |
+| Unicode-3.0 | 18 | icu_* |
+| Apache-2.0 | 2 | backon, sync_wrapper |
+| **BSD-3-Clause** | 4 | curve25519-dalek, ed25519-dalek, sha1_smol, subtle |
+| **ISC** | 2 | rustls-webpki, untrusted |
+| **Apache-2.0 AND ISC** | 1 | ring 0.17.14 |
+| **BSD-2-Clause** | 1 | spez |
+| **CDLA-Permissive-2.0** | 1 | webpki-roots (datos de las CA de Mozilla) |
+| Opciones que incluyen una permisiva (`Apache-2.0 OR ISC OR MIT`, `BSD-3-Clause OR MIT OR Apache-2.0`, `CC0-1.0 OR Apache-2.0`, `Apache-2.0 OR BSL-1.0`, …) y `Zlib` | 13 | rustls, num_enum, blake3, ryu, zerocopy, slotmap |
+
+- **Ninguna crate tiene licencia ausente ni copyleft** (no hay GPL, LGPL ni MPL en el árbol de red). Todo es permisivo.
+- **Fuera de la política actual de `ci/dist-inventory.py`** (`Apache-2.0`, `MIT`, `Zlib`, `Unlicense`, `Unicode-3.0`): `BSD-3-Clause`, `BSD-2-Clause`, `ISC`, `Apache-2.0 AND ISC` (ring) y `CDLA-Permissive-2.0`. Son permisivas pero exigen conservar el aviso; antes de llevar la red al paquete hay que aceptarlas por escrito, ampliar la política y comprobar que cada crate publica su texto (no se ha hecho: las licencias se leyeron de `cargo metadata`, no se revisaron los ficheros).
+- `ring` combina `Apache-2.0 AND ISC` y su fichero de licencia cita además código derivado de BoringSSL/OpenSSL; no se ha revisado a fondo.
+- Es una comprobación automática de identificadores SPDX, no una revisión legal.
+
 ## Pendiente de decisión del propietario
 
 La licencia del código y del contenido propios. Hasta entonces el paquete declara `LicenseRef-CarSym-Unreleased` y que no se concede licencia para redistribuirlo, como ya hacía el mapa incluido.
