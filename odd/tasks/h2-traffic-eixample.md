@@ -17,7 +17,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 ## Tareas
 
 - [x] H2-1 Licencias: leer OSM (ODbL), OMC/IMD y Open Data BCN; registrar qué se puede usar y distribuir (`docs/DATA_LICENSES.md`).
-- [ ] H2-2 Modelo de tráfico en el núcleo: carriles, seguimiento (IDM), cambio de carril simple, prioridad en cruces. Tests deterministas.
+- [x] H2-2 Modelo de tráfico en el núcleo: carriles, seguimiento (IDM), cambio de carril simple, prioridad en cruces. Tests deterministas.
 - [ ] H2-3 Semáforos: fases, ciclos, estados por cruce, coches que respetan rojo/ámbar. API + CLI + MCP.
 - [ ] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
 - [ ] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
@@ -44,3 +44,4 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 
 - H2-1: docs/DATA_LICENSES.md (d30e7b8). Sin aforos horarios ni ciclos semafóricos publicados: serán sintéticos y marcados como tal. No usar datos OMC (licencia sin verificar).
 - Licencia del proyecto: MIT (409870d); ci/check.sh pasó.
+- H2-2: crates/sim-traffic (6341903, 72da95f). ci/check.sh pasó (Builder) y tests de sim-traffic repetidos por mí. 200 coches a 138.205 ticks/s en release (~2300x tiempo real). Límite: el tráfico no es cuerpo físico, el coche del jugador lo atraviesa.
