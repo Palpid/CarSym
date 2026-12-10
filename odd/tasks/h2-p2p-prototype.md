@@ -29,3 +29,12 @@ Directivas D01–D12 y `AGENTS.md`. El núcleo (`sim-core`, `sim-physics`, `sim-
 
 - Prueba con dos máquinas reales y con routers de por medio.
 - Trampas y confianza entre desconocidos.
+
+## Evidence (P2P-1..P2P-5)
+
+- Commits: 5116c56, 5471266, 0899418, c296406, ab7bea2 on feature/h2-p2p-prototype.
+- Parent verification: bash ci/check.sh -> PASSED: every check ran (fmt, clippy, tests, network isolation, G01).
+- Measurements (localhost, simulated impairment): app RTT ~2.5 ms; ~3.9 KB/s per peer at 20 Hz; contact-tick gap 1/7/13/16 ticks at 0/100/200/200+jitter+5% loss; replica error after impact 0.06/0.48/0.90 m; coordinator failover after 1.5 s silence.
+- Limits: only 2 nodes at runtime; no reconnect after failover; no NAT/relay/real-network test; no cheat prevention; replica cannot be kinematic (sim-physics lacks set-velocity).
+- Route: delegated direct (writer). Native review: not run.
+- Next: real two-machine test over NAT; collision-consistency decision; then H2 traffic.
