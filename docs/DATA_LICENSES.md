@@ -1,0 +1,67 @@
+# Licencias de datos externos (H2: tráfico del Eixample)
+
+> Nota: esto es un análisis técnico de las fuentes primarias, **no es asesoramiento legal**. Verificado el 2026-12-10. Lo no comprobado se marca como **NO VERIFICADO**.
+
+## Resumen
+
+| Fuente | Licencia | Atribución | Redistribuir en repo/paquete | Share-alike |
+|---|---|---|---|---|
+| OpenStreetMap | ODbL 1.0 | "© OpenStreetMap contributors" + enlace a la licencia | Sí, con condiciones | Sí, para bases de datos derivadas |
+| Open Data BCN (datasets citados) | CC BY 4.0 | "Source of the data: Barcelona City Council" | Sí, indicando cambios | No |
+| OMC / IMD (Generalitat) | NO VERIFICADO | NO VERIFICADO | NO VERIFICADO | NO VERIFICADO |
+
+## 1. OpenStreetMap (ODbL 1.0)
+
+Fuentes: <https://www.openstreetmap.org/copyright>, <https://opendatacommons.org/licenses/odbl/1-0/>, <https://osmfoundation.org/wiki/Licence/Attribution_Guidelines>, <https://osmfoundation.org/wiki/Licence/Community_Guidelines>.
+
+- **Atribución.** Hay que acreditar a "OpenStreetMap" y dejar claro que los datos están bajo la ODbL (enlazar a la licencia o incluir su texto). Formas aceptadas: "© OpenStreetMap contributors", "© OpenStreetMap", "Map data from OpenStreetMap". Para juegos y simulaciones las directrices admiten pantalla de inicio, vista de juego, créditos o menú. Si se distribuyen los datos, ponerla en un README o en los metadatos.
+- **Redistribuir datos OSM (o un extracto) en el repo/paquete.** Permitido. Al comunicar públicamente la base de datos hay que incluir copia de la licencia y mantener los avisos (ODbL 4.2).
+- **Share-alike (ODbL 4.4).** Una *Derivative Database* (base de datos adaptada o extraída de OSM) que se use públicamente debe publicarse solo bajo ODbL (o versión posterior/licencia compatible). Además, quien la use públicamente debe ofrecer a los receptores una copia legible por máquina o un fichero de cambios (ODbL 4.6).
+- **Produced Work (ODbL 4.5, 4.3).** Un resultado generado a partir de la base (imagen, mapa renderizado, etc.) no convierte por sí solo en derivada esa obra, pero al usarlo públicamente hay que incluir un aviso (p. ej. "Contains information from OpenStreetMap, which is made available here under the Open Database License (ODbL)").
+- **Uso interno** de una base derivada, sin comunicarla al público, no activa el share-alike (ODbL 4.5).
+- **Qué implica distribuir un paquete de mapa derivado dentro de un juego.** Interpretación técnica, no legal: un paquete que contenga geometría/red viaria/atributos extraídos de OSM (por ejemplo el `.map` de `docs/MAP_FORMAT.md`) se parece a una Derivative Database. Por tanto: (a) debe ofrecerse bajo ODbL (el paquete de mapa, no necesariamente el código ni el resto del juego); (b) debe incluir la atribución y la licencia; (c) debe ofrecerse una copia legible por máquina. Mantener el paquete de mapa como artefacto separado del binario facilita aislar el alcance del share-alike. Renderizar solo imágenes (Produced Work) tiene menos obligaciones, pero no sirve a una simulación que necesita la red viaria.
+- **Mezcla con datos no-OSM.** Las Community Guidelines indican que si un tipo de dato de un corte regional es enteramente no-OSM, ambos conjuntos se tratan como independientes (*Collective Database*). Los criterios de "sustancial" y de geocodificación quedan **NO VERIFICADOS** (la página solo los menciona). Conviene guardar los datos de Open Data BCN en ficheros distintos de los derivados de OSM y no fusionarlos en la misma tabla/capa de datos.
+- **Aviso del sitio:** la documentación de OSM tiene licencia CC BY-SA 2.0, aparte de los datos.
+
+## 2. Open Data BCN (Ajuntament de Barcelona)
+
+Términos de uso: <https://opendata-ajuntament.barcelona.cat/en/node/52>.
+
+- **Licencia general:** CC BY 4.0 para la mayoría de datasets. Algunos con datos de terceros usan CC BY-ND 4.0 (la propia página lo describe con una contradicción respecto a adaptaciones; revisar cada dataset). Cada dataset indica su propia licencia, y el Ayuntamiento puede cambiar términos.
+- **Atribución requerida:** "Source of the data: Barcelona City Council" (en HTML, enlazada). Hay que identificar los cambios realizados al distribuir.
+- **Condiciones adicionales** (Ley 37/2007, art. 8): no alterar el contenido ni distorsionar su sentido, citar la fuente y referenciar los datos más actualizados. Se pide informar al Ayuntamiento de proyectos derivados; puede pedir estadísticas de uso. No sugerir respaldo del Ayuntamiento. Los datos se ofrecen "tal cual", sin garantía; "Open Data BCN" y su logo son marcas registradas.
+- **Redistribución en repo/paquete:** permitida por CC BY 4.0 (uso comercial y no comercial), con atribución e indicación de cambios. **Share-alike: ninguno.** Ojo: la advertencia sobre "no alterar" choca con generar datos derivados (p. ej. normalizar o agregar); NO VERIFICADO cómo se interpreta, tratar los datos transformados como "adaptaciones" y documentar los cambios.
+
+### Datasets relevantes (todos CC BY 4.0 según su ficha)
+
+| Dataset | URL | Contenido | Frecuencia |
+|---|---|---|---|
+| Estado del tráfico por tramos (`trams`) | <https://opendata-ajuntament.barcelona.cat/data/en/dataset/trams> | Nivel de servicio cualitativo 1-5 por tramo (sensores magnéticos, infrarrojos, cámaras). Tiempo real (.dat) e histórico mensual CSV desde oct. 2017. | 5 min |
+| Relación de tramos (`transit-relacio-trams`) | <https://opendata-ajuntament.barcelona.cat/data/en/dataset/transit-relacio-trams> | Código de tramo, descripción y coordenadas (CSV ancho y largo): geometría de tramos. | Según necesidad |
+| Estado del tráfico por itinerarios (`itineraris`) | <https://opendata-ajuntament.barcelona.cat/data/en/dataset/itineraris> | Estado en tiempo real, comparado con tiempos medios, predicción a 15 min; histórico mensual desde nov. 2017. | 5 min |
+| Aforos de movilidad, detalle (`aforaments-detall`) | <https://opendata-ajuntament.barcelona.cat/data/en/dataset/aforaments-detall> | `Valor_IMD`: media de vehículos por punto de aforo, mes y tipo de día. CSV anual 2017-2025. | Anual |
+| Inventario de semáforos (`infraestructures-inventari-semafors`) | <https://opendata-ajuntament.barcelona.cat/data/en/dataset/infraestructures-inventari-semafors> | Posición, tipo, distrito/barrio, fechas de alta/baja de cada elemento semafórico. | Semanal |
+
+El dataset `aforaments-equipament` (equipos de aforo, referenciado por `Id_aforament`) **no se ha abierto**: NO VERIFICADO su licencia y campos.
+
+### Volúmenes horarios y ciclos semafóricos
+
+- **Volúmenes horarios: no existen en estos datasets.** `aforaments-detall` da promedios mensuales por tipo de día (no horarios). `trams` e `itineraris` dan un nivel cualitativo 1-5 cada 5 min, no recuentos de vehículos. Existen perfiles horarios implícitos solo a través del histórico de niveles de servicio (cualitativo, no veh/h). No se ha encontrado un dataset de recuentos horarios en Open Data BCN; **NO VERIFICADO** que no exista en otro portal.
+- **Ciclos semafóricos: no existen.** El inventario de semáforos solo contiene identidad, tipo, ubicación y fechas; sin fases ni tiempos. No se encontró ningún dataset abierto con planes semafóricos. Habrá que modelar los ciclos con supuestos propios documentados.
+
+## 3. OMC / IMD (Observatori de la Mobilitat de Catalunya)
+
+Fuentes: <https://omc.cat/en/about-us>, <https://omc.cat/w/capacity-plan>.
+
+- La página de OMC explica que la IMD (intensidad media diaria de vehículos en un punto de la vía) se puede obtener; el aforo procede de la red viaria de la Generalitat de Catalunya (Servicio de equipamientos viarios de la Dirección General de Infraestructuras de Movilidad, traducción propia del inglés) y el portal lo gestiona la ATM por encargo de la Generalitat. Describe sus datos como públicos y agregados.
+- **Licencia, texto de atribución, permiso de redistribución e impacto share-alike: NO VERIFICADOS.** Las páginas halladas no declaran licencia. No usar ni incluir datos OMC en el repo hasta revisar el aviso legal del OMC y el portal de datos abiertos de la Generalitat, o pedir confirmación por escrito.
+- La IMD de la ciudad de Barcelona ya está disponible bajo CC BY 4.0 en `aforaments-detall` (sección 2), por lo que no es necesario OMC para el Eixample.
+- **Horarios / ciclos:** la IMD es media diaria; no es una serie horaria. NO VERIFICADO si OMC ofrece series horarias.
+
+## Recomendaciones para el repo
+
+1. Aviso de créditos del juego/simulador: "© OpenStreetMap contributors (ODbL 1.0, https://www.openstreetmap.org/copyright)" y "Source of the data: Barcelona City Council".
+2. Paquete de mapa derivado de OSM: publicarlo bajo ODbL, como artefacto separado, con licencia y atribución dentro.
+3. Mantener los datos de Open Data BCN en ficheros separados del paquete OSM y registrar cada transformación.
+4. Añadir estas fuentes a `docs/THIRD_PARTY_NOTICES.md` cuando se incorporen datos reales.
+5. Datos horarios y ciclos semafóricos: generarlos sintéticamente (calibrados con IMD y niveles de servicio) y declararlo como supuesto.
