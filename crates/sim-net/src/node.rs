@@ -37,6 +37,8 @@ const HELLO_DEADLINE_US: u64 = 3_000_000;
 const SNAP_METRES: f64 = 1.5;
 const SNAP_COOLDOWN_TICKS: u64 = 30;
 const SAMPLE_EVERY_TICKS: u64 = 30;
+/// Closest two states may be sent, in ticks, when the controls keep changing.
+const MIN_TICKS_BETWEEN_STATES: u64 = 2;
 /// Most ticks stepped in one pass of the loop when behind.
 const MAX_CATCH_UP: u64 = 5;
 const MAX_SAMPLES: usize = 4_000;
@@ -257,6 +259,8 @@ pub async fn run(
     let mut go_tick: Option<u64> = None;
     let mut joined_at_us: Option<u64> = None;
     let mut next_state_seq: u32 = 0;
+    let mut last_sent_control: Option<Control> = None;
+    let mut last_sent_tick: u64 = 0;
     let mut history: VecDeque<(u64, [f64; 3])> = VecDeque::new();
     let mut err_before: Vec<f64> = Vec::new();
     let mut err_after: Vec<f64> = Vec::new();
@@ -705,9 +709,16 @@ pub async fn run(
                 }
             }
             if let Some(own) = a.entity(a.own) {
-                if stepped_to.is_multiple_of(state_every)
+                // At the fixed rate, and at once when the controls change, so that
+                // the replica hears of a new input one tick after the owner applied
+                // it instead of up to a whole state period later.
+                let changed = last_sent_control != Some(own.control)
+                    && stepped_to >= last_sent_tick + MIN_TICKS_BETWEEN_STATES;
+                if (stepped_to.is_multiple_of(state_every) || changed)
                     && let Some(p) = peer.as_ref().filter(|p| p.active)
                 {
+                    last_sent_control = Some(own.control);
+                    last_sent_tick = stepped_to;
                     next_state_seq = next_state_seq.wrapping_add(1);
                     let state = to_state(&own, next_state_seq, stepped_to);
                     if p.peer.send_datagram(encode(&Message::State(state))) {
@@ -744,23 +755,24 @@ pub async fn run(
     if ended_us == 0 {
         ended_us = clock.now_us();
     }
-    let (udp_tx, udp_rx) = peer.as_ref().map_or((0, 0), |p| p.peer.udp_bytes());
+    if let Some(p) = &peer {
+        let (tx, rx) = p.peer.udp_bytes();
+        report.traffic.udp_bytes_sent = tx;
+        report.traffic.udp_bytes_received = rx;
+    }
     if let Some(p) = &peer {
         absorb(&mut report, &p.peer.stats);
     }
-    if let (Some(start), Some(p)) = (run_counters, peer.as_ref()) {
-        report.traffic.run_udp_bytes_sent = udp_tx.saturating_sub(start[0]);
-        report.traffic.run_udp_bytes_received = udp_rx.saturating_sub(start[1]);
-        report.traffic.run_datagram_bytes_sent =
-            PeerStats::get(&p.peer.stats.datagram_bytes_out).saturating_sub(start[2]);
-        report.traffic.run_reliable_bytes_sent =
-            PeerStats::get(&p.peer.stats.reliable_bytes_out).saturating_sub(start[3]);
+    if let Some(start) = run_counters {
+        let t = &mut report.traffic;
+        t.run_udp_bytes_sent = t.udp_bytes_sent.saturating_sub(start[0]);
+        t.run_udp_bytes_received = t.udp_bytes_received.saturating_sub(start[1]);
+        t.run_datagram_bytes_sent = t.datagram_bytes_sent.saturating_sub(start[2]);
+        t.run_reliable_bytes_sent = t.reliable_bytes_sent.saturating_sub(start[3]);
     }
     report.traffic.quic_rtt_ms = quic_rtt_ms;
     report.traffic.state_sent = state_sent;
     report.traffic.reliable_sent = reliable_sent;
-    report.traffic.udp_bytes_sent = udp_tx;
-    report.traffic.udp_bytes_received = udp_rx;
     report.traffic.seconds = if run_started_us > 0 {
         ended_us.saturating_sub(run_started_us) as f64 / 1.0e6
     } else {
@@ -807,6 +819,9 @@ fn lose_peer(
     let Some(gone) = peer.take() else { return };
     gone.peer.close(0, b"gone");
     absorb(report, &gone.peer.stats);
+    let (tx, rx) = gone.peer.udp_bytes();
+    report.traffic.udp_bytes_sent = tx;
+    report.traffic.udp_bytes_received = rx;
     report.peer_lost = cause != "bye";
     let silence_ms = now.saturating_sub(gone.last_heard_us) as f64 / 1000.0;
     if let Some(a) = arena.as_mut() {

@@ -104,7 +104,7 @@ impl ClockSync {
         let good: Vec<(f64, f64)> = self
             .samples
             .iter()
-            .filter(|s| s.0 <= best + best / 4 + 500)
+            .filter(|s| s.0 <= best * 2 + 2_000)
             .map(|s| (s.2 as f64, s.1 as f64))
             .collect();
         let span = good.last()?.0 - good.first()?.0;
