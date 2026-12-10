@@ -16,7 +16,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 
 ## Tareas
 
-- [ ] H2-1 Licencias: leer OSM (ODbL), OMC/IMD y Open Data BCN; registrar qué se puede usar y distribuir (`docs/DATA_LICENSES.md`).
+- [x] H2-1 Licencias: leer OSM (ODbL), OMC/IMD y Open Data BCN; registrar qué se puede usar y distribuir (`docs/DATA_LICENSES.md`).
 - [ ] H2-2 Modelo de tráfico en el núcleo: carriles, seguimiento (IDM), cambio de carril simple, prioridad en cruces. Tests deterministas.
 - [ ] H2-3 Semáforos: fases, ciclos, estados por cruce, coches que respetan rojo/ámbar. API + CLI + MCP.
 - [ ] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
@@ -39,3 +39,8 @@ Tráfico repartido entre equipos P2P (quién simula qué), prueba P2P entre dos 
 ## Siguiente paso
 
 Integrar el prototipo P2P en `develop` y empezar por H2-1.
+
+## Evidencia
+
+- H2-1: docs/DATA_LICENSES.md (d30e7b8). Sin aforos horarios ni ciclos semafóricos publicados: serán sintéticos y marcados como tal. No usar datos OMC (licencia sin verificar).
+- Licencia del proyecto: MIT (409870d); ci/check.sh pasó.
