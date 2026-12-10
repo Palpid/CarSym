@@ -140,3 +140,164 @@ fn traffic_requests_are_validated_and_bounded() {
     assert_eq!(state["vehicles"].as_array().unwrap().len(), 6);
     assert_eq!(state["tick"], 0);
 }
+
+fn with_signals(seed: u64, signals: Option<Value>, ticks: u32) -> (String, Value) {
+    let mut api = api();
+    let session = circuit(&mut api);
+    ok(
+        &mut api,
+        json!({"op": "enable_traffic", "session_id": session, "seed": seed, "vehicles": 30}),
+    );
+    if let Some(mut request) = signals {
+        request["op"] = json!("enable_signals");
+        request["session_id"] = json!(session);
+        ok(&mut api, request);
+    }
+    ok(
+        &mut api,
+        json!({"op": "advance_simulation", "session_id": session, "ticks": ticks}),
+    );
+    let state = ok(
+        &mut api,
+        json!({"op": "get_traffic", "session_id": session}),
+    );
+    (session, state)
+}
+
+#[test]
+fn signals_are_enabled_read_labelled_synthetic_and_repeatable() {
+    let synthetic = json!({"mode": "synthetic", "seed": 4});
+    let (_, first) = with_signals(2, Some(synthetic.clone()), 1_800);
+    let (_, second) = with_signals(2, Some(synthetic), 1_800);
+    assert_eq!(first, second);
+    let signals = first["signals"].as_array().unwrap();
+    assert!(!signals.is_empty());
+    for signal in signals {
+        assert_eq!(signal["plan_source"], "synthetic");
+        assert!(["green", "amber", "red"].contains(&signal["state"].as_str().unwrap()));
+        assert!(signal["seconds_to_change"].as_f64().unwrap() > 0.0);
+        assert!(!signal["junction"].is_null() && !signal["lane"].is_null());
+    }
+    let (_, other_seed) = with_signals(2, Some(json!({"mode": "synthetic", "seed": 5})), 1_800);
+    assert_ne!(first["state_hash"], other_seed["state_hash"]);
+    let (_, without) = with_signals(2, None, 1_800);
+    assert_ne!(first["state_hash"], without["state_hash"]);
+    assert_eq!(without["signals"], json!([]));
+}
+
+#[test]
+fn get_signals_reports_timings_and_off_removes_them() {
+    let mut api = api();
+    let session = circuit(&mut api);
+    ok(
+        &mut api,
+        json!({"op": "enable_traffic", "session_id": session, "seed": 1, "vehicles": 5}),
+    );
+    let empty = ok(
+        &mut api,
+        json!({"op": "get_signals", "session_id": session}),
+    );
+    assert!(empty["timings"].is_null() && empty["signals"] == json!([]));
+    let enabled = ok(
+        &mut api,
+        json!({"op": "enable_signals", "session_id": session, "mode": "synthetic", "seed": 1,
+               "green_seconds": 10.0, "amber_seconds": 2.0, "all_red_seconds": 1.0,
+               "junctions": ["100"]}),
+    );
+    assert_eq!(enabled["timings"]["cycle_seconds"], 26.0);
+    assert_eq!(enabled["timings"]["plan_source"], "synthetic");
+    let heads = enabled["signals"].as_u64().unwrap();
+    assert!(heads >= 2);
+    ok(
+        &mut api,
+        json!({"op": "advance_simulation", "session_id": session, "ticks": 60}),
+    );
+    let state = ok(
+        &mut api,
+        json!({"op": "get_signals", "session_id": session}),
+    );
+    assert_eq!(state["tick"], 60);
+    assert_eq!(state["signals"].as_array().unwrap().len() as u64, heads);
+    let off = ok(
+        &mut api,
+        json!({"op": "enable_signals", "session_id": session, "mode": "off"}),
+    );
+    assert_eq!(off["signals"], 0);
+    assert!(off["timings"].is_null());
+}
+
+#[test]
+fn signal_requests_are_validated_and_bounded() {
+    let mut api = api();
+    let session = circuit(&mut api);
+    let enable = |api: &mut Api, session: &str, extra: Value| {
+        let mut request = json!({"op": "enable_signals", "session_id": session,
+                                 "mode": "synthetic", "seed": 1});
+        for (key, value) in extra.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        call(api, request).map(|_| ())
+    };
+    // Signals act on traffic, which has to exist first.
+    assert_eq!(
+        enable(&mut api, &session, json!({})),
+        Err("invalid_argument".into())
+    );
+    ok(
+        &mut api,
+        json!({"op": "enable_traffic", "session_id": session, "seed": 1, "vehicles": 5}),
+    );
+    for bad in [
+        json!({"green_seconds": 4.0}),
+        json!({"green_seconds": 121.0}),
+        json!({"amber_seconds": 0.5}),
+        json!({"amber_seconds": 11.0}),
+        json!({"all_red_seconds": -1.0}),
+        json!({"all_red_seconds": 11.0}),
+        json!({"junctions": ["nope"]}),
+        json!({"junctions": vec!["100"; 257]}),
+    ] {
+        assert_eq!(
+            enable(&mut api, &session, bad.clone()),
+            Err("invalid_argument".into()),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        enable(&mut api, &session, json!({"mode": "random"})),
+        Err("invalid_request".into())
+    );
+    assert_eq!(
+        enable(&mut api, &session, json!({"colour": "red"})),
+        Err("invalid_request".into())
+    );
+    assert_eq!(
+        enable(&mut api, "s-99", json!({})),
+        Err("unknown_session".into())
+    );
+    enable(
+        &mut api,
+        &session,
+        json!({"green_seconds": 5.0, "amber_seconds": 10.0}),
+    )
+    .unwrap();
+    // A recorded world cannot have traffic, so it cannot have signals either.
+    let recorded = ok(
+        &mut api,
+        json!({"op": "create_world", "seed": 1, "record": true,
+               "map": {"package": "carsym-circuit"}}),
+    );
+    let recorded = recorded["session_id"].as_str().unwrap();
+    assert_eq!(
+        enable(&mut api, recorded, json!({})),
+        Err("invalid_argument".into())
+    );
+    assert_eq!(
+        call(
+            &mut api,
+            json!({"op": "get_signals", "session_id": recorded})
+        )
+        .unwrap_err(),
+        "invalid_argument"
+    );
+}

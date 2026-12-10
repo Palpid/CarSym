@@ -155,6 +155,15 @@ fn tests_of(operation: &str) -> Tests {
             (CLI, "traffic_is_driven_from_a_session"),
             (MCP, "an_agent_can_add_traffic_to_a_world_and_read_it"),
         ],
+        "enable_signals" | "get_signals" => &[
+            (
+                API_TRAFFIC,
+                "signals_are_enabled_read_labelled_synthetic_and_repeatable",
+            ),
+            (API_TRAFFIC, "signal_requests_are_validated_and_bounded"),
+            (CLI, "signals_are_driven_from_a_session"),
+            (MCP, "an_agent_can_add_signals_to_traffic_and_read_them"),
+        ],
         other => panic!("{other} has no tests listed in the capability matrix"),
     }
 }

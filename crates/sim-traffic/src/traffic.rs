@@ -5,6 +5,7 @@ use sim_map::{LaneGraph, LaneId, MapError};
 
 use crate::idm::{self, IdmParams, unit};
 use crate::network::Network;
+use crate::signals::{SignalConfig, SignalHead, SignalSettings, SignalState, Signals};
 
 /// Most vehicles one [`Traffic`] holds.
 pub const MAX_VEHICLES: usize = 1_024;
@@ -48,6 +49,10 @@ pub enum TrafficError {
     InvalidPosition,
     #[error("the vehicle would overlap another one")]
     Overlap,
+    #[error("the map has no junction `{0}` with incoming lanes")]
+    UnknownJunction(String),
+    #[error("the map has no junction to put signals on")]
+    NoJunctions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,6 +137,7 @@ pub struct Traffic {
     net: Network,
     agents: Vec<Agent>,
     junctions: Vec<JunctionState>,
+    signals: Option<Signals>,
     spawnable: Vec<usize>,
     rng: SimRng,
     seed: u64,
@@ -189,6 +195,7 @@ impl Traffic {
             .collect();
         Ok(Self {
             junctions: vec![JunctionState::default(); net.junctions.len()],
+            signals: None,
             by_lane: vec![Vec::new(); net.lanes.len()],
             net,
             agents: Vec::new(),
@@ -220,6 +227,37 @@ impl Traffic {
     /// Vehicles that reached the end of a road with no continuation.
     pub fn despawned(&self) -> u64 {
         self.despawned
+    }
+
+    /// Puts fixed-time signals on the junctions of the map, replacing any it had.
+    /// They run from the step count, so enabling them at a later step is the
+    /// same as having had them from the start.
+    pub fn enable_signals(&mut self, config: &SignalConfig) -> Result<(), TrafficError> {
+        self.signals = Some(Signals::build(&self.net, self.dt, config)?);
+        Ok(())
+    }
+
+    /// Takes the signals away.
+    pub fn disable_signals(&mut self) {
+        self.signals = None;
+    }
+
+    /// The timings of the signals in force, if there are any.
+    pub fn signal_settings(&self) -> Option<SignalSettings> {
+        self.signals.as_ref().map(Signals::settings)
+    }
+
+    /// Every signal with its state now, ordered by lane.
+    pub fn signal_heads(&self) -> Vec<SignalHead> {
+        self.signals
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.heads(&self.net, self.tick))
+    }
+
+    /// What the signal at the end of `lane` shows now, if it has one.
+    pub fn signal_state(&self, lane: &LaneId) -> Option<SignalState> {
+        let index = self.net.lanes.binary_search_by(|l| l.id.cmp(lane)).ok()?;
+        self.signals.as_ref()?.state(index, self.tick)
     }
 
     fn populate(&mut self, count: usize) -> Result<(), TrafficError> {
@@ -331,6 +369,7 @@ impl Traffic {
     pub fn step(&mut self, actors: &[ExternalActor]) {
         self.respawn();
         self.occupy();
+        self.revoke_unsafe();
         self.reserve();
         let accelerations = self.accelerations(actors);
         self.advance(&accelerations);
@@ -433,7 +472,11 @@ impl Traffic {
     /// connecting lane of it is in use or the exit has no room for them.
     fn reserve(&mut self) {
         let mut asking: Vec<(f64, u64, usize)> = (0..self.agents.len())
-            .filter(|&i| self.agents[i].held.is_none() && self.pending_junction(i).is_some())
+            .filter(|&i| {
+                self.agents[i].held.is_none()
+                    && self.pending_junction(i).is_some()
+                    && !self.signal_stops(i, self.tick)
+            })
             .map(|i| (self.to_line(&self.agents[i]), self.agents[i].id, i))
             .filter(|&(gap, _, i)| gap <= Self::window(&self.agents[i]))
             .collect();
@@ -451,6 +494,53 @@ impl Traffic {
                 let agent = &mut self.agents[i];
                 agent.held = Some(junction);
                 agent.entered = false;
+            }
+        }
+    }
+
+    /// Whether vehicle `i` has to stop at the signal at the end of its lane at
+    /// `tick`: always on red; on amber unless it cannot stop at its comfortable
+    /// deceleration and still reaches the line before the red. A vehicle that
+    /// already holds the junction is not asked to brake harder than that, only
+    /// to arrive in time.
+    fn signal_stops(&self, i: usize, tick: u64) -> bool {
+        let Some(signals) = &self.signals else {
+            return false;
+        };
+        let agent = &self.agents[i];
+        let facing = agent
+            .route
+            .front()
+            .is_some_and(|&next| self.net.lanes[next].junction.is_some());
+        if !facing {
+            return false;
+        }
+        match signals.state(agent.lane, tick) {
+            None | Some(SignalState::Green) => false,
+            Some(SignalState::Red) => true,
+            Some(SignalState::Amber) => {
+                let left = signals.seconds_to_change(agent.lane, tick).unwrap_or(0.0);
+                let centre = self.net.lanes[agent.lane].length - agent.u;
+                let reaches = agent.speed * left >= centre;
+                let can_stop = self.to_line(agent)
+                    >= agent.speed * agent.speed / (2.0 * agent.params.comfortable_decel);
+                let holds = agent.held.is_some();
+                !(reaches && (holds || !can_stop))
+            }
+        }
+    }
+
+    /// A reservation made before the signal turned against the vehicle is given
+    /// back, so that a car waiting at a red does not keep the junction from the
+    /// ones that have green.
+    fn revoke_unsafe(&mut self) {
+        if self.signals.is_none() {
+            return;
+        }
+        for i in 0..self.agents.len() {
+            let agent = &self.agents[i];
+            if agent.held.is_some() && !agent.entered && self.signal_stops(i, self.tick) {
+                release(&mut self.junctions, &mut self.agents[i]);
             }
         }
     }
@@ -517,7 +607,10 @@ impl Traffic {
             }
         }
 
-        if self.pending_junction(i).is_some() && self.to_line(agent) <= Self::window(agent) {
+        if self.pending_junction(i).is_some()
+            && (self.to_line(agent) <= Self::window(agent)
+                || (self.to_line(agent) <= LOOKAHEAD && self.signal_stops(i, self.tick)))
+        {
             consider(self.to_line(agent), 0.0);
         }
 
@@ -547,8 +640,12 @@ impl Traffic {
             net,
             junctions,
             rng,
+            signals,
+            tick,
             ..
         } = self;
+        // The signals as they are when the vehicles arrive, at the end of the step.
+        let arrival = *tick + 1;
         let mut gone = Vec::new();
         for (i, agent) in agents.iter_mut().enumerate() {
             let before = agent.speed;
@@ -567,8 +664,11 @@ impl Traffic {
                     break;
                 };
                 if let Some(j) = net.lanes[next].junction {
-                    if agent.held != Some(j) {
-                        // Never into a junction without the right of way.
+                    let red = signals
+                        .as_ref()
+                        .is_some_and(|s| s.state(agent.lane, arrival) == Some(SignalState::Red));
+                    if agent.held != Some(j) || red {
+                        // Never into a junction without the right of way, nor on red.
                         agent.u = net.lanes[agent.lane].length;
                         agent.speed = 0.0;
                         agent.accel = 0.0;
@@ -640,6 +740,10 @@ impl Traffic {
             feed(agent.speed.to_bits());
             feed(agent.held.map_or(u64::MAX, |j| j as u64));
             feed(u64::from(agent.entered));
+        }
+        if let Some(signals) = &self.signals {
+            feed(1);
+            signals.digest(&mut feed);
         }
         for junction in &self.junctions {
             feed(junction.owner.map_or(u64::MAX, |l| l as u64));

@@ -199,7 +199,9 @@ impl From<TrafficError> for ApiError {
             | TrafficError::NoRoom { .. }
             | TrafficError::InvalidParameter(_)
             | TrafficError::InvalidPosition
-            | TrafficError::Overlap => ErrorCode::InvalidArgument,
+            | TrafficError::Overlap
+            | TrafficError::UnknownJunction(_)
+            | TrafficError::NoJunctions => ErrorCode::InvalidArgument,
         };
         Self::new(code, error.to_string())
     }

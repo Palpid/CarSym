@@ -412,6 +412,107 @@ pub struct EnableTraffic {
     pub vehicles: u32,
 }
 
+/// How the signals of a world are planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalMode {
+    /// No signals; removes them if there were any.
+    Off,
+    /// Fixed-time two-phase plans generated from the seed. No real cycle data
+    /// exists, so these are assumptions, reported with `plan_source: synthetic`.
+    Synthetic,
+}
+
+/// Where a signal plan comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanSource {
+    /// Generated, not real.
+    Synthetic,
+    /// Read from the map's own signals and controllers. No operation produces
+    /// it yet: `sim-map` does not read them.
+    Map,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnableSignals {
+    pub session_id: String,
+    pub mode: SignalMode,
+    /// Seeds the offset of each junction's cycle. Ignored by `off`.
+    #[serde(default)]
+    pub seed: u64,
+    /// Green time of each phase, 5 to 120 s. Default 20.
+    #[serde(default)]
+    pub green_seconds: Option<f64>,
+    /// Amber time of each phase, 1 to 10 s. Default 3.
+    #[serde(default)]
+    pub amber_seconds: Option<f64>,
+    /// Both directions red between phases, 0 to 10 s. Default 2.
+    #[serde(default)]
+    pub all_red_seconds: Option<f64>,
+    /// Junction ids to signal, at most 256; every junction with at least two
+    /// incoming lanes when absent.
+    #[serde(default)]
+    pub junctions: Option<Vec<String>>,
+}
+
+/// What a signal shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalColor {
+    Green,
+    Amber,
+    Red,
+}
+
+/// The signal at the stop line at the end of one incoming lane.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SignalHeadState {
+    pub junction: String,
+    /// The lane that stops here; its end is the stop line.
+    pub lane: LaneId,
+    /// 0 or 1: lanes of one phase show the same colour.
+    pub phase: u8,
+    pub state: SignalColor,
+    /// Seconds of simulated time until `state` changes.
+    pub seconds_to_change: f64,
+    pub plan_source: PlanSource,
+}
+
+/// The timings of the signals of a world.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct SignalTimings {
+    pub seed: u64,
+    pub green_seconds: f64,
+    pub amber_seconds: f64,
+    pub all_red_seconds: f64,
+    /// Both phases together.
+    pub cycle_seconds: f64,
+    pub plan_source: PlanSource,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SignalsEnabled {
+    pub session_id: String,
+    pub mode: SignalMode,
+    /// Absent when the mode is `off`.
+    pub timings: Option<SignalTimings>,
+    /// Signal heads now in force.
+    pub signals: u32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SignalsState {
+    pub session_id: String,
+    /// Steps the traffic, and so the signals, have taken.
+    pub tick: u64,
+    /// Absent when the world has no signals.
+    pub timings: Option<SignalTimings>,
+    /// Ordered by lane.
+    pub signals: Vec<SignalHeadState>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct TrafficEnabled {
     pub session_id: String,
@@ -450,6 +551,9 @@ pub struct TrafficState {
     pub vehicles: Vec<TrafficVehicleState>,
     /// Vehicles that reached a dead end since traffic was enabled.
     pub despawned: u64,
+    /// The signals of the world, in the same form as `get_signals`; empty when
+    /// there are none. They are part of `state_hash`.
+    pub signals: Vec<SignalHeadState>,
     /// 64-bit FNV-1a digest of the whole traffic state as 16 hex digits, for
     /// comparing runs. Not cryptographic.
     pub state_hash: String,

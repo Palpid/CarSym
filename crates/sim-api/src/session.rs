@@ -13,7 +13,7 @@ use sim_core::{
 use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
 use sim_replay::{Player, Recorder, Recording, RecordingLimits, Setup};
-use sim_traffic::{ExternalActor, Traffic, TrafficConfig};
+use sim_traffic::{ExternalActor, SignalConfig, Traffic, TrafficConfig};
 
 use crate::map::{self, LoadedMap};
 use crate::{
@@ -254,6 +254,28 @@ impl Session {
             timestep_seconds: self.timestep.seconds(),
         };
         self.traffic = Some(Traffic::new(graph, config)?);
+        Ok(())
+    }
+
+    /// Puts signals on the junctions of the traffic, or takes them away with
+    /// `config` `None`. They live in the traffic, so that comes first.
+    pub fn enable_signals(&mut self, config: Option<&SignalConfig>) -> Result<(), ApiError> {
+        self.refuse_replay()?;
+        if self.recorder.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "signals are not part of a recording, and the world is recorded",
+            )
+            .with_hint("create the world without record to use signals"));
+        }
+        let traffic = self.traffic.as_mut().ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidArgument, "the world has no traffic")
+                .with_hint("enable_traffic first: signals act on its vehicles")
+        })?;
+        match config {
+            Some(config) => traffic.enable_signals(config)?,
+            None => traffic.disable_signals(),
+        }
         Ok(())
     }
 

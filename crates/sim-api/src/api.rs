@@ -10,11 +10,13 @@ use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
     Capabilities, ControlQueued, DEFAULT_VEHICLE, ErrorCode, EventPage, FileAccess, Limits,
     MapValidation, OPERATIONS, ObstacleList, OperationSummary, Request, Response, RoadSurfacePage,
-    SURFACE_VERSION, SurfaceSummary, TrafficEnabled, TrafficState, TrafficVehicleState,
-    WorldCreated, WorldDestroyed, WorldState, vehicle,
+    SURFACE_VERSION, SignalColor, SignalHeadState, SignalMode, SignalTimings, SignalsEnabled,
+    SignalsState, SurfaceSummary, TrafficEnabled, TrafficState, TrafficVehicleState, WorldCreated,
+    WorldDestroyed, WorldState, vehicle,
 };
 use crate::{diagnostics, map, maps, replay, scenario, strict};
 use sim_replay::Setup;
+use sim_traffic::SignalConfig;
 
 const LIMITATIONS: &[&str] = &[
     "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles; guard rails are chains of boxes up to 3 m long.",
@@ -23,7 +25,7 @@ const LIMITATIONS: &[&str] = &[
     "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
     "The vehicles of list_vehicles have placeholder values not measured from real cars, and a world uses one kind.",
     "Map packages hold OpenDRIVE only: no scenery, no markings and no signature; there is no uninstall.",
-    "Traffic is kinematic AI vehicles on lane centrelines: they do not collide with the physics world, change lanes, obey traffic lights or include pedestrians, and are not recorded. Other actors only count as leaders when ahead, in line and heading the same way. There are no traffic lights, sensors, weather or benchmarks.",
+    "Traffic is kinematic AI vehicles on lane centrelines: they do not collide with the physics world, change lanes, include pedestrians, and are not recorded. Other actors only count as leaders when ahead, in line and heading the same way. Traffic signals are opt-in, fixed-time, two-phase and synthetic (no real cycles exist, and map signals are not read); they do not detect traffic or turn arrows. There are no sensors, weather or benchmarks.",
     "A recording replays only with the same build on the same platform and the same map package; it needs a map package or no map, and holds at most 36000 ticks.",
     "Repeatability is only claimed for the same build on the same platform.",
     "Sessions live in the memory of one process; a request runs while no other does.",
@@ -428,6 +430,43 @@ impl Api {
                     vehicles: request.vehicles,
                 }))
             }
+            Request::EnableSignals(request) => {
+                let config = match request.mode {
+                    SignalMode::Off => None,
+                    SignalMode::Synthetic => {
+                        let mut config = SignalConfig::new(request.seed);
+                        if let Some(v) = request.green_seconds {
+                            config.green_seconds = v;
+                        }
+                        if let Some(v) = request.amber_seconds {
+                            config.amber_seconds = v;
+                        }
+                        if let Some(v) = request.all_red_seconds {
+                            config.all_red_seconds = v;
+                        }
+                        config.junctions = request.junctions;
+                        Some(config)
+                    }
+                };
+                let session = self.session(&request.session_id)?;
+                session.enable_signals(config.as_ref())?;
+                let traffic = session.traffic()?;
+                Response::EnableSignals(Box::new(SignalsEnabled {
+                    session_id: request.session_id,
+                    mode: request.mode,
+                    timings: traffic.signal_settings().map(timings),
+                    signals: traffic.signal_heads().len() as u32,
+                }))
+            }
+            Request::GetSignals(request) => {
+                let traffic = self.session(&request.session_id)?.traffic()?;
+                Response::GetSignals(Box::new(SignalsState {
+                    session_id: request.session_id,
+                    tick: traffic.tick(),
+                    timings: traffic.signal_settings().map(timings),
+                    signals: signal_heads(traffic),
+                }))
+            }
             Request::GetTraffic(request) => {
                 let traffic = self.session(&request.session_id)?.traffic()?;
                 Response::GetTraffic(Box::new(TrafficState {
@@ -450,6 +489,7 @@ impl Api {
                             desired_speed: v.desired_speed,
                         })
                         .collect(),
+                    signals: signal_heads(traffic),
                     despawned: traffic.despawned(),
                     state_hash: format!("{:016x}", traffic.state_hash()),
                 }))
@@ -508,4 +548,40 @@ fn unknown_session(session_id: &str) -> ApiError {
         format!("unknown session `{session_id}`"),
     )
     .with_hint("create_world returns the session_id to use")
+}
+
+fn plan_source(source: sim_traffic::PlanSource) -> crate::PlanSource {
+    match source {
+        sim_traffic::PlanSource::Synthetic => crate::PlanSource::Synthetic,
+    }
+}
+
+fn timings(settings: sim_traffic::SignalSettings) -> SignalTimings {
+    SignalTimings {
+        seed: settings.seed,
+        green_seconds: settings.green_seconds,
+        amber_seconds: settings.amber_seconds,
+        all_red_seconds: settings.all_red_seconds,
+        cycle_seconds: settings.cycle_seconds,
+        plan_source: plan_source(settings.plan_source),
+    }
+}
+
+fn signal_heads(traffic: &sim_traffic::Traffic) -> Vec<SignalHeadState> {
+    traffic
+        .signal_heads()
+        .into_iter()
+        .map(|head| SignalHeadState {
+            junction: head.junction,
+            lane: head.lane,
+            phase: head.phase,
+            state: match head.state {
+                sim_traffic::SignalState::Green => SignalColor::Green,
+                sim_traffic::SignalState::Amber => SignalColor::Amber,
+                sim_traffic::SignalState::Red => SignalColor::Red,
+            },
+            seconds_to_change: head.seconds_to_change,
+            plan_source: plan_source(head.plan_source),
+        })
+        .collect()
 }
