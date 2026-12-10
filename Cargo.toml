@@ -6,6 +6,7 @@ members = [
     "crates/sim-assets",
     "crates/sim-core",
     "crates/sim-map",
+    "crates/sim-net",
     "crates/sim-physics",
     "crates/sim-replay",
     "apps/cli",
