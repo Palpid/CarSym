@@ -85,6 +85,7 @@ Estrategia `ask-on-risk`; sin remoto, no hay PRs.
 
 - Barreras sin enganches (contactos de unión ignorados), replays hostiles acotados, puntos de control obligatorios.
 - `bash ci/check.sh` repetido por el coordinador: "PASSED: every check ran". Sin tercera ronda del Critic, por decisión del propietario.
+- RDD: riesgo alto, revisión omitida por el propietario.
 - H1 cerrado con huecos conocidos: Windows, máquina limpia real (G07), licencia propia, prueba humana de barreras y repetición.
 
 ## Siguiente paso
