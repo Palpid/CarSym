@@ -19,7 +19,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 - [x] H2-1 Licencias: leer OSM (ODbL), OMC/IMD y Open Data BCN; registrar qué se puede usar y distribuir (`docs/DATA_LICENSES.md`).
 - [x] H2-2 Modelo de tráfico en el núcleo: carriles, seguimiento (IDM), cambio de carril simple, prioridad en cruces. Tests deterministas.
 - [x] H2-3 Semáforos: fases, ciclos, estados por cruce, coches que respetan rojo/ámbar. API + CLI + MCP.
-- [ ] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
+- [~] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
 - [ ] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
 - [ ] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
 - [ ] H2-7 Godot: dibujar tráfico y semáforos (solo presentación).
@@ -46,3 +46,4 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 - Licencia del proyecto: MIT (409870d); ci/check.sh pasó.
 - H2-2: crates/sim-traffic (6341903, 72da95f). ci/check.sh pasó (Builder) y tests de sim-traffic repetidos por mí. 200 coches a 138.205 ticks/s en release (~2300x tiempo real). Límite: el tráfico no es cuerpo físico, el coche del jugador lo atraviesa.
 - H2-3: semáforos sintéticos (1add508, b7ff17e). ci/check.sh pasó (Builder); tests de sim-traffic repetidos por mí. 200 coches y 8 cruces con semáforos: 60.151 ticks/s. Planes siempre sintéticos (sim-map no lee <signal>/<controller>). Tests escritos después del código; mutación verificada. Sin revisión nativa (H2-2 y H2-3 sin revisar).
+- H2-4: importador apps/osm2xodr hecho y verificado (ci/check.sh pasó; tests repetidos por mí). PENDIENTE: no hay extracto real del Eixample; Overpass respondió 502 y no se reintentó. Resultados de tráfico son sobre una rejilla sintética 4x4 (60 calles, 25 cruces, 17,3 km de carril). Corregido un bloqueo real en la reserva de cruces de sim-traffic. Descargar el extracto a mano cuando Overpass responda: ver docs/OSM_IMPORT.md.
