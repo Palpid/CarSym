@@ -65,3 +65,7 @@ Fuentes: <https://omc.cat/en/about-us>, <https://omc.cat/w/capacity-plan>.
 3. Mantener los datos de Open Data BCN en ficheros separados del paquete OSM y registrar cada transformación.
 4. Añadir estas fuentes a `docs/THIRD_PARTY_NOTICES.md` cuando se incorporen datos reales.
 5. Datos horarios y ciclos semafóricos: generarlos sintéticamente (calibrados con IMD y niveles de servicio) y declararlo como supuesto.
+
+## 4. Aplicación (H2-4)
+
+El importador `osm2xodr` y el directorio `assets/maps/eixample/` aplican la sección 1: el mapa derivado de OSM se mantiene como artefacto separado, con su atribución y la ODbL, y fuera del binario y del paquete de distribución. Ver `docs/OSM_IMPORT.md`. El primer intento de descargar el extracto (2026-12-11) falló; no hay datos de OSM en el repositorio.

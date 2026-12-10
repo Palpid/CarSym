@@ -109,3 +109,7 @@ simctl map pack tests/fixtures/packages/hill hill.carsymmap
 simctl map validate hill.carsymmap
 simctl map install hill.carsymmap
 ```
+
+## Mapas generados desde OpenStreetMap
+
+`osm2xodr` (`docs/OSM_IMPORT.md`) produce un `.xodr` y un `.carsymmap` de `schema_version` 2 sin barreras ni obstáculos. Es una herramienta offline; el mapa que genera (Eixample) no va dentro del binario y tiene su propia licencia (ODbL, `assets/maps/eixample/ATTRIBUTION.md`).

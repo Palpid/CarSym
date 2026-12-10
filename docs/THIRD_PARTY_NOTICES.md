@@ -21,6 +21,10 @@ Dependencias directas de ejecución del producto actual (`sim-core`, `sim-map`, 
 
 `carsym-circuit`, el mapa incluido (`assets/maps/carsym-circuit/`), es obra propia y no deriva de CARLA ni de terceros. El propietario aún no ha elegido licencia para el código ni el contenido propios.
 
+## Datos de OpenStreetMap (mapa del Eixample)
+
+El importador `osm2xodr` (`apps/osm2xodr`, herramienta offline, no incluida en el juego) convierte extractos de OpenStreetMap. Un mapa generado con él es una base de datos derivada bajo **ODbL 1.0** ("© OpenStreetMap contributors", <https://opendatacommons.org/licenses/odbl/1-0/>); el share-alike afecta solo a ese mapa, no al código. Vive aparte en `assets/maps/eixample/` con su `ATTRIBUTION.md` y **no se incluye en el binario ni en el paquete de distribución**. A fecha de hoy no hay datos de OSM en el repositorio (el extracto no se obtuvo). El importador no añade dependencias nuevas (`roxmltree`, `serde_json`, `sim-assets`, `sim-map`, `thiserror`) y no entra en el inventario de distribución. Los fixtures de prueba son obra propia (MIT). Ver `docs/OSM_IMPORT.md` y `docs/DATA_LICENSES.md`.
+
 ## Interfaz gráfica
 
 - `godot` (gdext) es MPL-2.0, copyleft a nivel de fichero. Se usa sin modificar desde crates.io. La distribución incluye el texto de la MPL-2.0 e indica dónde obtener el código fuente de las versiones usadas; si se modifica algún fichero de gdext, esos ficheros deben publicarse bajo MPL-2.0.
