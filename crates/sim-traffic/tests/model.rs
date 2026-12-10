@@ -312,3 +312,95 @@ fn inputs_are_validated_and_bounded() {
     ));
     assert_eq!(traffic.vehicle_count(), 1);
 }
+
+/// Found with the OSM import of the Eixample (H2-4): only the vehicle at the
+/// head of a lane may reserve the junction. Behind it, a vehicle bound for the
+/// connecting lane that is already in use used to be granted the reservation
+/// too, and kept the head (bound for another one) from ever getting its own.
+#[test]
+fn a_follower_cannot_hold_the_junction_against_the_head_of_its_queue() {
+    let graph = sim_map::LaneGraph::from_xodr(include_str!(
+        "../../../tests/fixtures/opendrive/junction.xodr"
+    ))
+    .unwrap();
+    let mut traffic = Traffic::empty(&graph, 1, DT).unwrap();
+    // The first crawls through the junction, so that it holds the connecting
+    // lane for long. The head stops close to the line; the last one asks from
+    // farther back, because its window grows with its own minimum gap.
+    let vehicle = |desired_speed, min_gap| IdmParams {
+        desired_speed,
+        min_gap,
+        length: 4.0,
+        ..IdmParams::default()
+    };
+    // Straight on (road 2), turn (road 3), straight on again: one queue.
+    let queue = [
+        ("2", 36.0, 2.0, 2.5),
+        ("3", 29.0, 12.0, 1.5),
+        ("2", 24.5, 12.0, 3.5),
+    ];
+    let ids: Vec<u64> = queue
+        .iter()
+        .map(|&(road, u, speed, gap)| {
+            let params = vehicle(speed, gap);
+            traffic
+                .spawn_at(&right_lane("1"), u, 0.0, params, &[road.to_string()])
+                .unwrap()
+        })
+        .collect();
+    for _ in 0..60 * 120 {
+        traffic.step(&[]);
+    }
+    let vehicles = traffic.vehicles();
+    for id in ids {
+        let waiting = vehicles
+            .iter()
+            .any(|v| v.id == id && v.lane == right_lane("1") && v.speed < 0.1);
+        assert!(!waiting, "vehicle {id} is stuck at the junction");
+    }
+}
+
+/// A stream of vehicles for one connecting lane must not keep the junction from
+/// a vehicle bound for another one: the waiting vehicle goes after the one that
+/// holds the junction, not after the whole stream.
+#[test]
+fn a_waiting_vehicle_is_not_starved_by_a_stream_for_another_connection() {
+    let graph = sim_map::LaneGraph::from_xodr(include_str!(
+        "../../../tests/fixtures/opendrive/junction.xodr"
+    ))
+    .unwrap();
+    let mut traffic = Traffic::empty(&graph, 1, DT).unwrap();
+    let params = IdmParams {
+        length: 4.0,
+        ..IdmParams::default()
+    };
+    // Five vehicles on road 1, all going straight on.
+    for u in [36.0, 29.0, 22.0, 15.0, 8.0] {
+        traffic
+            .spawn_at(&right_lane("1"), u, 0.0, params, &["2".to_string()])
+            .unwrap();
+    }
+    // One on road 2, at the line, bound for road 1's far side.
+    let rival = traffic
+        .spawn_at(&LaneId::new("2", 0, 1), 36.0, 0.0, params, &[])
+        .unwrap();
+    let mut crossed_at = None;
+    for _ in 0..60 * 60 {
+        traffic.step(&[]);
+        let vehicles = traffic.vehicles();
+        let on_road_1 = vehicles
+            .iter()
+            .filter(|v| v.lane == right_lane("1"))
+            .count();
+        let me = vehicles.iter().find(|v| v.id == rival).unwrap();
+        if me.junction.is_some() {
+            crossed_at = Some(on_road_1);
+            break;
+        }
+    }
+    let waiting_behind = crossed_at.expect("the vehicle never entered the junction");
+    assert!(
+        waiting_behind >= 2,
+        "{waiting_behind} of the stream were still queued when it went; it was made to wait for all"
+    );
+}

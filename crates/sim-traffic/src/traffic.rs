@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use sim_core::{Pose, SimRng};
 use sim_map::{LaneGraph, LaneId, MapError};
@@ -123,6 +123,8 @@ struct Agent {
     held: Option<usize>,
     /// Whether it has entered the junction it holds.
     entered: bool,
+    /// Tick at which it started asking for the junction ahead, and has not got it.
+    asking_since: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -352,6 +354,7 @@ impl Traffic {
             plan,
             held: None,
             entered: false,
+            asking_since: None,
         };
         if let Some(j) = self.net.lanes[lane].junction {
             agent.held = Some(j);
@@ -467,26 +470,52 @@ impl Traffic {
         agent.speed * agent.speed / (2.0 * p.comfortable_decel) + 2.0 * p.min_gap + 3.0
     }
 
-    /// First come, first served: vehicles close enough to their stop line ask
-    /// for the junction in order of distance to it, and get it unless another
+    /// First come, first served: the first vehicle of each lane, if close enough
+    /// to its stop line, asks for the junction in order of distance to it, and
+    /// gets it unless another
     /// connecting lane of it is in use or the exit has no room for them.
     fn reserve(&mut self) {
-        let mut asking: Vec<(f64, u64, usize)> = (0..self.agents.len())
-            .filter(|&i| {
-                self.agents[i].held.is_none()
-                    && self.pending_junction(i).is_some()
-                    && !self.signal_stops(i, self.tick)
+        let mut asking: Vec<(u64, f64, u64, usize)> = Vec::new();
+        for i in 0..self.agents.len() {
+            let agent = &self.agents[i];
+            let gap = self.to_line(agent);
+            let eligible = agent.held.is_none()
+                // Only the head of a lane: a vehicle queued behind one that is
+                // bound for another connecting lane would hold the junction
+                // against the head, which could then never get it.
+                && self.rank[i] + 1 == self.by_lane[agent.lane].len()
+                && self.pending_junction(i).is_some()
+                && !self.signal_stops(i, self.tick)
+                && gap <= Self::window(agent);
+            let agent = &mut self.agents[i];
+            if eligible {
+                let since = *agent.asking_since.get_or_insert(self.tick);
+                asking.push((since, gap, agent.id, i));
+            } else {
+                agent.asking_since = None;
+            }
+        }
+        // Whoever has waited longest goes first, so that a vehicle that stops
+        // closer to the line cannot keep overtaking one that was there before.
+        asking.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        // Junctions where a vehicle bound for another connecting lane is waiting
+        // for the one in use. Nobody new joins the current platoon there, or a
+        // steady stream could keep the junction from the one that waits.
+        let contested: BTreeSet<usize> = asking
+            .iter()
+            .filter_map(|&(_, _, _, i)| {
+                let (junction, connector) = self.pending_junction(i)?;
+                let owner = self.junctions[junction].owner?;
+                (owner != connector).then_some(junction)
             })
-            .map(|i| (self.to_line(&self.agents[i]), self.agents[i].id, i))
-            .filter(|&(gap, _, i)| gap <= Self::window(&self.agents[i]))
             .collect();
-        asking.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        for (_, _, i) in asking {
+        for (_, _, _, i) in asking {
             let Some((junction, connector)) = self.pending_junction(i) else {
                 continue;
             };
             let state = &self.junctions[junction];
-            let compatible = state.owner.is_none() || state.owner == Some(connector);
+            let compatible = state.owner.is_none()
+                || (state.owner == Some(connector) && !contested.contains(&junction));
             if compatible && self.exit_has_room(i) {
                 let state = &mut self.junctions[junction];
                 state.owner = Some(connector);
@@ -494,6 +523,7 @@ impl Traffic {
                 let agent = &mut self.agents[i];
                 agent.held = Some(junction);
                 agent.entered = false;
+                agent.asking_since = None;
             }
         }
     }

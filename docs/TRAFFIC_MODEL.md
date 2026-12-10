@@ -42,13 +42,13 @@ Cada vehículo conoce tres carriles por delante y los elige al entrar en el ante
 
 La zona de conflicto es el cruce entero (`<junction>`). Regla, por reserva *primero en llegar, primero en pasar*:
 
-1. Un vehículo cuyo siguiente carril es una conexión del cruce necesita reservarlo antes de pasar la línea de parada (el final de su carril). Pide la reserva cuando su parachoques está a menos de `v²/(2b) + 2*s0 + 3 m` de la línea, de modo que aún puede parar con deceleración cómoda.
-2. Los que piden en el mismo paso se atienden por distancia a la línea y luego por id.
-3. Se concede si el cruce está libre o si ya lo usan vehículos de **la misma conexión** (un pelotón: no cruzan trayectorias), y si el carril de salida tiene sitio para su cuerpo (no se entra en un cruce que no se puede dejar). Si no, trata la línea de parada como un líder parado.
+1. Solo el **primer vehículo de cada carril** puede reservar (uno que espera detrás de otro con destino distinto retendría el cruce frente a quien tiene delante, y este no lo conseguiría nunca; se encontró con el mapa del Eixample, H2-4). Necesita reservar el cruce antes de pasar la línea de parada (el final de su carril) y lo pide cuando su parachoques está a menos de `v²/(2b) + 2*s0 + 3 m` de la línea, de modo que aún puede parar con deceleración cómoda.
+2. Los que piden en el mismo paso se atienden por **antigüedad de la petición** (quien lleva más pasos pidiendo va primero) y, a igualdad, por distancia a la línea y por id. Ordenar solo por distancia dejaba sin turno a quien se paraba un poco más lejos de la línea (minutos de espera en el Eixample sintético).
+3. Se concede si el cruce está libre o si ya lo usan vehículos de **la misma conexión** (un pelotón: no cruzan trayectorias), y si el carril de salida tiene sitio para su cuerpo (no se entra en un cruce que no se puede dejar). **Nadie se une a un pelotón mientras haya otro vehículo esperando a otra conexión del mismo cruce**: el pelotón actual se vacía y entonces le toca al que espera; así un flujo continuo no bloquea indefinidamente a los demás. Si no se concede, trata la línea de parada como un líder parado.
 4. La reserva se libera cuando el vehículo ha salido del cruce con su parte trasera.
 5. Como red de seguridad, un vehículo sin reserva nunca pasa a una conexión: se queda en la línea con velocidad 0.
 
-Consecuencia comprobada por test: nunca hay dos vehículos en carriles distintos del mismo cruce, y en un mismo carril el hueco nunca es negativo. Es conservadora: dos movimientos que no se cruzan (por ejemplo, los dos sentidos de una recta) también se turnan.
+Consecuencia comprobada por test: nunca hay dos vehículos en carriles distintos del mismo cruce, y en un mismo carril el hueco nunca es negativo. Es conservadora: dos movimientos que no se cruzan (por ejemplo, los dos sentidos de una recta) también se turnan. Por eso la capacidad de un cruce sin semáforo es baja: en el Eixample sintético de `docs/OSM_IMPORT.md` (25 cruces, 60 coches) la mayor parada seguida de un vehículo fue de unos 40 s sin semáforos y de unos 110 s con ellos (20 000 pasos).
 
 ## Semáforos (H2-3)
 
