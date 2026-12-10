@@ -10,7 +10,8 @@ use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
     Capabilities, ControlQueued, DEFAULT_VEHICLE, ErrorCode, EventPage, FileAccess, Limits,
     MapValidation, OPERATIONS, ObstacleList, OperationSummary, Request, Response, RoadSurfacePage,
-    SURFACE_VERSION, SurfaceSummary, WorldCreated, WorldDestroyed, WorldState, vehicle,
+    SURFACE_VERSION, SurfaceSummary, TrafficEnabled, TrafficState, TrafficVehicleState,
+    WorldCreated, WorldDestroyed, WorldState, vehicle,
 };
 use crate::{diagnostics, map, maps, replay, scenario, strict};
 use sim_replay::Setup;
@@ -22,7 +23,7 @@ const LIMITATIONS: &[&str] = &[
     "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
     "The vehicles of list_vehicles have placeholder values not measured from real cars, and a world uses one kind.",
     "Map packages hold OpenDRIVE only: no scenery, no markings and no signature; there is no uninstall.",
-    "No traffic, traffic lights, sensors, weather or benchmarks.",
+    "Traffic is kinematic AI vehicles on lane centrelines: they do not collide with the physics world, change lanes, obey traffic lights or include pedestrians, and are not recorded. Other actors only count as leaders when ahead, in line and heading the same way. There are no traffic lights, sensors, weather or benchmarks.",
     "A recording replays only with the same build on the same platform and the same map package; it needs a map package or no map, and holds at most 36000 ticks.",
     "Repeatability is only claimed for the same build on the same platform.",
     "Sessions live in the memory of one process; a request runs while no other does.",
@@ -415,6 +416,44 @@ impl Api {
                 maps::install(&request.path, &self.files, &self.maps, &limits)?,
             )),
             Request::ListVehicles(_) => Response::ListVehicles(Box::new(maps::vehicles())),
+            Request::EnableTraffic(request) => {
+                self.session(&request.session_id)?.enable_traffic(
+                    request.seed,
+                    request.vehicles,
+                    &limits,
+                )?;
+                Response::EnableTraffic(Box::new(TrafficEnabled {
+                    session_id: request.session_id,
+                    seed: request.seed,
+                    vehicles: request.vehicles,
+                }))
+            }
+            Request::GetTraffic(request) => {
+                let traffic = self.session(&request.session_id)?.traffic()?;
+                Response::GetTraffic(Box::new(TrafficState {
+                    session_id: request.session_id,
+                    tick: traffic.tick(),
+                    seed: traffic.seed(),
+                    vehicles: traffic
+                        .vehicles()
+                        .into_iter()
+                        .map(|v| TrafficVehicleState {
+                            id: v.id,
+                            lane: v.lane,
+                            junction: v.junction,
+                            distance: v.distance,
+                            pose: v.pose,
+                            speed: v.speed,
+                            acceleration: v.acceleration,
+                            length: v.length,
+                            width: v.width,
+                            desired_speed: v.desired_speed,
+                        })
+                        .collect(),
+                    despawned: traffic.despawned(),
+                    state_hash: format!("{:016x}", traffic.state_hash()),
+                }))
+            }
             Request::RunScenario(request) => Response::RunScenario(Box::new(scenario::run(
                 request.scenario,
                 request.events_from,

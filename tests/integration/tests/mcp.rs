@@ -117,6 +117,37 @@ fn an_agent_can_create_drive_and_observe_a_world() {
 }
 
 #[test]
+fn an_agent_can_add_traffic_to_a_world_and_read_it() {
+    let mut mcp = Mcp::connected();
+    let tools = mcp.tools();
+    let tool = |mcp: &mut Mcp, name: &str, arguments: Value| {
+        let result = mcp.tool(name, arguments);
+        assert_matches_output_schema(&tools, name, &result);
+        result
+    };
+    let world = tool(
+        &mut mcp,
+        "create_world",
+        json!({"seed": 1, "map": {"package": "carsym-circuit"}}),
+    );
+    let session = world["session_id"].clone();
+    tool(
+        &mut mcp,
+        "enable_traffic",
+        json!({"session_id": session, "seed": 4, "vehicles": 15}),
+    );
+    tool(
+        &mut mcp,
+        "advance_simulation",
+        json!({"session_id": session, "ticks": 300}),
+    );
+    let state = tool(&mut mcp, "get_traffic", json!({"session_id": session}));
+    assert_eq!(state["tick"], 300);
+    assert_eq!(state["vehicles"].as_array().unwrap().len(), 15);
+    assert!(mcp.close());
+}
+
+#[test]
 fn invalid_calls_are_answered_and_the_server_stays_up() {
     let mut mcp = Mcp::connected();
     let unknown_session = mcp.call("list_actors", json!({"session_id": "s-99"}));

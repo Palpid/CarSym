@@ -3230,6 +3230,7 @@ dependencies = [
  "sim-map",
  "sim-physics",
  "sim-replay",
+ "sim-traffic",
  "thiserror 2.0.21",
 ]
 
@@ -3305,6 +3306,16 @@ dependencies = [
  "sha2",
  "sim-core",
  "sim-physics",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sim-traffic"
+version = "0.1.0"
+dependencies = [
+ "sim-assets",
+ "sim-core",
+ "sim-map",
  "thiserror 2.0.21",
 ]
 

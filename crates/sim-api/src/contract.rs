@@ -400,6 +400,61 @@ pub struct RoadSurfacePage {
     pub patches: Vec<SurfacePatch>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnableTraffic {
+    pub session_id: String,
+    /// Seeds the choice of lanes, routes and driver parameters. Traffic with the
+    /// same map, seed and count drives identically.
+    pub seed: u64,
+    /// Vehicles kept on the road, from 1 to `max_traffic_vehicles`. One that
+    /// reaches a dead end is replaced at the start of another lane.
+    pub vehicles: u32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TrafficEnabled {
+    pub session_id: String,
+    pub seed: u64,
+    pub vehicles: u32,
+}
+
+/// A vehicle of the traffic of a world.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TrafficVehicleState {
+    /// Never reused within one world.
+    pub id: u64,
+    pub lane: LaneId,
+    /// The junction whose connecting lane the vehicle is on, if any.
+    pub junction: Option<String>,
+    /// Distance travelled along the lane, in metres, to the vehicle's centre.
+    pub distance: f64,
+    /// Centre of the vehicle on the lane centreline, in the world frame; `z` is
+    /// the height of the road, not of the chassis.
+    pub pose: Pose,
+    /// Along the lane, in m/s.
+    pub speed: f64,
+    pub acceleration: f64,
+    pub length: f64,
+    pub width: f64,
+    pub desired_speed: f64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TrafficState {
+    pub session_id: String,
+    /// Steps the traffic has taken.
+    pub tick: u64,
+    pub seed: u64,
+    /// Ordered by id.
+    pub vehicles: Vec<TrafficVehicleState>,
+    /// Vehicles that reached a dead end since traffic was enabled.
+    pub despawned: u64,
+    /// 64-bit FNV-1a digest of the whole traffic state as 16 hex digits, for
+    /// comparing runs. Not cryptographic.
+    pub state_hash: String,
+}
+
 /// Where a fixed box of a world comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

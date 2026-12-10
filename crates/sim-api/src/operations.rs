@@ -10,11 +10,12 @@ use serde_json::Value;
 use crate::{
     ActorDestroyed, ActorList, ActorRef, ActorSpawned, ActorState, AdvanceSimulation, Advanced,
     ApiError, Capabilities, ControlQueued, ControlVehicle, CreateMapPackage, CreateWorld,
-    Diagnostics, ErrorCode, EventPage, GetEvents, GetRoadSurface, MapInfo, MapList, MapPackageInfo,
-    MapQuery, MapValidation, NoArguments, ObstacleList, PackageCreated, PackageFile, PackageId,
-    PackageInstalled, PackageValidation, RecordingSaved, ReplayOpened, ReplayReport, ReplayRequest,
-    RoadSurfacePage, RunScenario, SaveRecording, ScenarioResult, SessionRef, SpawnActor,
-    VehicleList, WorldCreated, WorldDestroyed, WorldState,
+    Diagnostics, EnableTraffic, ErrorCode, EventPage, GetEvents, GetRoadSurface, MapInfo, MapList,
+    MapPackageInfo, MapQuery, MapValidation, NoArguments, ObstacleList, PackageCreated,
+    PackageFile, PackageId, PackageInstalled, PackageValidation, RecordingSaved, ReplayOpened,
+    ReplayReport, ReplayRequest, RoadSurfacePage, RunScenario, SaveRecording, ScenarioResult,
+    SessionRef, SpawnActor, TrafficEnabled, TrafficState, VehicleList, WorldCreated,
+    WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -187,4 +188,10 @@ operations! {
     RunScenario(RunScenario) -> ScenarioResult, "run_scenario", false,
         "sim_physics::Simulation",
         "Run a declarative scenario in a temporary world and return the outcome.";
+    EnableTraffic(EnableTraffic) -> TrafficEnabled, "enable_traffic", true,
+        "sim_traffic::Traffic::new",
+        "Fill the lanes of a world's map with AI vehicles from a seed; advance_simulation then drives them.";
+    GetTraffic(SessionRef) -> TrafficState, "get_traffic", false,
+        "sim_traffic::Traffic::vehicles",
+        "Get the pose, speed and lane of every AI vehicle of a world, and a hash of their state.";
 }

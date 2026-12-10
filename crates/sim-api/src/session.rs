@@ -13,6 +13,7 @@ use sim_core::{
 use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
 use sim_replay::{Player, Recorder, Recording, RecordingLimits, Setup};
+use sim_traffic::{ExternalActor, Traffic, TrafficConfig};
 
 use crate::map::{self, LoadedMap};
 use crate::{
@@ -53,6 +54,8 @@ pub(crate) struct Session {
     recorder: Option<Recorder>,
     /// Drives the world if it is a replay.
     player: Option<Player>,
+    /// The AI vehicles, once enabled. They are not bodies of the physics world.
+    traffic: Option<Traffic>,
     /// Every fixed box of the world, in the order of collision indices.
     boxes: Vec<ObstacleView>,
     /// The road surface of `map`, the same that physics collides with.
@@ -186,6 +189,7 @@ impl Session {
             spec,
             recorder: None,
             player: None,
+            traffic: None,
             boxes,
             surface,
             timestep,
@@ -206,6 +210,81 @@ impl Session {
                 .with_hint("create_world with record set to true")
         })?;
         Ok(recorder.finish(&self.snapshot())?)
+    }
+
+    /// Puts `vehicles` AI vehicles on the lanes of the map, replacing any
+    /// traffic the world had.
+    pub fn enable_traffic(
+        &mut self,
+        seed: u64,
+        vehicles: u32,
+        limits: &Limits,
+    ) -> Result<(), ApiError> {
+        self.refuse_replay()?;
+        if self.recorder.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "traffic is not part of a recording, and the world is recorded",
+            )
+            .with_hint("create the world without record to use traffic"));
+        }
+        let graph = self.map.as_ref().ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::UnknownLane,
+                "the world has no map to put traffic on",
+            )
+            .with_hint("create the world with a map")
+        })?;
+        let wanted = vehicles as usize;
+        if wanted == 0 {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "vehicles must be at least 1",
+            ));
+        }
+        if wanted > limits.max_traffic_vehicles {
+            return Err(ApiError::limit(
+                "traffic vehicles",
+                limits.max_traffic_vehicles,
+            ));
+        }
+        let config = TrafficConfig {
+            seed,
+            vehicles: wanted,
+            timestep_seconds: self.timestep.seconds(),
+        };
+        self.traffic = Some(Traffic::new(graph, config)?);
+        Ok(())
+    }
+
+    pub fn traffic(&self) -> Result<&Traffic, ApiError> {
+        self.traffic.as_ref().ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidArgument, "the world has no traffic")
+                .with_hint("enable_traffic adds it")
+        })
+    }
+
+    /// Moves the AI vehicles one step, seeing the actors as they now are.
+    fn step_traffic(&mut self) {
+        let Some(traffic) = &mut self.traffic else {
+            return;
+        };
+        let [half_length, half_width, _] = self.spec.chassis_half_extents;
+        let actors: Vec<ExternalActor> = self
+            .simulation
+            .snapshot()
+            .entities
+            .iter()
+            .map(|entity| ExternalActor {
+                x: entity.pose.x,
+                y: entity.pose.y,
+                yaw: entity.pose.yaw,
+                speed: entity.velocity.linear[0].hypot(entity.velocity.linear[1]),
+                length: 2.0 * half_length,
+                width: 2.0 * half_width,
+            })
+            .collect();
+        traffic.step(&actors);
     }
 
     /// Hands a new world over to a recording.
@@ -423,6 +502,7 @@ impl Session {
             if let Some(recorder) = &mut self.recorder {
                 recorder.stepped(&self.simulation.snapshot());
             }
+            self.step_traffic();
             let skipped = log.skip.saturating_sub(log.total).min(events.len());
             log.total += events.len();
             let room = limits.max_events_per_response - log.events.len();

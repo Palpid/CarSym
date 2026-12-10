@@ -14,5 +14,6 @@ sim-core = { workspace = true, features = ["schema"] }
 sim-map = { workspace = true, features = ["schema"] }
 sim-physics = { workspace = true, features = ["schema"] }
 sim-replay = { workspace = true, features = ["schema"] }
+sim-traffic.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

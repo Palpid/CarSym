@@ -138,6 +138,27 @@ fn a_session_keeps_state_across_lines_under_an_explicit_id() {
 }
 
 #[test]
+fn traffic_is_driven_from_a_session() {
+    let requests = [
+        json!({"op": "create_world", "seed": 5, "map": {"package": "carsym-circuit"}}),
+        json!({"op": "enable_traffic", "session_id": "s-1", "seed": 3, "vehicles": 12}),
+        json!({"op": "advance_simulation", "session_id": "s-1", "ticks": 300}),
+        json!({"op": "get_traffic", "session_id": "s-1"}),
+        json!({"op": "enable_traffic", "session_id": "s-1", "seed": 3, "vehicles": 0}),
+    ];
+    let input: String = requests.iter().map(|r| format!("{r}\n")).collect();
+    let output = simctl(&["session"], &input);
+    assert_eq!(output.status.code(), Some(3));
+    let replies = replies(&output);
+    assert_eq!(replies[3]["result"]["tick"], 300);
+    assert_eq!(
+        replies[3]["result"]["vehicles"].as_array().unwrap().len(),
+        12
+    );
+    assert_eq!(replies[4]["error"]["code"], "invalid_argument");
+}
+
+#[test]
 fn state_does_not_survive_the_process() {
     let create = format!("{}\n", json!({"op": "create_world", "seed": 5}));
     assert_eq!(replies(&simctl(&["session"], &create))[0]["ok"], true);

@@ -20,6 +20,7 @@ const API_CIRCUIT: &str = "crates/sim-api/tests/circuit.rs";
 const G08: &str = "tests/integration/tests/replay.rs";
 const API_REPLAY: &str = "crates/sim-api/tests/replay.rs";
 const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
+const API_TRAFFIC: &str = "crates/sim-api/tests/traffic.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
 const COMMANDS: &[(&str, &[&str])] = &[
@@ -141,6 +142,18 @@ fn tests_of(operation: &str) -> Tests {
         "run_scenario" => &[
             (API_FILES, "a_scenario_runs_and_repeats_exactly"),
             (G03, "the_same_scenario_gives_identical_outcomes_everywhere"),
+        ],
+        "enable_traffic" | "get_traffic" => &[
+            (
+                API_TRAFFIC,
+                "traffic_is_enabled_stepped_with_the_world_and_read",
+            ),
+            (
+                API_TRAFFIC,
+                "the_same_seed_gives_the_same_traffic_through_the_api",
+            ),
+            (CLI, "traffic_is_driven_from_a_session"),
+            (MCP, "an_agent_can_add_traffic_to_a_world_and_read_it"),
         ],
         other => panic!("{other} has no tests listed in the capability matrix"),
     }

@@ -6,6 +6,8 @@ use serde::Serialize;
 pub struct Limits {
     pub max_sessions: usize,
     pub max_actors_per_session: usize,
+    /// Vehicles of the traffic of one world.
+    pub max_traffic_vehicles: usize,
     /// Also bounds the length of a scenario.
     pub max_ticks_per_request: u32,
     pub max_queued_inputs_per_actor: usize,
@@ -53,6 +55,7 @@ impl Default for Limits {
         Self {
             max_sessions: 8,
             max_actors_per_session: 128,
+            max_traffic_vehicles: 256,
             max_ticks_per_request: 36_000,
             max_queued_inputs_per_actor: 256,
             max_obstacles: 1_024,

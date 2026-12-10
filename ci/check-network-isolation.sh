@@ -10,7 +10,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 network='iroh|iroh-base|iroh-relay|iroh-tickets|noq|noq-proto|rustls|sim-net|p2p-demo'
 status=0
-for package in sim-core sim-physics sim-api sim-map sim-assets sim-replay simctl mcp-server; do
+for package in sim-core sim-physics sim-api sim-map sim-assets sim-replay sim-traffic simctl mcp-server; do
   reached=$(cargo tree --locked -p "$package" --edges normal,build,dev --target all \
     --prefix none --format '{p}' | awk '{print $1}' | sort -u)
   while read -r name; do
