@@ -3,6 +3,4 @@ CarSym circuit (carsym-circuit)
 map.xodr and manifest.json are original work of the CarSym project. They were not
 surveyed, exported or derived from CARLA or any other third-party map or asset.
 
-The project owner has not yet chosen a licence for the code and content of
-CarSym (LicenseRef-CarSym-Unreleased). No licence to redistribute is granted
-until one is chosen.
+The code and content of CarSym are released under the MIT licence (MIT).

@@ -77,6 +77,6 @@ Estado el 2026-12-08 (versión 0.1.0): 125 crates de terceros, 8 de ellas bajo M
 - `ring` combina `Apache-2.0 AND ISC` y su fichero de licencia cita además código derivado de BoringSSL/OpenSSL; no se ha revisado a fondo.
 - Es una comprobación automática de identificadores SPDX, no una revisión legal.
 
-## Pendiente de decisión del propietario
+## Licencia del proyecto
 
-La licencia del código y del contenido propios. Hasta entonces el paquete declara `LicenseRef-CarSym-Unreleased` y que no se concede licencia para redistribuirlo, como ya hacía el mapa incluido.
+El código y el contenido propios se publican bajo la licencia MIT (`MIT`, véase `LICENSE`), como ya declaraba el mapa incluido.

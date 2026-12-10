@@ -22,7 +22,7 @@ Se eligió un archivo único frente a un directorio porque se copia y se selecci
   "version": "1.0.0",
   "schema_version": 1,
   "source_commit": "none: original test fixture",
-  "license": "LicenseRef-CarSym-Unreleased",
+  "license": "MIT",
   "attribution": "CarSym project",
   "min_app_version": "0.1.0",
   "bounds": { "min": [0.0, -4.0, 0.0], "max": [100.0, 50.0, 4.8] },
@@ -98,7 +98,7 @@ La variable `CARSYM_DATA_DIR` (ruta absoluta) sustituye al directorio `carsym`. 
 
 ## Mapa incluido
 
-`carsym-circuit` va dentro del binario y se construye a partir de `assets/maps/carsym-circuit/`. Es obra propia: un circuito cerrado de unos 630 m con una chicane, subida a 8 m y una intersección en T con un ramal sin salida. Desde su versión 1.1.0 tiene barreras a ambos lados de los tramos elevados (carreteras 4, 5 y 6, que incluyen sus curvas) y cinco obstáculos sobre aceras y aparcamiento, fuera de la trazada. Aún no tiene licencia elegida (`LicenseRef-CarSym-Unreleased`).
+`carsym-circuit` va dentro del binario y se construye a partir de `assets/maps/carsym-circuit/`. Es obra propia: un circuito cerrado de unos 630 m con una chicane, subida a 8 m y una intersección en T con un ramal sin salida. Desde su versión 1.1.0 tiene barreras a ambos lados de los tramos elevados (carreteras 4, 5 y 6, que incluyen sus curvas) y cinco obstáculos sobre aceras y aparcamiento, fuera de la trazada. Se distribuye con la licencia del proyecto (`MIT`).
 
 ## Crear un paquete
 

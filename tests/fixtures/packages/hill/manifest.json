@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "schema_version": 1,
   "source_commit": "none: original test fixture",
-  "license": "LicenseRef-CarSym-Unreleased",
+  "license": "MIT",
   "attribution": "CarSym project",
   "min_app_version": "0.1.0",
   "spawn_points": [
