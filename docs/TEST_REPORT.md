@@ -233,3 +233,7 @@ Mapas adversos tras acotar el coste (compilación de lanzamiento): 111 ms, 120 m
 | `checkpoint_interval` enorme con `checkpoints: []` se aceptaba | El intervalo debe ser el de la compilación | Se aceptaba | ver `git log` |
 
 Prueba de deslizamiento: `sim-physics --test barrier` (sedán, compacto y furgoneta; 1, 2, 4 y 6 grados; 14 y 22 m/s; sin dirección) compara la cadena con una caja larga.
+
+## Tráfico IA (H2-2)
+
+Tests de `sim-traffic` (`--test model`, `--test throughput`) y de `sim-api --test traffic`; se escribieron junto al código y se comprobó con una mutación que muerden (sin la regla de exclusión del cruce fallan `two_vehicles_are_never_in_the_same_junction_on_different_lanes` y `vehicles_of_one_lane_never_overlap_on_the_circuit`). No se ejecutaron en rojo antes de la implementación. Rendimiento y límites: `docs/TRAFFIC_MODEL.md`.

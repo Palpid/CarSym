@@ -74,6 +74,8 @@ END
 | `create_map_package` | `source` (directorio), `output` (`.carsymmap` que no exista) |
 | `get_road_surface` | `session_id`, `from_patch?` (0) |
 | `get_obstacles` | `session_id` |
+| `enable_traffic` | `session_id`, `seed`, `vehicles` (1 a `max_traffic_vehicles`, 256) |
+| `get_traffic` | `session_id` |
 | `create_world` | `seed`, `timestep_seconds?` (1/60), `map?`, `vehicle?` (`sedan`), `record?` (false), `obstacles?`: `[{"center":[x,y,z],"half_extents":[x,y,z],"yaw?":0,"pitch?":0}]` |
 | `destroy_world`, `list_actors`, `get_world_snapshot` | `session_id` |
 | `spawn_actor` | `session_id`, `at`: `{"pose":{"x","y","z?","yaw"}}` `{"lane":{"road","section","lane","s?"}}` o `{"spawn_point":NOMBRE}` (solo con un mapa de paquete) |
@@ -135,6 +137,10 @@ Al crear un mundo con mapa se genera una malla de triángulos con la elevación,
 
 `get_obstacles` lista las cajas fijas de un mundo: `index` (el que nombran los eventos de colisión), `kind` (`request`, las de `create_world`; `barrier` y `obstacle`, las del paquete), `center`, `half_extents`, `yaw` y `pitch`. Primero van las de la petición.
 
+## Tráfico
+
+`enable_traffic` pone `vehicles` coches IA en los carriles del mapa del mundo; `advance_simulation` los mueve a la vez que el mundo y `get_traffic` los lee: `id`, `lane`, `junction`, `distance`, `pose` (sistema del mundo; `z` es la altura de la calzada), `speed`, `acceleration`, `length`, `width` y `desired_speed`, más `tick`, `despawned` y `state_hash` (FNV-1a de 64 bits del estado completo, 16 cifras hexadecimales). Mismo mapa, semilla, número de vehículos y pasos dan el mismo `state_hash`. Llamar otra vez a `enable_traffic` sustituye el tráfico. Se rechaza con `invalid_argument` sin mapa (`unknown_lane`), en un mundo con `record`, con 0 vehículos o con más de los que caben, y con `limit_exceeded` por encima del límite. Reglas y límites del modelo: `docs/TRAFFIC_MODEL.md`.
+
 ## Grabación y reproducción
 
 Una grabación guarda las **entradas** de un mundo, no sus estados: semilla, paso de tiempo, vehículo, mapa (`id`, versión y SHA-256 del paquete), obstáculos de la petición y cada aparición, retirada y cambio de mandos con su tick; además, el hash del estado y de los eventos cada 60 ticks y al final.
@@ -186,6 +192,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 |---|---|
 | Sesiones simultáneas | 8 |
 | Actores por sesión | 128 |
+| Vehículos de tráfico por mundo | 256 |
 | Ticks por petición o escenario | 36 000 |
 | Tiempo de simulación por petición | 60 s |
 | Entradas en cola por actor | 256 |
@@ -210,7 +217,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 - El controlador de vehículo de Rapier no retiene un coche en pendiente: solo se compensa cuando está frenado y casi parado (velocidad en el plano de 0,1 m/s como máximo). Sin freno rueda cuesta abajo; no hay freno motor.
 - Hay tres vehículos con valores provisionales no medidos de coches reales; no se admiten especificaciones propias.
 - Los paquetes de mapa solo contienen OpenDRIVE: sin decorado, sin firma y sin desinstalación.
-- No hay tráfico, semáforos, sensores, meteorología ni benchmarks.
+- El tráfico es cinemático y no entra en el mundo físico ni en las grabaciones; no hay semáforos, sensores, meteorología ni benchmarks. Detalle en `docs/TRAFFIC_MODEL.md`.
 - Una petición que supera su tiempo termina con `deadline_exceeded` y `completed_ticks`. En `advance_simulation` esos ticks quedan aplicados y la sesión sigue siendo utilizable; sus eventos se leen con `get_events`. Hasta dónde llega depende de la máquina. El tiempo se comprueba entre pasos: un paso en curso no se interrumpe.
 - No hay opciones para cambiar ese tiempo ni para cancelar en la CLI; interrumpir el proceso descarta las sesiones.
 - Las colisiones entre vehículos se han probado hasta 300 m/s de velocidad de aproximación, con pasos de 1/60 y 1/30 s. Por encima, o con pasos mayores, no hay garantía.

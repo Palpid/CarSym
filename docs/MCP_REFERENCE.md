@@ -56,6 +56,8 @@ Los mapas se instalan en el directorio de datos del usuario (`docs/MAP_FORMAT.md
 | `replay_recording` | no | Reproduce una grabación y señala la primera divergencia |
 | `open_replay` | sí | Crea una sesión alimentada por una grabación |
 | `run_scenario` | no | Ejecuta un escenario en un mundo temporal |
+| `enable_traffic` | sí | Llena los carriles del mapa de un mundo con vehículos IA a partir de una semilla |
+| `get_traffic` | no | Pose, velocidad y carril de cada vehículo IA, y un hash de su estado |
 
 Todas publican `inputSchema` y `outputSchema`. Los argumentos y el formato de escenario se describen en `docs/CLI_REFERENCE.md`.
 

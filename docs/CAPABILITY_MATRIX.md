@@ -36,6 +36,8 @@ Las columnas CLI y MCP se rellenan preguntando a los binarios reales. En CLI, `s
 | `replay_recording` | `sim_replay::Player` | `replay run`, `session` | `replay_recording` | NO | `a_recorded_drive_replays_to_the_same_state_and_events`, `hostile_recordings_are_refused`, `a_recording_replays_identically_through_the_api_cli_and_mcp` |
 | `open_replay` | `sim_replay::Player` | `session` | `open_replay` | juego | `a_replay_can_be_stepped_and_watched_but_not_driven`, `a_drive_recorded_in_godot_replays_identically_in_cli_and_mcp`, `recordings_from_cli_and_mcp_replay_identically_in_godot` |
 | `run_scenario` | `sim_physics::Simulation` | `scenario run`, `session` | `run_scenario` | NO | `a_scenario_runs_and_repeats_exactly`, `the_same_scenario_gives_identical_outcomes_everywhere` |
+| `enable_traffic` | `sim_traffic::Traffic::new` | `session` | `enable_traffic` | NO | `traffic_is_enabled_stepped_with_the_world_and_read`, `the_same_seed_gives_the_same_traffic_through_the_api`, `traffic_is_driven_from_a_session`, `an_agent_can_add_traffic_to_a_world_and_read_it` |
+| `get_traffic` | `sim_traffic::Traffic::vehicles` | `session` | `get_traffic` | NO | `traffic_is_enabled_stepped_with_the_world_and_read`, `the_same_seed_gives_the_same_traffic_through_the_api`, `traffic_is_driven_from_a_session`, `an_agent_can_add_traffic_to_a_world_and_read_it` |
 
 ## Gaps
 
