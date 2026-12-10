@@ -17,5 +17,6 @@ sim-api.workspace = true
 sim-core.workspace = true
 sim-physics.workspace = true
 bytes = "1"
+
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time", "sync", "rt", "macros"] }

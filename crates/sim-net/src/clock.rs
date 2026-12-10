@@ -39,7 +39,8 @@ pub struct ClockSync {
     pub rejected: u64,
 }
 
-const WINDOW: usize = 16;
+/// Samples kept for the drift estimate: about two minutes at one every 250 ms.
+const WINDOW: usize = 512;
 
 impl ClockSync {
     /// Starts from a first guess, such as the time in the `Welcome`, which
@@ -90,12 +91,34 @@ impl ClockSync {
     }
 
     /// Rate at which the offset changes, in parts per million: how much faster
-    /// the coordinator's clock runs than this one. `None` without two samples at
-    /// least two seconds apart.
+    /// the coordinator's clock runs than this one. A least-squares line through
+    /// the samples whose round trip is close to the best one, because a slow
+    /// round trip carries a wrong offset. `None` without eight such samples
+    /// spanning two seconds.
+    ///
+    /// Resolution: the offset of one sample is good to roughly the polling
+    /// period of the loop, so a span of `T` seconds resolves the drift to about
+    /// `2 ms / T`, that is 330 ppm over 6 s and 33 ppm over a minute.
     pub fn drift_ppm(&self) -> Option<f64> {
-        let (first, last) = (self.samples.front()?, self.samples.back()?);
-        let span = last.2.checked_sub(first.2)?;
-        (span >= 2_000_000).then(|| (last.1 - first.1) as f64 / span as f64 * 1.0e6)
+        let best = self.samples.iter().map(|s| s.0).min()?;
+        let good: Vec<(f64, f64)> = self
+            .samples
+            .iter()
+            .filter(|s| s.0 <= best + best / 4 + 500)
+            .map(|s| (s.2 as f64, s.1 as f64))
+            .collect();
+        let span = good.last()?.0 - good.first()?.0;
+        if good.len() < 8 || span < 2.0e6 {
+            return None;
+        }
+        let n = good.len() as f64;
+        let (mx, my) = (
+            good.iter().map(|p| p.0).sum::<f64>() / n,
+            good.iter().map(|p| p.1).sum::<f64>() / n,
+        );
+        let sxx: f64 = good.iter().map(|p| (p.0 - mx).powi(2)).sum();
+        let sxy: f64 = good.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
+        (sxx > 0.0).then(|| sxy / sxx * 1.0e6)
     }
 }
 
@@ -131,7 +154,7 @@ mod tests {
     fn drift_is_the_slope_of_the_offset() {
         let mut sync = ClockSync::default();
         // The local clock runs 500 ppm slow: the offset grows 500 us per second.
-        for i in 1..11_u64 {
+        for i in 1..21_u64 {
             let local = i * 500_000;
             let coordinator = local + local / 2_000 + 1_000_000 - 100;
             sync.sample(local - 200, local, coordinator);

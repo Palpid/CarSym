@@ -243,6 +243,13 @@ impl Peer {
         (stats.udp_tx.bytes, stats.udp_rx.bytes)
     }
 
+    /// QUIC's own round-trip estimate of the main path, in ms.
+    pub fn quic_rtt_ms(&self) -> Option<f64> {
+        self.connection
+            .rtt(iroh::endpoint::PathId::ZERO)
+            .map(|rtt| rtt.as_secs_f64() * 1000.0)
+    }
+
     pub fn is_closed(&self) -> bool {
         self.connection.close_reason().is_some()
     }

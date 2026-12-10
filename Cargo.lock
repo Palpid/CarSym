@@ -2428,6 +2428,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "p2p-demo"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde_json",
+ "sim-net",
+ "tokio",
+]
+
+[[package]]
 name = "papaya"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
