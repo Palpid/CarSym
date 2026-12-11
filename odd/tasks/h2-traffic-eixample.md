@@ -25,6 +25,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 - [x] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
 - [x] H2-7 Godot: dibujar tráfico y semáforos (solo presentación).
 - [x] H2-8 Informe: qué es real, qué es estimado, rendimiento, límites.
+- [ ] H2-10 Tráfico sobre el extracto real del Eixample (data/raw/eixample.osm, Geofabrik 2026-12-10, 68 calles, 42 cruces, 12,8 km): el test `real_eixample_extract_runs_if_present` falla (parada de 320 s = toda la prueba, velocidad media 1,0 m/s, 135 despawns). Diagnosticar la causa (topología del extracto, cruces con muchos ramales, callejones sin salida, reservas de cruce) y corregirla en el importador o en sim-traffic sin falsear el test; después versionar `assets/maps/eixample/eixample.carsymmap` con ATTRIBUTION y cerrar H2-4.
 
 ## Criterios de aceptación
 
@@ -72,3 +73,6 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 ## H2-8 and H2 close
 - Informe: docs/H2_REPORT.md (a12586b). Revisión nativa aprobada: H2-2/H2-3, H2-4, H2-7, H2-9. Sin revisión nativa (solo ci/check.sh completo): H2-5, H2-6.
 - Pendiente antes de H3: extracto real de OSM (H2-4 sigue [~]); fusión de feature/h2-traffic-eixample en develop.
+
+## Real extract (2026-12-11)
+- Overpass 502 and mirrors returned DB errors; owner could not use openstreetmap.org export (queue full). Used Geofabrik Cataluña (275 MB, snapshot 2026-12-10) + osmium (brew) cropped to bbox 41.3895,2.1625,41.3945,2.1695, highways only -> data/raw/eixample.osm (gitignored). Import OK and package valid (ODbL-1.0), but traffic test on it fails: see H2-10.
