@@ -440,7 +440,7 @@ fn check_schema_version(declared: Option<&serde_json::Value>) -> Result<(), Asse
     }
 }
 
-fn version(field: &str, text: &str) -> Result<[u32; 3], AssetError> {
+pub(crate) fn version(field: &str, text: &str) -> Result<[u32; 3], AssetError> {
     let parts: Vec<u32> = text
         .split('.')
         .map(|part| {

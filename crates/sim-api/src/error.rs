@@ -177,6 +177,7 @@ impl From<AssetError> for ApiError {
             AssetError::Archive(_)
             | AssetError::Entry { .. }
             | AssetError::Manifest(_)
+            | AssetError::Catalogue(_)
             | AssetError::Hash { .. } => ErrorCode::InvalidPackage,
             AssetError::Unsupported(_) => ErrorCode::UnsupportedPackage,
             AssetError::Limit { .. } => ErrorCode::LimitExceeded,

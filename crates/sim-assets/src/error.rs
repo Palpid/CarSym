@@ -11,6 +11,8 @@ pub enum AssetError {
     Entry { name: String, reason: &'static str },
     #[error("invalid manifest: {0}")]
     Manifest(String),
+    #[error("invalid vehicle catalogue: {0}")]
+    Catalogue(String),
     /// A package for another version of the format or of the application.
     #[error("unsupported package: {0}")]
     Unsupported(String),

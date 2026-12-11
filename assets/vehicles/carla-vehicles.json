@@ -1,0 +1,638 @@
+{
+  "schema_version": 1,
+  "id": "carla-vehicles",
+  "version": "1.0.0",
+  "source": "CARLA 0.9.16, PythonAPI/examples/nvidia/nurec/blueprint_sizes_vehicle.json at commit 294096eb1c38eabf246e4f3a9cdab704e33a7f4c: bounding-box half extents of each blueprint",
+  "license": "MIT AND CC-BY-4.0",
+  "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
+  "estimate_methods": {
+    "wheelbase": "length times a ratio per class: bicycle 0.65, motorbike 0.68, car 0.60, suv 0.58, pickup 0.60, van 0.60, truck 0.62; rounded to 1 cm. The ratios are typical of road vehicles, not read from CARLA.",
+    "mass": "bounding-box volume times 120 kg/m3 for vehicles with four wheels, rounded to 5 kg; 15 kg for a bicycle and 200 kg for a motorbike. 120 kg/m3 reproduces the only CARLA mass found (1850 kg for a mid-size electric sedan, in the validation file of the vehicle-authoring example of CARLA branch ue58-dev, commit a8523c65) from its bounding box; it is a mean over very different bodies, so expect errors of 30 percent."
+  },
+  "vehicles": [
+    {
+      "id": "ambulance",
+      "name": "ambulance",
+      "class": "van",
+      "wheels": 4,
+      "length_m": 6.37,
+      "width_m": 2.35,
+      "height_m": 2.43,
+      "wheelbase_m": 3.82,
+      "mass_kg": 4365,
+      "provenance": "vehicle.ford.ambulance",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "city-bicycle",
+      "name": "city bicycle",
+      "class": "bicycle",
+      "wheels": 2,
+      "length_m": 1.84,
+      "width_m": 0.66,
+      "height_m": 1.78,
+      "wheelbase_m": 1.2,
+      "mass_kg": 15,
+      "provenance": "vehicle.gazelle.omafiets",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "city-hatchback",
+      "name": "city hatchback",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 3.63,
+      "width_m": 1.85,
+      "height_m": 1.5,
+      "wheelbase_m": 2.18,
+      "mass_kg": 1210,
+      "provenance": "vehicle.nissan.micra",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "classic-van",
+      "name": "classic van",
+      "class": "van",
+      "wheels": 4,
+      "length_m": 4.48,
+      "width_m": 2.07,
+      "height_m": 2.04,
+      "wheelbase_m": 2.69,
+      "mass_kg": 2270,
+      "provenance": "vehicle.volkswagen.t2",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "classic-van-newer-generation",
+      "name": "classic van (newer generation)",
+      "class": "van",
+      "wheels": 4,
+      "length_m": 4.44,
+      "width_m": 1.77,
+      "height_m": 1.99,
+      "wheelbase_m": 2.66,
+      "mass_kg": 1875,
+      "provenance": "vehicle.volkswagen.t2_2021",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "compact-hatchback",
+      "name": "compact hatchback",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.19,
+      "width_m": 1.82,
+      "height_m": 1.47,
+      "wheelbase_m": 2.51,
+      "mass_kg": 1345,
+      "provenance": "vehicle.seat.leon",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "cross-bicycle",
+      "name": "cross bicycle",
+      "class": "bicycle",
+      "wheels": 2,
+      "length_m": 1.51,
+      "width_m": 0.87,
+      "height_m": 1.61,
+      "wheelbase_m": 0.98,
+      "mass_kg": 15,
+      "provenance": "vehicle.bh.crossbike",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "crossover-suv",
+      "name": "crossover suv",
+      "class": "suv",
+      "wheels": 4,
+      "length_m": 4.86,
+      "width_m": 2.03,
+      "height_m": 1.65,
+      "wheelbase_m": 2.82,
+      "mass_kg": 1955,
+      "provenance": "vehicle.audi.etron",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "cruiser-motorbike",
+      "name": "cruiser motorbike",
+      "class": "motorbike",
+      "wheels": 2,
+      "length_m": 2.35,
+      "width_m": 0.77,
+      "height_m": 1.65,
+      "wheelbase_m": 1.6,
+      "mass_kg": 200,
+      "provenance": "vehicle.harley-davidson.low_rider",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "electric-pickup",
+      "name": "electric pickup",
+      "class": "pickup",
+      "wheels": 4,
+      "length_m": 6.27,
+      "width_m": 2.39,
+      "height_m": 2.1,
+      "wheelbase_m": 3.76,
+      "mass_kg": 3775,
+      "provenance": "vehicle.tesla.cybertruck",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "electric-sedan",
+      "name": "electric sedan",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.79,
+      "width_m": 2.16,
+      "height_m": 1.49,
+      "wheelbase_m": 2.87,
+      "mass_kg": 1850,
+      "provenance": "vehicle.tesla.model3",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "executive-sedan",
+      "name": "executive sedan",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.9,
+      "width_m": 2.13,
+      "height_m": 1.51,
+      "wheelbase_m": 2.94,
+      "mass_kg": 1890,
+      "provenance": "vehicle.lincoln.mkz_2017",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "executive-sedan-newer-generation",
+      "name": "executive sedan (newer generation)",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.89,
+      "width_m": 1.84,
+      "height_m": 1.49,
+      "wheelbase_m": 2.93,
+      "mass_kg": 1610,
+      "provenance": "vehicle.lincoln.mkz_2020",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "fire-truck",
+      "name": "fire truck",
+      "class": "truck",
+      "wheels": 4,
+      "length_m": 8.47,
+      "width_m": 2.89,
+      "height_m": 3.83,
+      "wheelbase_m": 5.25,
+      "mass_kg": 11250,
+      "provenance": "vehicle.carlamotors.firetruck",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "full-size-sedan",
+      "name": "full-size sedan",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 5.36,
+      "width_m": 2.03,
+      "height_m": 1.41,
+      "wheelbase_m": 3.22,
+      "mass_kg": 1840,
+      "provenance": "vehicle.chevrolet.impala",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "full-size-suv",
+      "name": "full-size suv",
+      "class": "suv",
+      "wheels": 4,
+      "length_m": 5.57,
+      "width_m": 2.15,
+      "height_m": 2.05,
+      "wheelbase_m": 3.23,
+      "mass_kg": 2945,
+      "provenance": "vehicle.nissan.patrol_2021",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "hybrid-liftback",
+      "name": "hybrid liftback",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.51,
+      "width_m": 2.01,
+      "height_m": 1.52,
+      "wheelbase_m": 2.71,
+      "mass_kg": 1655,
+      "provenance": "vehicle.toyota.prius",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "large-sedan",
+      "name": "large sedan",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 5.37,
+      "width_m": 1.8,
+      "height_m": 1.57,
+      "wheelbase_m": 3.22,
+      "mass_kg": 1820,
+      "provenance": "vehicle.ford.crown",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "large-van",
+      "name": "large van",
+      "class": "van",
+      "wheels": 4,
+      "length_m": 5.92,
+      "width_m": 1.99,
+      "height_m": 2.56,
+      "wheelbase_m": 3.55,
+      "mass_kg": 3620,
+      "provenance": "vehicle.mercedes.sprinter",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "light-cab-over-truck",
+      "name": "light cab-over truck",
+      "class": "truck",
+      "wheels": 4,
+      "length_m": 5.2,
+      "width_m": 2.63,
+      "height_m": 2.47,
+      "wheelbase_m": 3.22,
+      "mass_kg": 4055,
+      "provenance": "vehicle.carlamotors.carlacola",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "luxury-coupe",
+      "name": "luxury coupe",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 5.03,
+      "width_m": 2.15,
+      "height_m": 1.65,
+      "wheelbase_m": 3.02,
+      "mass_kg": 2140,
+      "provenance": "vehicle.mercedes.coupe",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "luxury-coupe-newer-generation",
+      "name": "luxury coupe (newer generation)",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.67,
+      "width_m": 1.81,
+      "height_m": 1.44,
+      "wheelbase_m": 2.8,
+      "mass_kg": 1460,
+      "provenance": "vehicle.mercedes.coupe_2020",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "microcar",
+      "name": "microcar",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 2.21,
+      "width_m": 1.48,
+      "height_m": 1.38,
+      "wheelbase_m": 1.33,
+      "mass_kg": 540,
+      "provenance": "vehicle.micro.microlino",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "mid-size-suv",
+      "name": "mid-size suv",
+      "class": "suv",
+      "wheels": 4,
+      "length_m": 4.6,
+      "width_m": 1.93,
+      "height_m": 1.85,
+      "wheelbase_m": 2.67,
+      "mass_kg": 1970,
+      "provenance": "vehicle.nissan.patrol",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "muscle-coupe",
+      "name": "muscle coupe",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.72,
+      "width_m": 1.89,
+      "height_m": 1.3,
+      "wheelbase_m": 2.83,
+      "mass_kg": 1390,
+      "provenance": "vehicle.ford.mustang",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "off-road-suv",
+      "name": "off-road suv",
+      "class": "suv",
+      "wheels": 4,
+      "length_m": 3.87,
+      "width_m": 1.91,
+      "height_m": 1.88,
+      "wheelbase_m": 2.24,
+      "mass_kg": 1670,
+      "provenance": "vehicle.jeep.wrangler_rubicon",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "police-sedan",
+      "name": "police sedan",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.97,
+      "width_m": 2.04,
+      "height_m": 1.54,
+      "wheelbase_m": 2.98,
+      "mass_kg": 1875,
+      "provenance": "vehicle.dodge.charger_police",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "police-sedan-newer-generation",
+      "name": "police sedan (newer generation)",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 5.24,
+      "width_m": 1.93,
+      "height_m": 1.64,
+      "wheelbase_m": 3.14,
+      "mass_kg": 1990,
+      "provenance": "vehicle.dodge.charger_police_2020",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "road-bicycle",
+      "name": "road bicycle",
+      "class": "bicycle",
+      "wheels": 2,
+      "length_m": 1.66,
+      "width_m": 0.58,
+      "height_m": 1.62,
+      "wheelbase_m": 1.08,
+      "mass_kg": 15,
+      "provenance": "vehicle.diamondback.century",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "scooter",
+      "name": "scooter",
+      "class": "motorbike",
+      "wheels": 2,
+      "length_m": 1.82,
+      "width_m": 0.87,
+      "height_m": 1.59,
+      "wheelbase_m": 1.24,
+      "mass_kg": 200,
+      "provenance": "vehicle.vespa.zx125",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "small-hatchback",
+      "name": "small hatchback",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 3.81,
+      "width_m": 1.97,
+      "height_m": 1.48,
+      "wheelbase_m": 2.29,
+      "mass_kg": 1335,
+      "provenance": "vehicle.mini.cooper_s",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "small-hatchback-newer-generation",
+      "name": "small hatchback (newer generation)",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.55,
+      "width_m": 2.1,
+      "height_m": 1.77,
+      "wheelbase_m": 2.73,
+      "mass_kg": 2030,
+      "provenance": "vehicle.mini.cooper_s_2021",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "sport-motorbike",
+      "name": "sport motorbike",
+      "class": "motorbike",
+      "wheels": 2,
+      "length_m": 2.04,
+      "width_m": 0.8,
+      "height_m": 1.52,
+      "wheelbase_m": 1.39,
+      "mass_kg": 200,
+      "provenance": "vehicle.kawasaki.ninja",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "sport-sedan",
+      "name": "sport sedan",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 5.01,
+      "width_m": 1.88,
+      "height_m": 1.53,
+      "wheelbase_m": 3.01,
+      "mass_kg": 1730,
+      "provenance": "vehicle.dodge.charger_2020",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "sports-coupe",
+      "name": "sports coupe",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.18,
+      "width_m": 1.99,
+      "height_m": 1.39,
+      "wheelbase_m": 2.51,
+      "mass_kg": 1385,
+      "provenance": "vehicle.audi.tt",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "station-wagon",
+      "name": "station wagon",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 4.61,
+      "width_m": 2.24,
+      "height_m": 1.67,
+      "wheelbase_m": 2.77,
+      "mass_kg": 2070,
+      "provenance": "vehicle.bmw.grandtourer",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "subcompact-hatchback",
+      "name": "subcompact hatchback",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 3.71,
+      "width_m": 1.79,
+      "height_m": 1.55,
+      "wheelbase_m": 2.23,
+      "mass_kg": 1235,
+      "provenance": "vehicle.audi.a2",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "supermini-hatchback",
+      "name": "supermini hatchback",
+      "class": "car",
+      "wheels": 4,
+      "length_m": 3.99,
+      "width_m": 1.85,
+      "height_m": 1.62,
+      "wheelbase_m": 2.39,
+      "mass_kg": 1435,
+      "provenance": "vehicle.citroen.c3",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    },
+    {
+      "id": "supersport-motorbike",
+      "name": "supersport motorbike",
+      "class": "motorbike",
+      "wheels": 2,
+      "length_m": 2.19,
+      "width_m": 0.87,
+      "height_m": 1.53,
+      "wheelbase_m": 1.49,
+      "mass_kg": 200,
+      "provenance": "vehicle.yamaha.yzf",
+      "estimated": [
+        "wheelbase",
+        "mass"
+      ]
+    }
+  ]
+}
