@@ -52,6 +52,8 @@ var _car: Car
 var _camera: Camera3D
 var _interior := false
 var _hud: Label
+## The last traffic reading, for the time of day and demand in the HUD.
+var _demand := {}
 ## Traffic and signals, which come from the core; this is only their drawing.
 var _traffic: Node3D
 var _traffic_on := false
@@ -288,7 +290,26 @@ func traffic_text() -> String:
 		]
 		+ "PLANES DE SEMÁFOROS SINTÉTICOS: inventados, no son los reales de Barcelona"
 	)
+	text += demand_text()
 	return text + ("\n" + _traffic_note if _traffic_note else "")
+
+
+## The HUD line about the time of day and the demand, as the core reports it.
+## The profile source is shown as it comes: `estimate` is a generic curve that
+## was made up, not a measurement.
+func demand_text() -> String:
+	if not _demand.has("hour"):
+		return ""
+	var hour: float = _demand.hour
+	var minutes := int(hour * 60.0) % 1440
+	var source: String = _demand.profile_source
+	var label: String = source
+	if source == "estimate":
+		label += " (estimación genérica, no son datos medidos)"
+	return (
+		"\nHora %02d:%02d · demanda %d %% (objetivo %d coches) · perfil: %s"
+		% [floori(minutes / 60.0), minutes % 60, roundi(float(_demand.demand_factor) * 100.0), _demand.target_vehicles, label]
+	)
 
 
 ## Starts the traffic of the core, replacing the drawing. False when it says no.
@@ -311,6 +332,7 @@ func _draw_traffic() -> void:
 	var reading := bridge.traffic()
 	if reading.ok:
 		_traffic.show_frame(reading)
+		_demand = reading
 	else:
 		_traffic_note = reading.error
 

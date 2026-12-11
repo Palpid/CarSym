@@ -306,5 +306,9 @@ fn traffic_frame(frame: TrafficFrame) -> VarDictionary {
         "widths" => &floats(&frame.widths),
         "signal_states" => &states,
         "despawned" => frame.despawned as i64,
+        "hour" => frame.hour,
+        "demand_factor" => frame.demand_factor,
+        "target_vehicles" => i64::from(frame.target_vehicles),
+        "profile_source" => &GString::from(&frame.profile_source),
     }
 }

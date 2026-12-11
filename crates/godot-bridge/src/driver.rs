@@ -167,6 +167,15 @@ pub struct TrafficFrame {
     pub signal_states: Vec<u8>,
     /// Vehicles that reached a dead end and were replaced.
     pub despawned: u64,
+    /// Hour of the simulated day, in `[0, 24)`.
+    pub hour: f64,
+    /// Fraction of the peak demand wanted at `hour`.
+    pub demand_factor: f64,
+    /// Vehicles the demand asks for now.
+    pub target_vehicles: u32,
+    /// Where the demand curve comes from, as the core reports it: `estimate`
+    /// for the built-in generic curve.
+    pub profile_source: String,
 }
 
 type Scenery = (Vec<DrawnSurface>, f64, Vec<ObstacleView>);
@@ -452,6 +461,10 @@ impl Driver {
             near_radius: None,
             far_radius: None,
             wreck_seconds: None,
+            start_hour: None,
+            time_scale: None,
+            profile: None,
+            profile_path: None,
         });
         let Response::EnableTraffic(enabled) = self.execute(request)? else {
             return Err(unexpected());
@@ -544,6 +557,12 @@ impl Driver {
             despawned: state.despawned,
             ..TrafficFrame::default()
         };
+        if let Some(demand) = &state.demand {
+            frame.hour = demand.hour;
+            frame.demand_factor = demand.demand_factor;
+            frame.target_vehicles = demand.target_vehicles;
+            frame.profile_source = demand.profile_source.clone();
+        }
         for vehicle in &state.vehicles {
             frame.ids.push(vehicle.id);
             frame.positions.push(sim_to_godot([
@@ -1196,6 +1215,12 @@ mod tests {
         assert_eq!(frame.tick, 300);
         assert_eq!(frame.ids.len(), 40);
         assert_eq!(core["tick"], 300);
+        // The time of day arrives as the core reports it, and says it is an estimate.
+        assert_eq!(frame.profile_source, "estimate");
+        assert_eq!(frame.hour, core["hour"].as_f64().unwrap());
+        assert!((frame.hour - (8.0 + 300.0 / 60.0 / 3600.0)).abs() < 1e-9);
+        assert_eq!(frame.demand_factor, core["demand_factor"].as_f64().unwrap());
+        assert_eq!(u64::from(frame.target_vehicles), core["target_vehicles"]);
         for (i, vehicle) in vehicles.iter().enumerate() {
             let pose = &vehicle["pose"];
             let (x, y, z) = (

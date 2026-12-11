@@ -355,6 +355,9 @@ func _check_traffic(main: Node3D) -> void:
 	check(hud.contains("Tráfico: %d coches" % view.vehicle_count()), "HUD count: " + hud)
 	check(hud.contains("modo synthetic"), "HUD signal mode: " + hud)
 	check(hud.contains("SINTÉTICOS"), "HUD says the plans are synthetic: " + hud)
+	check(hud.contains("Hora 08:"), "HUD shows the time of day: " + hud)
+	check(hud.contains("demanda 100 %"), "HUD shows the demand factor: " + hud)
+	check(hud.contains("perfil: estimate"), "HUD says the profile is an estimate: " + hud)
 
 	await _tap(main, KEY_BRACKETRIGHT)
 	check(main.traffic_count() == 50 and main.traffic_view().vehicle_count() >= 47, "] adds ten")
