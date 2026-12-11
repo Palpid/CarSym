@@ -20,7 +20,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 - [x] H2-2 Modelo de tráfico en el núcleo: carriles, seguimiento (IDM), cambio de carril simple, prioridad en cruces. Tests deterministas.
 - [x] H2-3 Semáforos: fases, ciclos, estados por cruce, coches que respetan rojo/ámbar. API + CLI + MCP.
 - [~] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
-- [ ] H2-9 Colisiones físicas con el tráfico: cuerpos físicos solo para el tráfico cercano a vehículos gestionados (jugador, otros jugadores, API), con histéresis; el resto sigue como agentes ligeros (también útil para la réplica P2P). Medir coste con 200 coches.
+- [x] H2-9 Colisiones físicas con el tráfico: cuerpos físicos solo para el tráfico cercano a vehículos gestionados (jugador, otros jugadores, API), con histéresis; el resto sigue como agentes ligeros (también útil para la réplica P2P). Medir coste con 200 coches.
 - [ ] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
 - [ ] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
 - [x] H2-7 Godot: dibujar tráfico y semáforos (solo presentación).
@@ -49,3 +49,10 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 - H2-3: semáforos sintéticos (1add508, b7ff17e). ci/check.sh pasó (Builder); tests de sim-traffic repetidos por mí. 200 coches y 8 cruces con semáforos: 60.151 ticks/s. Planes siempre sintéticos (sim-map no lee <signal>/<controller>). Tests escritos después del código; mutación verificada. Sin revisión nativa (H2-2 y H2-3 sin revisar).
 - H2-4: importador apps/osm2xodr hecho y verificado (ci/check.sh pasó; tests repetidos por mí). PENDIENTE: no hay extracto real del Eixample; Overpass respondió 502 y no se reintentó. Resultados de tráfico son sobre una rejilla sintética 4x4 (60 calles, 25 cruces, 17,3 km de carril). Corregido un bloqueo real en la reserva de cruces de sim-traffic. Descargar el extracto a mano cuando Overpass responda: ver docs/OSM_IMPORT.md.
 - H2-7: tráfico y semáforos en Godot (traffic.gd, godot-bridge). ci/check.sh pasó (Builder); smoke de Godot repetido por mí. Headless: 200 coches 0,47 ms/frame release. NO verificado visualmente: pendiente prueba humana (lista en docs/TEST_REPORT.md). Mapa demo: ci/make-synthetic-grid.sh. Sin revisión nativa.
+
+## H2-9 evidence
+- Commits c0f357d, 732b44c, 8c6c479, 7194b30, e42ef1d (feature/h2-traffic-eixample).
+- Builder ran full ci/check.sh: PASSED. Parent spot check: cargo test -p sim-physics -p sim-traffic -p sim-api all green.
+- Perf (release, 3000 ticks): 200 cars/no managed 28321 ticks/s; 1 managed 11441; 4 managed 7778; 256 cars + 4 managed 6340.
+- Limits: first-contact impulse is wall-like; followers see wrecks only straight ahead; no traffic-to-traffic collisions; not yet watched in Godot.
+- Route: delegated writer. Tests not written red-first (disclosed by Builder).
