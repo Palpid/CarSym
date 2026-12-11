@@ -3233,6 +3233,7 @@ dependencies = [
 name = "sim-api"
 version = "0.1.0"
 dependencies = [
+ "osm2xodr",
  "schemars",
  "serde",
  "serde_json",

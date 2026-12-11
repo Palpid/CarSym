@@ -10,7 +10,8 @@
 //! are ahead and in line. Optional fixed-time signals (synthetic plans, from the
 //! step count) stop them at the line on red. See `docs/TRAFFIC_MODEL.md` for the rules and limits.
 //!
-//! Nothing here reads a clock or iterates a hash map, and all randomness comes
+//! Nothing that shapes the state reads a clock (only `Traffic::step_timed`, a
+//! measuring aid, does) or iterates a hash map, and all randomness comes
 //! from [`sim_core::SimRng`]: the same map, seed, vehicle count and inputs give
 //! the same state, bit for bit, on the same build and platform.
 
@@ -31,6 +32,6 @@ pub use signals::{
 };
 pub use traffic::{
     BODY_HALF_HEIGHT, BODY_MASS_KG, BodyContact, BodyDrive, BodyState, ExternalActor, LodConfig,
-    MANAGED_CLEAR, MAX_BODIES, MAX_COLLISION_HISTORY, MAX_VEHICLES, Traffic, TrafficBody,
-    TrafficCollision, TrafficConfig, TrafficError, TrafficVehicle, VehicleStatus,
+    MANAGED_CLEAR, MAX_BODIES, MAX_COLLISION_HISTORY, MAX_VEHICLES, StepProfile, Traffic,
+    TrafficBody, TrafficCollision, TrafficConfig, TrafficError, TrafficVehicle, VehicleStatus,
 };

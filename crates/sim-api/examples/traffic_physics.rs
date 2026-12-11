@@ -1,10 +1,20 @@
 //! Ticks per second of a world with traffic when managed vehicles drive among
 //! it, so that the traffic near them has physical bodies. Run it in release mode:
-//! `cargo run --release -p sim-api --example traffic_physics`.
 //!
-//! It goes through the JSON interface like any client, so the numbers include
-//! the cost of the requests (one `advance_simulation` per second of simulated
-//! time and one control per vehicle).
+//! - `cargo run --release -p sim-api --example traffic_physics` (H2-9): eight
+//!   straight roads, a request per simulated second.
+//! - `... -- scale [--quick]` (H2-6): the synthetic 4x4 grid with signals, one
+//!   request per tick; mean, p99 and worst cost of a tick for 100 to 3200
+//!   vehicles, 0, 1 and 4 managed vehicles, demand off and on.
+//! - `... -- breakdown [--quick]` (H2-6): where the time of a tick goes inside
+//!   `sim-traffic`, phase by phase, on the same grid.
+//!
+//! The first two go through the JSON interface like any client, so the numbers
+//! include the cost of the requests. Timing lives here and not in the test
+//! suite, because wall-clock assertions are flaky on a loaded machine.
+
+#[path = "traffic_physics/scale.rs"]
+mod scale;
 
 use std::time::Instant;
 
@@ -111,6 +121,15 @@ fn run(vehicles: u32, managed: usize) -> Run {
 }
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next();
+    let quick = args.any(|a| a == "--quick");
+    match mode.as_deref() {
+        Some("scale") => return scale::scale(quick),
+        Some("breakdown") => return scale::breakdown(quick),
+        Some(other) => panic!("unknown mode `{other}`: use `scale`, `breakdown` or nothing"),
+        None => {}
+    }
     for (vehicles, managed) in [(200, 0), (200, 1), (200, 4), (256, 4)] {
         let mut runs: Vec<Run> = (0..5).map(|_| run(vehicles, managed)).collect();
         runs.sort_by(|a, b| a.ticks_per_second.total_cmp(&b.ticks_per_second));

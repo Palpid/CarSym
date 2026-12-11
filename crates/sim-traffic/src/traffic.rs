@@ -17,7 +17,7 @@ use crate::network::Network;
 use crate::signals::{SignalConfig, SignalHead, SignalSettings, SignalState, Signals};
 
 /// Most vehicles one [`Traffic`] holds.
-pub const MAX_VEHICLES: usize = 1_024;
+pub const MAX_VEHICLES: usize = 4_096;
 
 /// How far ahead a vehicle looks for a leader, in metres.
 const LOOKAHEAD: f64 = 120.0;
@@ -37,6 +37,37 @@ const MAX_TIMESTEP: f64 = 0.1;
 const ACTOR_RANGE: f64 = LOOKAHEAD;
 /// Sideways distance within which an actor ahead counts as in line, in metres.
 const ACTOR_LATERAL: f64 = 1.8;
+
+/// The phases of one step, in order.
+#[derive(Debug, Clone, Copy)]
+enum Phase {
+    Demand,
+    Respawn,
+    Order,
+    Junctions,
+    Following,
+    Advance,
+}
+
+/// Wall-clock time per phase, summed over the steps taken with
+/// [`Traffic::step_timed`]. A benchmark aid; it never affects the simulation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StepProfile {
+    pub steps: u64,
+    /// Demand control, including removing a vehicle.
+    pub demand: std::time::Duration,
+    /// Replacing vehicles that left the map.
+    pub respawn: std::time::Duration,
+    /// Ordering the vehicles of each lane.
+    pub order: std::time::Duration,
+    /// Junction reservations and the signal checks they make.
+    pub junctions: std::time::Duration,
+    /// Neighbour lookup, junction stop lines, signals, wrecks, other actors
+    /// and the IDM acceleration of every vehicle.
+    pub following: std::time::Duration,
+    /// Integration, lane changes at lane ends and removal of vehicles that left.
+    pub advance: std::time::Duration,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum TrafficError {
@@ -398,13 +429,44 @@ impl Traffic {
     /// Advances every vehicle by one timestep. `actors` are the other things on
     /// the road, such as the player's car, as they are at the start of the step.
     pub fn step(&mut self, actors: &[ExternalActor]) {
+        self.run_step(actors, &mut |_| {});
+    }
+
+    /// Like [`Traffic::step`], and adds to `profile` the wall-clock time each
+    /// phase took. Only for measuring: the state it leaves is the same as
+    /// `step`'s, and nothing of the clock reaches it.
+    pub fn step_timed(&mut self, actors: &[ExternalActor], profile: &mut StepProfile) {
+        let mut last = std::time::Instant::now();
+        self.run_step(actors, &mut |phase| {
+            let now = std::time::Instant::now();
+            let slot = match phase {
+                Phase::Demand => &mut profile.demand,
+                Phase::Respawn => &mut profile.respawn,
+                Phase::Order => &mut profile.order,
+                Phase::Junctions => &mut profile.junctions,
+                Phase::Following => &mut profile.following,
+                Phase::Advance => &mut profile.advance,
+            };
+            *slot += now - last;
+            last = now;
+        });
+        profile.steps += 1;
+    }
+
+    fn run_step(&mut self, actors: &[ExternalActor], lap: &mut impl FnMut(Phase)) {
         self.steer_demand(actors);
+        lap(Phase::Demand);
         self.respawn(actors);
+        lap(Phase::Respawn);
         self.occupy();
+        lap(Phase::Order);
         self.revoke_unsafe();
         self.reserve();
+        lap(Phase::Junctions);
         let accelerations = self.accelerations(actors);
+        lap(Phase::Following);
         self.advance(&accelerations);
+        lap(Phase::Advance);
         self.tick += 1;
     }
 
