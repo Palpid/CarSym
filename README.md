@@ -17,4 +17,4 @@ godot --path apps/godot-project           # Godot 4.7
 | T | tráfico y semáforos sintéticos (reinicia el recorrido, sin grabación) |
 | `[` `]` | 10 coches menos o más (1 a 256) |
 
-El HUD de tráfico muestra los coches, el modo de semáforos (`synthetic`) y avisa de que los planes son inventados. Para ver tráfico en un mapa grande, genere la rejilla sintética 4x4 (obra propia, MIT, no es OSM) con `ci/make-synthetic-grid.sh` e instálela desde el menú: `docs/OSM_IMPORT.md`. Reglas, controles y límites del tráfico: `docs/TRAFFIC_MODEL.md`. Pruebas: `bash ci/check.sh` (informe en `docs/TEST_REPORT.md`).
+El HUD de tráfico muestra los coches, el modo de semáforos (`synthetic`) y avisa de que los planes son inventados. Para ver tráfico en un mapa grande, genere la rejilla sintética 4x4 (obra propia, MIT, no es OSM) con `ci/make-synthetic-grid.sh` e instálela desde el menú: `docs/OSM_IMPORT.md`. Reglas, controles y límites del tráfico: `docs/TRAFFIC_MODEL.md`. Pruebas: `bash ci/check.sh` (informe en `docs/TEST_REPORT.md`). Informe de cierre de H2 (qué es real, estimado o sintético, rendimiento, límites): `docs/H2_REPORT.md`.
