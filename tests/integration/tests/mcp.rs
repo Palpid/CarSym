@@ -351,8 +351,11 @@ fn resource_limits_and_oversized_input_are_refused() {
         mcp.call("advance_simulation", long),
         Err("limit_exceeded".into())
     );
+    // The map limit (16 MiB) is above the request-line limit (8 MiB), so a map
+    // sent inline is bounded by the line; a 5 MiB one is under both and is
+    // refused only as not being a map. Files and packages go up to the map limit.
     let map = json!({"map": {"xodr": "x".repeat(5 << 20)}});
-    assert_eq!(mcp.call("validate_map", map), Err("limit_exceeded".into()));
+    assert_eq!(mcp.call("validate_map", map), Err("invalid_map".into()));
 
     // Beyond the line limit the transport drops the message unread.
     let id = mcp.post(
