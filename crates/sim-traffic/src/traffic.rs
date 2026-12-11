@@ -473,8 +473,7 @@ impl Traffic {
     /// Replaces vehicles that left the map, a few per step, at the start of a
     /// random lane where there is room.
     fn respawn(&mut self, actors: &[ExternalActor]) {
-        if self.agents.len() + self.bodies.wrecks.len() >= self.target
-            || self.spawnable.is_empty()
+        if self.agents.len() + self.bodies.wrecks.len() >= self.target || self.spawnable.is_empty()
         {
             return;
         }
@@ -508,13 +507,16 @@ impl Traffic {
     /// Whether a vehicle could be put `u` metres into `lane`. Reads `by_lane`
     /// as indexed by [`Traffic::respawn`].
     fn is_clear(&self, lane: usize, u: f64, params: &IdmParams) -> bool {
-        let same_lane = self.by_lane[lane].iter().map(|&i| &self.agents[i]).all(|a| {
-            if a.u >= u {
-                a.u - u - (a.params.length + params.length) / 2.0 >= params.min_gap + 2.0
-            } else {
-                u - a.u >= CLEAR_BEHIND
-            }
-        });
+        let same_lane = self.by_lane[lane]
+            .iter()
+            .map(|&i| &self.agents[i])
+            .all(|a| {
+                if a.u >= u {
+                    a.u - u - (a.params.length + params.length) / 2.0 >= params.min_gap + 2.0
+                } else {
+                    u - a.u >= CLEAR_BEHIND
+                }
+            });
         same_lane && self.clear_behind(lane, u, CLEAR_BEHIND, 0)
     }
 
