@@ -23,6 +23,7 @@ const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
 const API_TRAFFIC: &str = "crates/sim-api/tests/traffic.rs";
 const API_COLLISIONS: &str = "crates/sim-api/tests/traffic_collisions.rs";
 const API_DEMAND: &str = "crates/sim-api/tests/traffic_demand.rs";
+const API_CAP: &str = "crates/sim-api/tests/traffic_cap.rs";
 const BRIDGE: &str = "crates/godot-bridge/src/driver.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
