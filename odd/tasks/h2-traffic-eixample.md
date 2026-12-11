@@ -21,7 +21,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 - [x] H2-3 Semáforos: fases, ciclos, estados por cruce, coches que respetan rojo/ámbar. API + CLI + MCP.
 - [~] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
 - [x] H2-9 Colisiones físicas con el tráfico: cuerpos físicos solo para el tráfico cercano a vehículos gestionados (jugador, otros jugadores, API), con histéresis; el resto sigue como agentes ligeros (también útil para la réplica P2P). Medir coste con 200 coches.
-- [ ] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
+- [x] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
 - [ ] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
 - [x] H2-7 Godot: dibujar tráfico y semáforos (solo presentación).
 - [ ] H2-8 Informe: qué es real, qué es estimado, rendimiento, límites.
@@ -56,3 +56,9 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 - Perf (release, 3000 ticks): 200 cars/no managed 28321 ticks/s; 1 managed 11441; 4 managed 7778; 256 cars + 4 managed 6340.
 - Limits: first-contact impulse is wall-like; followers see wrecks only straight ahead; no traffic-to-traffic collisions; not yet watched in Godot.
 - Route: delegated writer. Tests not written red-first (disclosed by Builder).
+
+## H2-5 evidence
+- Commits b5d159c, e4fd5e6, f8f7311, 232629c, 4a678f4, fa20b83.
+- Builder ran full ci/check.sh: PASSED. Parent spot check: demand (15) and traffic_demand (9) tests green.
+- Default curve is a generic estimate (profile_source "estimate"), no real hourly data exists; count follows cap*factor, nothing changes within 80 m of managed vehicles.
+- Perf within noise (200 cars: ~137k to ~143k ticks/s). Tests written after code (no RED). Limits: one curve per map, no origin-destination, HUD not visually verified, no key for clock (use time_scale).
