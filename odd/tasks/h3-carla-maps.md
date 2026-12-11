@@ -15,7 +15,7 @@ Convert a complete, authorised CARLA map (first target: Town05) into an installa
 - [x] H3-2 Acquisition + reproducible pipeline: script that obtains Town05 .xodr for a pinned CARLA version (export from a server or Content tarball), records SHA-256 and size, stores it outside git (data/raw).
 - [x] H3-3 Importer gaps in sim-map found by probing Town05 (poly3/paramPoly3, tolerances, lateralProfile, junction types), with trimmed fixtures and tests. Unsupported errors are the work list.
 - [x] H3-4 Converter + package: wrap the .xodr into `.carsymmap` (spawn points, barriers, attribution), respect the 4 MiB limit, `simctl map validate`, traffic run.
-- [ ] H3-5 Vehicle catalogue: data-only manifest (dimensions, mass, class, blueprint id), generic names.
+- [x] H3-5 Vehicle catalogue: data-only manifest (dimensions, mass, class, blueprint id), generic names.
 - [ ] H3-6 Install and verify: docs, install/remove, end-to-end simctl check, owner check in Godot.
 
 ## Known risks
@@ -28,3 +28,4 @@ Large Maps exceed the 4 MiB limit; signals/objects are ignored by the importer (
 - Parent re-ran: carla2carsymmap traffic test passes with no SKIPPED: 100 cars 5.34 m/s, longest stop 41.9 s; 200 cars 4.48 m/s, 81.0 s; 0 despawns; largest component 93.4 %. Full ci/check.sh PASSED (builder). Real-map tests skip in a clean clone.
 - Open: H3-5 catalogue, H3-6 install/Godot check by owner; no native review of H3 yet; signals/objects in the xodr are ignored (synthetic signals).
 - Owner checked Town05 in Godot (2026-12-11): works, also fine with 2048 vehicles.
+- H3-5 c483959, 6c3f8b8, d469214, e0c1d77, 8257527: data-only catalogue assets/vehicles/carla-vehicles.json (39 CARLA 0.9.15 blueprints, generic names, provenance = blueprint id), `list_vehicle_catalogue` (CLI + MCP), 32 four-wheeled drivable, 7 two-wheeled listed non-drivable. Sizes from CARLA 0.9.16 blueprint_sizes_vehicle.json (not verified identical to 0.9.15); wheelbase and mass are estimates on all rows (~30 % error); suspension/tyres/engine derived (`placeholder: true`). Parent re-ran catalogue (10) and vehicles (5) tests; builder full ci/check.sh PASSED. Godot menu still lists only 3 vehicles (menu.gd/smoke.gd outside builder surface).
