@@ -323,10 +323,14 @@ impl Driver {
                     error: map.error,
                 })
                 .collect(),
+            // The menu offers the hand-picked vehicles only: the rows of the
+            // vehicle catalogue (also valid in `start`) need a menu that can
+            // group 30 more entries, which is the presentation's decision.
             vehicles: vehicles
                 .vehicles
                 .iter()
-                .map(|vehicle| vehicle.id.to_string())
+                .filter(|vehicle| vehicle.catalogue.is_none())
+                .map(|vehicle| vehicle.id.clone())
                 .collect(),
         })
     }
@@ -1141,11 +1145,13 @@ mod tests {
         let catalog = drivable().catalog().unwrap();
         assert_eq!(catalog.maps[0].id, "carsym-circuit");
         assert_eq!(catalog.maps[0].spawn_points[0], "salida");
-        // The hand-picked vehicles first, then the drivable ones of the vehicle
-        // catalogue (the other seven have two wheels).
-        assert_eq!(catalog.vehicles[..3], ["sedan", "compact", "van"]);
-        assert_eq!(catalog.vehicles.len(), 3 + 32);
-        assert!(catalog.vehicles.contains(&"electric-sedan".to_string()));
+        // The menu lists the hand-picked vehicles only, but a catalogue vehicle
+        // can still be started by id.
+        assert_eq!(catalog.vehicles, ["sedan", "compact", "van"]);
+        let stage = drivable().start(&circuit("electric-sedan")).unwrap();
+        let spec = sim_api::vehicle("electric-sedan").unwrap();
+        assert_eq!(stage.chassis_size[0], 2.0 * spec.chassis_half_extents[0]);
+        assert_eq!(stage.chassis_size[0], 4.79);
     }
 
     #[test]
