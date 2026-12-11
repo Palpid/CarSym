@@ -1,14 +1,13 @@
-//! Map packages and the vehicle catalog.
+//! Map packages.
 
 use sim_assets::{EXTENSION, MapStore, Package};
 use sim_core::Pose;
 use sim_map::LaneId;
-use sim_physics::VehicleSpec;
 
 use crate::map::{self, package_limits};
 use crate::{
     ApiError, CreateMapPackage, ErrorCode, FileAccess, Limits, MapList, MapListing, MapPackageInfo,
-    PackageCreated, PackageInstalled, PackageValidation, SpawnPose, VehicleInfo, VehicleList,
+    PackageCreated, PackageInstalled, PackageValidation, SpawnPose,
 };
 
 pub(crate) fn list(maps: &MapStore, limits: &Limits) -> Result<MapList, ApiError> {
@@ -125,17 +124,4 @@ pub(crate) fn install(
         version: package.manifest().version.clone(),
         replaced_version,
     })
-}
-
-pub(crate) fn vehicles() -> VehicleList {
-    VehicleList {
-        vehicles: VehicleSpec::catalog()
-            .into_iter()
-            .map(|(id, spec)| VehicleInfo {
-                id,
-                placeholder: true,
-                spec,
-            })
-            .collect(),
-    }
 }

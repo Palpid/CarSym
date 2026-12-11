@@ -507,6 +507,19 @@ fn an_agent_can_package_install_and_drive_a_map() {
         mcp.tool("list_vehicles", json!({}))["vehicles"][1]["id"],
         "compact"
     );
+    // The vehicle catalogue is data: generic names with the CARLA blueprint as
+    // provenance, and a drivable row can be chosen for a world.
+    let catalogue = mcp.tool("list_vehicle_catalogue", json!({}));
+    let rows = catalogue["vehicles"].as_array().unwrap();
+    assert_eq!(rows.len(), 39);
+    let pickup = rows.iter().find(|r| r["id"] == "electric-pickup").unwrap();
+    assert_eq!(pickup["provenance"], "vehicle.tesla.cybertruck");
+    assert_eq!(pickup["drivable"], true);
+    let created = mcp.tool(
+        "create_world",
+        json!({"seed": 1, "vehicle": "electric-pickup"}),
+    );
+    assert_eq!(created["vehicle"], "electric-pickup");
 
     let session = mcp.tool(
         "create_world",

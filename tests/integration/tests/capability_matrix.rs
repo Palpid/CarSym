@@ -20,6 +20,7 @@ const API_CIRCUIT: &str = "crates/sim-api/tests/circuit.rs";
 const G08: &str = "tests/integration/tests/replay.rs";
 const API_REPLAY: &str = "crates/sim-api/tests/replay.rs";
 const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
+const API_VEHICLES: &str = "crates/sim-api/tests/vehicles.rs";
 const API_TRAFFIC: &str = "crates/sim-api/tests/traffic.rs";
 const API_COLLISIONS: &str = "crates/sim-api/tests/traffic_collisions.rs";
 const API_DEMAND: &str = "crates/sim-api/tests/traffic_demand.rs";
@@ -38,6 +39,7 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("create_map_package", &["map", "pack"]),
     ("install_map_package", &["map", "install"]),
     ("list_vehicles", &["vehicle", "list"]),
+    ("list_vehicle_catalogue", &["vehicle", "catalogue"]),
     ("replay_recording", &["replay", "run"]),
     ("run_scenario", &["scenario", "run"]),
 ];
@@ -83,6 +85,19 @@ fn tests_of(operation: &str) -> Tests {
             ),
             CLI_PACKAGES,
             AGENT_PACKAGES,
+            (
+                API_VEHICLES,
+                "list_vehicles_adds_the_drivable_rows_after_the_hand_picked_ones",
+            ),
+        ],
+        "list_vehicle_catalogue" => &[
+            (
+                API_VEHICLES,
+                "the_catalogue_is_listed_with_its_sources_and_estimates",
+            ),
+            CLI_PACKAGES,
+            AGENT_PACKAGES,
+            (G03, "a_drive_on_a_map_is_identical_everywhere"),
         ],
         "create_world" => &[DRIVE, SAME, GODOT],
         "destroy_world" => &[
@@ -244,7 +259,7 @@ const GAPS: &[(&str, &str, &str)] = &[
     (
         "especificación de vehículo propia",
         "sim_physics::VehicleSpec",
-        "solo se puede elegir uno de los vehículos provisionales de `list_vehicles`; no se aceptan especificaciones nuevas",
+        "solo se puede elegir uno de los vehículos de `list_vehicles` (provisionales o del catálogo); no se aceptan especificaciones nuevas",
     ),
     (
         "muestreo de la línea central de un carril",

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use sim_assets::{Manifest, SpawnPoint};
+use sim_assets::{CatalogueVehicle, Manifest, SpawnPoint};
 use sim_core::{EntityId, EntitySnapshot, Event, Pose, SurfacePatch, WorldSnapshot};
 use sim_map::{DrivingDirection, LaneId, LaneType, Road};
 use sim_physics::{BoxObstacle, VehicleSpec};
@@ -945,10 +945,40 @@ pub struct PackageInstalled {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct VehicleInfo {
-    pub id: &'static str,
-    /// True: the values are hand-picked, not measured from a real vehicle.
+    pub id: String,
+    /// True: the dynamics (suspension, tyres, engine, brakes) are hand-picked or
+    /// derived from the class, not measured from a real vehicle. The body of a
+    /// catalogue vehicle is in `catalogue`.
     pub placeholder: bool,
     pub spec: VehicleSpec,
+    /// The row of the vehicle catalogue that `spec` was built from. Absent for
+    /// the hand-picked vehicles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<CatalogueVehicle>,
+}
+
+/// One row of the vehicle catalogue.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CatalogueRow {
+    #[serde(flatten)]
+    pub vehicle: CatalogueVehicle,
+    /// Whether `create_world` can use it: only vehicles with four wheels.
+    pub drivable: bool,
+}
+
+/// The vehicle catalogue: measured bodies with generic names, as data.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct VehicleCatalogueInfo {
+    pub id: String,
+    pub version: String,
+    /// Where the readings come from, with the revision.
+    pub source: String,
+    pub license: String,
+    pub attribution: String,
+    /// For each estimated number, how it was worked out.
+    pub estimate_methods: BTreeMap<String, String>,
+    /// Ordered by id.
+    pub vehicles: Vec<CatalogueRow>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

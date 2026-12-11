@@ -27,6 +27,7 @@ fn capabilities_list_exactly_the_implemented_operations() {
         "create_map_package",
         "install_map_package",
         "list_vehicles",
+        "list_vehicle_catalogue",
         "create_world",
         "destroy_world",
         "spawn_actor",

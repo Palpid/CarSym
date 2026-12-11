@@ -74,8 +74,10 @@ enum MapCommand {
 
 #[derive(Subcommand)]
 enum VehicleCommand {
-    /// List the vehicles; their values are placeholders.
+    /// List the vehicles a world can use: hand-picked and from the catalogue.
     List,
+    /// List the vehicle catalogue: generic names, sizes, masses and provenance.
+    Catalogue,
 }
 
 #[derive(Subcommand)]
@@ -182,6 +184,7 @@ fn run(command: Command) -> io::Result<u8> {
             ("install_map_package", json!({"path": file}))
         }
         Command::Vehicle(VehicleCommand::List) => ("list_vehicles", json!({})),
+        Command::Vehicle(VehicleCommand::Catalogue) => ("list_vehicle_catalogue", json!({})),
         Command::Replay(ReplayCommand::Run { file }) => {
             ("replay_recording", json!({"recording": {"path": file}}))
         }

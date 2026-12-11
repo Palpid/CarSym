@@ -18,6 +18,7 @@ use sim_traffic::{
     SignalConfig, Traffic, TrafficBody, TrafficConfig,
 };
 
+use crate::catalogue;
 use crate::map::{self, LoadedMap};
 use crate::{
     ApiError, ErrorCode, LanePoint, Limits, ObstacleKind, ObstacleView, ReplayState, SpawnAt,
@@ -34,17 +35,19 @@ pub fn vehicle_spec() -> VehicleSpec {
 /// The specification of a vehicle of the catalog. Presentation reads it to draw
 /// a car of the size that is simulated.
 pub fn vehicle(id: &str) -> Result<VehicleSpec, ApiError> {
-    VehicleSpec::catalog()
+    if let Some((_, spec)) = VehicleSpec::catalog()
         .into_iter()
         .find(|(name, _)| *name == id)
-        .map(|(_, spec)| spec)
-        .ok_or_else(|| {
-            ApiError::new(
-                ErrorCode::InvalidArgument,
-                format!("unknown vehicle `{id}`"),
-            )
-            .with_hint("list_vehicles lists them")
-        })
+    {
+        return Ok(spec);
+    }
+    catalogue::spec(id)?.ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            format!("unknown vehicle `{id}`"),
+        )
+        .with_hint("list_vehicles lists them")
+    })
 }
 
 pub(crate) struct Session {

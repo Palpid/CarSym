@@ -8,6 +8,7 @@
 //! each input and output.
 
 mod api;
+mod catalogue;
 mod contract;
 mod diagnostics;
 mod error;

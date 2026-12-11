@@ -272,6 +272,7 @@ fn map_requests() -> Vec<Vec<(&'static str, Value)>> {
     let boxes = vec![circuit, ("get_obstacles", json!({"session_id": "s-1"}))];
     let catalogue = vec![
         ("list_vehicles", json!({})),
+        ("list_vehicle_catalogue", json!({})),
         ("get_map_package", json!({"id": "carsym-circuit"})),
     ];
     vec![drive, surface, scenario, package, catalogue, crash, boxes]

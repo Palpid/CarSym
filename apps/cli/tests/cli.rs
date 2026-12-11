@@ -342,6 +342,15 @@ fn map_packages_are_managed_from_the_command_line() {
     assert_eq!(code, 0);
     assert_eq!(reply["result"]["vehicles"][0]["id"], "sedan");
 
+    let (code, reply) = run(&["vehicle", "catalogue"]);
+    assert_eq!((code, &reply["op"]), (0, &json!("list_vehicle_catalogue")));
+    assert_eq!(reply["result"]["vehicles"].as_array().unwrap().len(), 39);
+    assert_eq!(reply["result"]["vehicles"][0]["id"], "ambulance");
+    assert_eq!(
+        reply["result"]["vehicles"][0]["provenance"],
+        "vehicle.ford.ambulance"
+    );
+
     let (code, reply) = run(&["map", "info", "nothing"]);
     assert_eq!((code, &reply["error"]["code"]), (4, &json!("unknown_map")));
 

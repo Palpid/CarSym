@@ -145,7 +145,9 @@ fn vehicles_are_listed_as_placeholders_and_chosen_per_world() {
     let list = ok(&mut api, json!({"op": "list_vehicles"}));
     let vehicles = list["vehicles"].as_array().unwrap();
     let ids: Vec<&str> = vehicles.iter().map(|v| v["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["sedan", "compact", "van"]);
+    // The catalogue vehicles follow (crates/sim-api/tests/vehicles.rs).
+    assert_eq!(ids[..3], ["sedan", "compact", "van"]);
+    let ids = &ids[..3];
     assert!(vehicles.iter().all(|v| v["placeholder"] == true));
 
     let rest: Vec<f64> = ids

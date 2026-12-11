@@ -15,7 +15,7 @@ use crate::{
     PackageCreated, PackageFile, PackageId, PackageInstalled, PackageValidation, RecordingSaved,
     ReplayOpened, ReplayReport, ReplayRequest, RoadSurfacePage, RunScenario, SaveRecording,
     ScenarioResult, SessionRef, SignalsEnabled, SignalsState, SpawnActor, TrafficEnabled,
-    TrafficState, VehicleList, WorldCreated, WorldDestroyed, WorldState,
+    TrafficState, VehicleCatalogueInfo, VehicleList, WorldCreated, WorldDestroyed, WorldState,
 };
 
 /// One implemented operation.
@@ -138,8 +138,11 @@ operations! {
         "sim_assets::MapStore::install",
         "Validate a local map package file and install it for the current user.";
     ListVehicles(NoArguments) -> VehicleList, "list_vehicles", false,
-        "sim_physics::VehicleSpec::catalog",
-        "List the vehicles that a world can use; their values are placeholders.";
+        "sim_physics::VehicleSpec::catalog + from_body",
+        "List the vehicles that a world can use: three hand-picked ones and those of the vehicle catalogue with four wheels. Their dynamics are placeholders.";
+    ListVehicleCatalogue(NoArguments) -> VehicleCatalogueInfo, "list_vehicle_catalogue", false,
+        "sim_assets::VehicleCatalogue",
+        "List the vehicle catalogue: generic names, class, size, wheelbase and mass of road vehicles read from CARLA blueprints, with their provenance and which numbers are estimates.";
     CreateWorld(CreateWorld) -> WorldCreated, "create_world", true,
         "sim_physics::Simulation::new",
         "Create a session holding one world with an explicit seed.";

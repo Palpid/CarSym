@@ -15,7 +15,7 @@ use crate::{
     TrafficDemandState, TrafficEnabled, TrafficPhysics, TrafficState, TrafficVehicleState,
     TrafficVehicleStatus, WorldCreated, WorldDestroyed, WorldState, vehicle,
 };
-use crate::{diagnostics, map, maps, replay, scenario, strict};
+use crate::{catalogue, diagnostics, map, maps, replay, scenario, strict};
 use sim_replay::Setup;
 use sim_traffic::{DemandConfig, DemandProfile, SignalConfig, VehicleStatus};
 
@@ -24,7 +24,7 @@ const LIMITATIONS: &[&str] = &[
     "The road surface is level across: no superelevation, raised kerbs or terrain, and no markings.",
     "Where the lanes of a sloping junction overlap at different heights the highest one is driven on.",
     "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
-    "The vehicles of list_vehicles have placeholder values not measured from real cars, and a world uses one kind.",
+    "The three first vehicles of list_vehicles have placeholder values not measured from real cars; for those of the vehicle catalogue the size, wheelbase and mass come from CARLA blueprints (wheelbase and mass are mostly estimates, see list_vehicle_catalogue) and the suspension, tyres and engine are derived from the class. Two-wheeled vehicles are listed but cannot be driven. A world uses one kind.",
     "Map packages hold OpenDRIVE only: no scenery, no markings and no signature; there is no uninstall.",
     "Traffic is AI vehicles that follow lane centrelines, do not change lanes, include no pedestrians and are not recorded. Only those within 40 m of a managed vehicle (default) have a physical body; one that a managed vehicle hits leaves its lane, becomes a wreck for 10 s (default) and is then replaced. Traffic vehicles do not collide with each other or with fixed boxes. Other actors only count as leaders when ahead, in line and heading the same way. Traffic signals are opt-in, fixed-time, two-phase and synthetic (no real cycles exist, and map signals are not read); they do not detect traffic or turn arrows. There are no sensors, weather or benchmarks.",
     "A recording replays only with the same build on the same platform and the same map package; it needs a map package or no map, and holds at most 36000 ticks.",
@@ -418,7 +418,10 @@ impl Api {
             Request::InstallMapPackage(request) => Response::InstallMapPackage(Box::new(
                 maps::install(&request.path, &self.files, &self.maps, &limits)?,
             )),
-            Request::ListVehicles(_) => Response::ListVehicles(Box::new(maps::vehicles())),
+            Request::ListVehicles(_) => Response::ListVehicles(Box::new(catalogue::vehicles()?)),
+            Request::ListVehicleCatalogue(_) => {
+                Response::ListVehicleCatalogue(Box::new(catalogue::catalogue()?))
+            }
             Request::EnableTraffic(request) => {
                 let demand = demand_config(&request, &self.files)?;
                 let session = self.session(&request.session_id)?;
