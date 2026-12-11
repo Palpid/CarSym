@@ -19,7 +19,8 @@ Las columnas CLI y MCP se rellenan preguntando a los binarios reales. En CLI, `s
 | `validate_map_package` | `sim_assets::Package::read` | `map validate`, `session` | `validate_map_package` | NO | `a_package_is_created_validated_installed_and_driven_on`, `map_packages_are_managed_from_the_command_line`, `an_agent_can_package_install_and_drive_a_map` |
 | `create_map_package` | `sim_assets::Package::build` | `map pack`, `session` | `create_map_package` | NO | `a_package_is_created_validated_installed_and_driven_on`, `map_packages_are_managed_from_the_command_line`, `an_agent_can_package_install_and_drive_a_map` |
 | `install_map_package` | `sim_assets::MapStore::install` | `map install`, `session` | `install_map_package` | juego | `a_package_is_created_validated_installed_and_driven_on`, `map_packages_are_managed_from_the_command_line`, `an_agent_can_package_install_and_drive_a_map` |
-| `list_vehicles` | `sim_physics::VehicleSpec::catalog` | `vehicle list`, `session` | `list_vehicles` | juego | `vehicles_are_listed_as_placeholders_and_chosen_per_world`, `map_packages_are_managed_from_the_command_line`, `an_agent_can_package_install_and_drive_a_map` |
+| `list_vehicles` | `sim_physics::VehicleSpec::catalog + from_body` | `vehicle list`, `session` | `list_vehicles` | juego | `vehicles_are_listed_as_placeholders_and_chosen_per_world`, `map_packages_are_managed_from_the_command_line`, `an_agent_can_package_install_and_drive_a_map`, `list_vehicles_adds_the_drivable_rows_after_the_hand_picked_ones` |
+| `list_vehicle_catalogue` | `sim_assets::VehicleCatalogue` | `vehicle catalogue`, `session` | `list_vehicle_catalogue` | NO | `the_catalogue_is_listed_with_its_sources_and_estimates`, `map_packages_are_managed_from_the_command_line`, `an_agent_can_package_install_and_drive_a_map`, `a_drive_on_a_map_is_identical_everywhere` |
 | `create_world` | `sim_physics::Simulation::new` | `session` | `create_world` | juego | `a_vehicle_can_be_spawned_driven_and_observed`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
 | `destroy_world` | `sim_api::Api` | `session` | `destroy_world` | juego | `sessions_are_isolated_and_their_ids_are_never_reused`, `an_agent_can_create_drive_and_observe_a_world` |
 | `spawn_actor` | `sim_core::Command::Spawn` | `session` | `spawn_actor` | juego | `a_world_with_a_map_spawns_on_its_lanes`, `the_same_requests_give_identical_snapshots_everywhere`, `the_godot_render_loop_matches_the_api` |
@@ -47,6 +48,6 @@ Capacidades del núcleo sin acceso desde CLI ni MCP.
 
 | CAPABILITY | CORE | CLI | MCP | GUI | MOTIVO |
 |---|---|---|---|---|---|
-| especificación de vehículo propia | `sim_physics::VehicleSpec` | NO | NO | NO | solo se puede elegir uno de los vehículos provisionales de `list_vehicles`; no se aceptan especificaciones nuevas |
+| especificación de vehículo propia | `sim_physics::VehicleSpec` | NO | NO | NO | solo se puede elegir uno de los vehículos de `list_vehicles` (provisionales o del catálogo); no se aceptan especificaciones nuevas |
 | muestreo de la línea central de un carril | `sim_map::LaneGraph::centerline` | NO | NO | NO | `get_map_info` solo da el punto de entrada de cada carril |
 | generador aleatorio del mundo | `sim_core::World::rng_mut` | NO | NO | NO | ninguna operación consume aleatoriedad todavía |

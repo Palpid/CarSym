@@ -29,6 +29,10 @@ El importador `osm2xodr` (`apps/osm2xodr`, herramienta offline, no incluida en e
 
 Los mapas derivados de CARLA (<https://carla.org>, versión 0.9.15, contenido `20231108_c5101a5`) se convierten con autorización escrita del equipo del proyecto CARLA (CVC/UAB), que cubre convertir, portar y redistribuir sus mapas y activos con reconocimiento de CARLA; el material de terceros sigue bajo su propia licencia. Licencias publicadas por CARLA: código MIT, activos específicos CC-BY. Marcas de vehículos y contenido de Unreal Engine son de terceros y no se redistribuyen. Los mapas viven aparte, con su `ATTRIBUTION.md`, y no entran en el binario ni en el paquete de distribución. Ver `docs/DATA_LICENSES.md` (sección 6) y `docs/CARLA_IMPORT.md`.
 
+## Catálogo de vehículos de CARLA (H3-5)
+
+`assets/vehicles/carla-vehicles.json` es un catálogo solo de datos (medidas, masa, clase y el id del blueprint de CARLA como procedencia) con nombres genéricos, hecho con medidas del repositorio de CARLA (<https://carla.org>, código MIT, activos propios CC-BY) y con la autorización escrita del equipo del proyecto CARLA (CVC/UAB) para sus activos. No lleva mallas, texturas ni logotipos, y los nombres de marca y modelo, de terceros, no se redistribuyen. Reconocimiento: "CARLA Simulator, CVC/UAB, <https://carla.org>". A diferencia de los mapas, este archivo va dentro del binario. Ver `docs/VEHICLE_CATALOGUE.md`.
+
 ## Interfaz gráfica
 
 - `godot` (gdext) es MPL-2.0, copyleft a nivel de fichero. Se usa sin modificar desde crates.io. La distribución incluye el texto de la MPL-2.0 e indica dónde obtener el código fuente de las versiones usadas; si se modifica algún fichero de gdext, esos ficheros deben publicarse bajo MPL-2.0.

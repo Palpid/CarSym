@@ -18,7 +18,8 @@ cargo build --release -p simctl
 | `simctl map info <MAPA>` | `get_map_package` o `get_map_info` | Un paquete por su `id`, o un archivo OpenDRIVE. Un `id` no tiene puntos ni barras: un archivo sin extensión se escribe `./nombre` |
 | `simctl map pack <DIRECTORIO> <SALIDA.carsymmap>` | `create_map_package` | Crea un paquete; no sobrescribe |
 | `simctl map install <ARCHIVO>` | `install_map_package` | Valida e instala un paquete local para el usuario |
-| `simctl vehicle list` | `list_vehicles` | Vehículos disponibles, con valores provisionales |
+| `simctl vehicle list` | `list_vehicles` | Vehículos que un mundo puede usar: tres a mano y los conducibles del catálogo |
+| `simctl vehicle catalogue` | `list_vehicle_catalogue` | El catálogo de vehículos: nombres genéricos, medidas, masa y procedencia (`docs/VEHICLE_CATALOGUE.md`) |
 | `simctl scenario run <ARCHIVO> [--events-from N]` | `run_scenario` | Ejecuta un escenario declarativo; `--events-from` salta los primeros N eventos |
 | `simctl replay run <ARCHIVO>` | `replay_recording` | Reproduce una grabación y la compara; sale con 3 si diverge |
 | `simctl session` | todas | Lee una petición JSON por línea de la entrada estándar |
@@ -106,7 +107,7 @@ simctl session <<'END'
 END
 ```
 
-`list_vehicles` da `sedan` (el de por defecto), `compact` y `van`, todos con `placeholder: true`: valores elegidos a mano, no medidos de un coche real. Todos los vehículos de un mundo son del mismo tipo. Los escenarios admiten el mismo campo `vehicle`.
+`list_vehicles` da primero `sedan` (el de por defecto), `compact` y `van`, valores elegidos a mano, no medidos de un coche real, y después los vehículos de cuatro ruedas del catálogo (por ejemplo `electric-sedan`, `fire-truck`), con sus medidas, su masa y la fila del catálogo en `catalogue`. Todos llevan `placeholder: true`: la suspensión, los neumáticos y el motor son valores provisionales (los del catálogo, derivados de su clase). `list_vehicle_catalogue` lista las 39 filas, también las de dos ruedas, que no se pueden conducir (`drivable: false`). Todos los vehículos de un mundo son del mismo tipo. Los escenarios admiten el mismo campo `vehicle`.
 
 ## Eventos
 

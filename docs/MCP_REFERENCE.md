@@ -39,7 +39,8 @@ Los mapas se instalan en el directorio de datos del usuario (`docs/MAP_FORMAT.md
 | `validate_map_package` | no | Comprueba un archivo de paquete |
 | `create_map_package` | escribe | Crea un paquete desde un directorio; no sobrescribe |
 | `install_map_package` | escribe | Valida e instala un paquete local |
-| `list_vehicles` | no | Vehículos, con valores provisionales |
+| `list_vehicles` | no | Vehículos que un mundo puede usar, con valores provisionales |
+| `list_vehicle_catalogue` | no | Catálogo de vehículos (solo datos): nombres genéricos, medidas, masa y procedencia |
 | `create_world` | sí | Crea una sesión con un mundo y semilla explícita |
 | `destroy_world` | sí | Destruye la sesión |
 | `spawn_actor` | sí | Añade un vehículo en una posición o un carril |
