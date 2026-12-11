@@ -21,6 +21,7 @@ const G08: &str = "tests/integration/tests/replay.rs";
 const API_REPLAY: &str = "crates/sim-api/tests/replay.rs";
 const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
 const API_TRAFFIC: &str = "crates/sim-api/tests/traffic.rs";
+const BRIDGE: &str = "crates/godot-bridge/src/driver.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
 const COMMANDS: &[(&str, &[&str])] = &[
@@ -154,6 +155,10 @@ fn tests_of(operation: &str) -> Tests {
             ),
             (CLI, "traffic_is_driven_from_a_session"),
             (MCP, "an_agent_can_add_traffic_to_a_world_and_read_it"),
+            (
+                BRIDGE,
+                "traffic_arrives_as_the_core_reports_it_in_the_godot_frame",
+            ),
         ],
         "enable_signals" | "get_signals" => &[
             (
@@ -163,6 +168,10 @@ fn tests_of(operation: &str) -> Tests {
             (API_TRAFFIC, "signal_requests_are_validated_and_bounded"),
             (CLI, "signals_are_driven_from_a_session"),
             (MCP, "an_agent_can_add_signals_to_traffic_and_read_them"),
+            (
+                BRIDGE,
+                "signals_are_placed_at_the_stop_lines_and_show_the_core_colour",
+            ),
         ],
         other => panic!("{other} has no tests listed in the capability matrix"),
     }
@@ -178,6 +187,9 @@ const GUI: &[(&str, &str)] = &[
     ("get_world_snapshot", "GetWorldSnapshot"),
     ("get_road_surface", "GetRoadSurface"),
     ("get_obstacles", "GetObstacles"),
+    ("enable_traffic", "EnableTraffic"),
+    ("get_traffic", "GetTraffic"),
+    ("enable_signals", "EnableSignals"),
     ("save_recording", "SaveRecording"),
     ("open_replay", "OpenReplay"),
     ("list_maps", "ListMaps"),

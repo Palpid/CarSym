@@ -6,12 +6,17 @@ extends Node3D
 const Menu := preload("res://menu.gd")
 const Look := preload("res://look.gd")
 const Car := preload("res://car.gd")
+const Traffic := preload("res://traffic.gd")
 
 const SEED := 1
 const CHASE_DISTANCE := 9.0
 const CHASE_HEIGHT := 3.5
+## Vehicles asked for when traffic is switched on, and the step of [ and ].
+const TRAFFIC_DEFAULT := 40
+const TRAFFIC_STEP := 10
 const HELP := (
 	"W/S/A/D o flechas · E marcha atrás · C cámara · G grabar · R reiniciar · Esc menú\n"
+	+ "T tráfico y semáforos (reinicia el recorrido, sin grabación) · [ ] menos/más coches\n"
 	+ "Mando: gatillos y stick · Y marcha · RB cámara · X grabar · Start reiniciar · Back menú"
 )
 
@@ -25,6 +30,9 @@ const ACTIONS := {
 	"reset": [[KEY_R], JOY_BUTTON_START, -1, 0.0],
 	"save": [[KEY_G], JOY_BUTTON_X, -1, 0.0],
 	"camera": [[KEY_C], JOY_BUTTON_RIGHT_SHOULDER, -1, 0.0],
+	"traffic": [[KEY_T], -1, -1, 0.0],
+	"traffic_more": [[KEY_BRACKETRIGHT, KEY_KP_ADD, KEY_EQUAL], -1, -1, 0.0],
+	"traffic_less": [[KEY_BRACKETLEFT, KEY_KP_SUBTRACT, KEY_MINUS], -1, -1, 0.0],
 	"menu": [[KEY_ESCAPE], JOY_BUTTON_BACK, -1, 0.0],
 }
 
@@ -44,6 +52,12 @@ var _car: Car
 var _camera: Camera3D
 var _interior := false
 var _hud: Label
+## Traffic and signals, which come from the core; this is only their drawing.
+var _traffic: Node3D
+var _traffic_on := false
+var _traffic_count := TRAFFIC_DEFAULT
+## Why the last traffic request failed, in the core's words.
+var _traffic_note := ""
 ## Set by a failure; only a reset clears it.
 var _failed := false
 
@@ -82,6 +96,12 @@ func _process(delta: float) -> void:
 		toggle_camera()
 	if _failed:
 		return
+	if Input.is_action_just_pressed("traffic"):
+		toggle_traffic()
+	if Input.is_action_just_pressed("traffic_more"):
+		change_traffic(TRAFFIC_STEP)
+	if Input.is_action_just_pressed("traffic_less"):
+		change_traffic(-TRAFFIC_STEP)
 	if Input.is_action_just_pressed("save"):
 		save_recording()
 	if Input.is_action_just_pressed("toggle_reverse"):
@@ -99,6 +119,8 @@ func _process(delta: float) -> void:
 func open_menu() -> void:
 	bridge.stop()
 	_clear_stage()
+	_traffic_on = false
+	_traffic_note = ""
 	_hud.visible = false
 	_refresh_catalog("")
 	_refresh_recordings()
@@ -118,6 +140,8 @@ func install_map(path: String) -> bool:
 
 func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> bool:
 	_replay = ""
+	_traffic_on = false
+	_traffic_note = ""
 	_world = {
 		"seed": SEED,
 		"map": {"package": map_id},
@@ -134,6 +158,8 @@ func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> boo
 
 func start_replay(recording: String) -> bool:
 	_replay = recording
+	_traffic_on = false
+	_traffic_note = ""
 	if not reset():
 		menu.show_status("No se pudo reproducir: " + _hud.text, true)
 		return false
@@ -166,6 +192,10 @@ func reset() -> bool:
 	gear = 1
 	_failed = false
 	_build_stage(stage)
+	# A new world has no traffic; one that had it gets it again.
+	if _traffic_on and not _enable_traffic():
+		_traffic_on = false
+		_world.erase("recording")
 	drive(0.0, 0.0, 0.0, 0.0)
 	return true
 
@@ -176,6 +206,8 @@ func drive(delta: float, throttle: float, brake: float, steer: float) -> Diction
 	if not frame.ok:
 		_fail(frame.error)
 		return frame
+	if _traffic != null:
+		_draw_traffic()
 	for actor: Dictionary in frame.actors:
 		if actor.id != frame.player_id:
 			continue
@@ -188,9 +220,105 @@ func drive(delta: float, throttle: float, brake: float, steer: float) -> Diction
 		]
 		if _note:
 			_hud.text += "\n" + _note
+		_hud.text += "\n" + traffic_text()
 	# A frame that takes no time, as after a reset, snaps the camera into place.
 	_place_camera(1.0 - exp(-6.0 * delta) if delta > 0.0 else 1.0)
 	return frame
+
+
+## Switches traffic and signals on or off. The core keeps traffic out of
+## recorded worlds, and every drive is recorded so that it can be saved, so
+## this starts the same world again without the recording (or with it again).
+## In a replay it asks the core anyway and shows its refusal.
+func toggle_traffic() -> void:
+	if _replay or _failed:
+		var refused := bridge.enable_traffic(SEED, _traffic_count, true)
+		_traffic_note = refused.get("error", "") if not refused.ok else "Tráfico en reproducción"
+		_show_traffic_note()
+		return
+	_traffic_on = not _traffic_on
+	if _traffic_on:
+		_world["recording"] = false
+	else:
+		_world.erase("recording")
+	_traffic_note = ""
+	reset()
+
+
+## Asks for `step` more vehicles (or fewer), within what the core accepts.
+func change_traffic(step: int) -> void:
+	var wanted := clampi(_traffic_count + step, 1, bridge.max_traffic_vehicles())
+	if not _traffic_on or _replay:
+		_traffic_count = wanted
+		_show_traffic_note()
+		return
+	var previous := _traffic_count
+	_traffic_count = wanted
+	if not _enable_traffic():
+		_traffic_count = previous
+	_show_traffic_note()
+
+
+func traffic_view() -> Node3D:
+	return _traffic
+
+
+func traffic_on() -> bool:
+	return _traffic_on
+
+
+func traffic_count() -> int:
+	return _traffic_count
+
+
+## The HUD lines about traffic: how many, the signal mode, and that the signal
+## plans are made up (the core calls them `synthetic`).
+func traffic_text() -> String:
+	if _traffic == null:
+		var off := "Tráfico: desactivado, %d coches al activarlo (T)" % _traffic_count
+		return off + ("\n" + _traffic_note if _traffic_note else "")
+	var colours := [0, 0, 0]
+	for state in _traffic.signal_states():
+		colours[state] += 1
+	var text := (
+		"Tráfico: %d coches (máx. %d) · Semáforos: %d, modo %s (verdes %d, ámbar %d, rojos %d)\n"
+		% [
+			_traffic.vehicle_count(), bridge.max_traffic_vehicles(), _traffic.signal_count(),
+			_traffic.plan_source(), colours[0], colours[1], colours[2]
+		]
+		+ "PLANES DE SEMÁFOROS SINTÉTICOS: inventados, no son los reales de Barcelona"
+	)
+	return text + ("\n" + _traffic_note if _traffic_note else "")
+
+
+## Starts the traffic of the core, replacing the drawing. False when it says no.
+func _enable_traffic() -> bool:
+	var info := bridge.enable_traffic(SEED, _traffic_count, true)
+	if not info.ok:
+		_traffic_note = info.error
+		return false
+	if _traffic != null:
+		_traffic.free()
+	_traffic = Traffic.new()
+	_stage_root.add_child(_traffic)
+	_traffic.setup(info)
+	_traffic_note = ""
+	_draw_traffic()
+	return true
+
+
+func _draw_traffic() -> void:
+	var reading := bridge.traffic()
+	if reading.ok:
+		_traffic.show_frame(reading)
+	else:
+		_traffic_note = reading.error
+
+
+## Refreshes the HUD text after a change that does not step the world.
+func _show_traffic_note() -> void:
+	if _hud.visible and not _failed:
+		drive(0.0, 0.0, 0.0, 0.0)
 
 
 func _replay_state(frame: Dictionary) -> String:
@@ -287,6 +415,7 @@ func _clear_stage() -> void:
 	_stage_root = null
 	_road = null
 	_car = null
+	_traffic = null
 
 
 ## Builds what the simulation says exists: road, ground, obstacles and the car.
