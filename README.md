@@ -1,0 +1,20 @@
+# CarSym
+
+Simulador de conducción con núcleo en Rust (autoritativo), Rapier como motor físico y Godot solo como capa de presentación. El servidor y las interfaces CLI y MCP funcionan sin Godot. Reglas del proyecto: `AGENTS.md`. Licencia: `LICENSE` (MIT).
+
+## Probar la demo en Godot
+
+```sh
+ci/build-godot-bridge.sh debug linux      # compila la extensión
+godot --path apps/godot-project           # Godot 4.7
+```
+
+| Control | Efecto |
+|---|---|
+| W/S/A/D o flechas, E, C | conducir, marcha atrás, cámara |
+| R / Esc | reiniciar / menú |
+| G | guardar la grabación (el menú reproduce las guardadas) |
+| T | tráfico y semáforos sintéticos (reinicia el recorrido, sin grabación) |
+| `[` `]` | 10 coches menos o más (1 a 256) |
+
+El HUD de tráfico muestra los coches, el modo de semáforos (`synthetic`) y avisa de que los planes son inventados. Para ver tráfico en un mapa grande, genere la rejilla sintética 4x4 (obra propia, MIT, no es OSM) con `ci/make-synthetic-grid.sh` e instálela desde el menú: `docs/OSM_IMPORT.md`. Reglas, controles y límites del tráfico: `docs/TRAFFIC_MODEL.md`. Pruebas: `bash ci/check.sh` (informe en `docs/TEST_REPORT.md`).

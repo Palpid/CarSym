@@ -86,6 +86,27 @@ Límites: sin flechas de giro (todos los movimientos de un grupo comparten fase)
 
 Primero los vehículos se reparten por los carriles que no son de cruce, en reposo y con huecos de al menos `min_gap`.
 
+## Godot (H2-7)
+
+Godot solo dibuja. El proyecto (`apps/godot-project`) no contiene lógica de tráfico, tiempos de semáforo ni reglas de cruce: todo sale de las operaciones `enable_traffic`, `enable_signals` y `get_traffic` (que incluye las señales; `get_signals` no hace falta en el juego) a través de `godot-bridge`.
+
+**Controles** (se suman a los de siempre: WASD, E, C, R, G, Esc, mando):
+
+| Tecla | Efecto |
+|---|---|
+| `T` | activa o desactiva tráfico y semáforos sintéticos en el mapa cargado (semilla fija 1, 40 coches al activar) |
+| `]` (también `+`, `=`) / `[` (también `-`) | 10 coches más o menos; se acota entre 1 y el máximo del núcleo (256) |
+
+El HUD muestra el número de coches y el máximo, el número de semáforos, el modo (`synthetic`), cuántos están en verde, ámbar y rojo, y la leyenda fija **"PLANES DE SEMÁFOROS SINTÉTICOS: inventados, no son los reales de Barcelona"**.
+
+**Qué hace `T` de verdad.** El núcleo rechaza el tráfico en mundos con `record`, y el juego graba toda conducción para poder guardarla con `G`. Por eso `T` **reinicia el recorrido** (el coche vuelve a la salida) con un mundo nuevo sin grabación y con tráfico; otro `T` vuelve a un mundo con grabación y sin tráfico. Con tráfico activo `G` responde con el error del núcleo (`the world is not recorded`). `R` reinicia conservando el tráfico; Esc, un mapa nuevo o una reproducción lo borran. En una reproducción, `T` pregunta igualmente al núcleo y se muestra su negativa en el HUD. Si se pide más de lo que cabe (el circuito admite 168 con la semilla 1), el núcleo responde, por ejemplo, `the map has room for 168 of the 256 vehicles`, el HUD lo muestra y se conserva el tráfico anterior.
+
+**Qué se dibuja.** Un solo `MultiMeshInstance3D` para todos los coches (caja con cabina y ruedas, geometría propia; color por id entre 8 pinturas con un ligero cambio de brillo; orientación por el rumbo del núcleo; largo y ancho del vehículo). Cada semáforo es un poste con caja de lámparas a la derecha del carril, justo pasada la línea de parada, con tres lámparas que miran al tráfico que llega, y una barra blanca en la línea de parada; la lámpara encendida es la del estado que da el núcleo. La posición y el rumbo de la línea de parada (`stop_line`: fin de la línea central del carril y rumbo del tráfico) son un campo nuevo, aditivo, de `get_signals` y de `signals` en `get_traffic`.
+
+**Puente.** `SimBridge.enable_traffic(seed, vehicles, signals)` devuelve el máximo, `plan_source` y los semáforos (posición, rumbo, cruce) una sola vez; `SimBridge.traffic()` devuelve por cada tick, en arrays tipados y con el mapeo `[x, y, z] -> [x, z, -y]` de siempre, `ids`, `positions`, `yaws`, `speeds`, `lengths`, `widths` y `signal_states` (0 verde, 1 ámbar, 2 rojo, en el orden de los semáforos). La lectura se pide una vez por tick del mundo (se guarda en caché), no una vez por cada llamada.
+
+**Límites.** El tráfico se dibuja en el último tick, sin interpolar entre los 60 Hz del núcleo. Los coches de tráfico no son cuerpos físicos: el coche del jugador los atraviesa (y a los semáforos) y no hay audio ni luces de frenado. El número de coches visible puede quedar unos pocos por debajo del pedido durante un instante, porque un coche que llega a un fondo de saco se sustituye al paso siguiente. No hay nivel de detalle: con 200 coches todos se dibujan con el mismo modelo.
+
 ## Rendimiento
 
 Medido con `cargo run --release -p sim-traffic --example throughput` (mediana de cinco ejecuciones de 6 000 pasos, ticks por segundo; el tiempo real son 60):
@@ -126,3 +147,15 @@ Misma máquina y método (`cargo run --release -p sim-traffic --example throughp
 | 8 cruces sintéticos de 4 ramales | 400 | sí | 25 883 |
 
 200 coches con semáforos van a unas 1 000 veces el tiempo real. Las cifras varían entre ejecuciones (las de arriba de H2-2 se midieron en otra sesión). El test `two_hundred_vehicles_with_signals_run_far_faster_than_real_time` comprueba en depuración, de forma holgada, el doble del tiempo real.
+
+### En Godot (H2-7)
+
+Medido con `apps/godot-project/tests/smoke.gd` en Godot sin ventana (`--headless`, renderizador vacío) sobre la rejilla sintética 4x4 (110 semáforos), tiempo medio de `drive()` por fotograma a 60 Hz durante 600 fotogramas: incluye avanzar el núcleo, pedir `get_traffic`, convertir a arrays y rellenar el `MultiMesh`, pero **no el coste de dibujar en una GPU**, que no se ha medido.
+
+| Puente | Sin tráfico | 100 coches | 200 coches |
+|---|---|---|---|
+| depuración (el de `ci/godot-smoke.sh`) | 0,317 ms | 0,967 ms | 1,354 ms |
+| release | 0,048 ms | 0,301 ms | 0,466 ms |
+
+Un fotograma a 60 Hz dura 16,7 ms: la parte de simulación y de transferencia a Godot de 200 coches ocupa del orden del 3 % en release. Eso **no es** una medida de fluidez visual: nadie ha visto el resultado en una pantalla.
+

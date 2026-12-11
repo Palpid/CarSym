@@ -9,6 +9,16 @@ Es una **herramienta offline de desarrollo**: no forma parte del juego ni del pa
 - **No hay todavía ningún extracto real del Eixample en el repositorio ni se ha generado `eixample.carsymmap`.** La única petición a Overpass (2026-12-11, un solo intento) devolvió `502 Gateway Timeout` ("server at capacity") y, como se acordó, no se reintentó en bucle. Hasta que se obtenga el extracto, todo lo medido se hizo con un fixture a mano de 2x2 manzanas (`apps/osm2xodr/tests/fixtures/grid2x2.osm`, obra propia, MIT) y con una **rejilla sintética de 4x4 manzanas generada por los tests** (`apps/osm2xodr/tests/common/mod.rs`, obra propia, no es dato de OSM). Los números de abajo son de esos dos mapas.
 - El test `real_eixample_extract_runs_if_present` ejecuta tráfico y semáforos sobre el extracto real si existe `data/raw/eixample.osm`; sin él imprime `SKIPPED: ...` y pasa. Un "ok" de ese test sin la línea `SKIPPED` indica que se ejecutó de verdad.
 
+## Rejilla sintética 4x4 para la demo de Godot
+
+Mientras no haya extracto real, la rejilla sintética de 4x4 manzanas (60 calles, 25 cruces, 17,3 km de carril; 5x5 ejes a 133,3 m girados 45°) sirve de mapa grande para ver el tráfico y los semáforos. Es **obra propia (MIT), no datos de OSM**: la genera el propio `osm2xodr` (`apps/osm2xodr/src/synthetic.rs`, el mismo código que usan los tests), el paquete lleva `license: MIT` y un `LICENSES` que dice que no hay datos de OpenStreetMap. No se guarda el `.carsymmap` en el repositorio ni se incluye en la distribución (los mapas de `assets/maps/` se guardan como fuentes, no empaquetados; el único incluido es el circuito).
+
+```sh
+ci/make-synthetic-grid.sh synthetic-grid.carsymmap     # o: osm2xodr --synthetic-grid --pack ... --id synthetic-grid
+```
+
+Para cargarlo en el juego: menú, "Instalar mapa desde archivo…", elegir el fichero, seleccionar "synthetic-grid", un punto de salida (`spawn-1`..`spawn-8`) y "Conducir"; después `T` para tráfico y semáforos (`docs/TRAFFIC_MODEL.md`). También: `simctl map install synthetic-grid.carsymmap`.
+
 ## Obtener el extracto (una sola petición de solo lectura)
 
 Los extractos crudos van **fuera de git**: `data/raw/` está en `.gitignore`. Un único `curl` contra la API pública de Overpass, solo carreteras (`highway`) y sus nodos, con un identificador genérico del cliente:
@@ -39,6 +49,7 @@ cargo run --release -p osm2xodr -- data/raw/eixample.osm \
 | `--extracted` | fecha de la extracción, registrada en `LICENSES` |
 | `--origin LAT,LON` | origen de la proyección (por defecto, el centro de las carreteras, redondeado a 1e-5°) |
 | `--spawns N` | puntos de aparición del paquete (8 por defecto, máximo 64) |
+| `--synthetic-grid` | en lugar de `<input.osm>`, usa la rejilla sintética 4x4 (licencia `MIT` por defecto, sin atribución OSM) |
 
 El resumen sale por stderr: ways usados y descartados, carreteras, cruces, carreteras de conexión, kilómetros de carril y segmentos o movimientos descartados. Con la misma entrada y las mismas opciones la salida es idéntica byte a byte (los tests lo comprueban sobre el `.xodr` y el `.carsymmap`).
 

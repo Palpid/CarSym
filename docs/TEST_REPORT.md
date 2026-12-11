@@ -255,3 +255,32 @@ Tests: `osm2xodr` (`--lib`: proyección, 3; `--test import`: 13; `--test traffic
 **Extracto real:** no existe. La única petición a Overpass (2026-12-11) devolvió 502 y no se reintentó; `real_eixample_extract_runs_if_present` imprime `SKIPPED: ... absent` y pasa sin comprobar nada. No hay mapa del Eixample real ni medidas sobre él.
 
 **Hallazgos en `sim-traffic` (con RED observado):** la rejilla sintética mostró coches parados cientos de segundos (con 120 coches y sin semáforos, 314 s de 333). Causas y correcciones en `crates/sim-traffic/src/traffic.rs`: (1) un vehículo en cola detrás de otro con destino distinto reservaba el cruce y la cabeza no podía reservarlo nunca; (2) un flujo hacia una conexión dejaba sin turno a las otras; (3) ganaba el que paraba más cerca de la línea. Tests: `a_follower_cannot_hold_the_junction_against_the_head_of_its_queue` (rojo observado: el vehículo 2 se quedaba parado 120 s; verde con la corrección) y `a_waiting_vehicle_is_not_starved_by_a_stream_for_another_connection` (rojo observado quitando la regla del pelotón: 0 vehículos en cola cuando el rival entra). La prioridad por antigüedad no tiene test propio: se comprobó midiendo la mayor parada con la rejilla (de 277 s a 49 s con 60 coches, 1 000 s simulados en lanzamiento) y la cubre `--test traffic` de `osm2xodr`.
+
+## Godot: tráfico y semáforos (H2-7)
+
+**Qué se ha verificado (automático).**
+
+- `godot-bridge --lib` (5 tests nuevos en `driver.rs`): lo que llega a Godot es lo que da el núcleo (ids, posición `[x, z, -y]`, rumbo, velocidad, largo) sobre 40 coches y 300 fotogramas; los semáforos se colocan en las líneas de parada que da el núcleo y su color por fotograma coincide con `get_signals` durante 33 s con al menos dos colores distintos; un mundo con grabación devuelve el error del núcleo y sigue funcionando; el límite de 256 y que un mundo nuevo no tiene tráfico; misma semilla, mismo tráfico.
+- `sim-api --test traffic`: `stop_line` presente, finito y distinto por semáforo.
+- `ci/godot-smoke.sh` (Godot sin ventana, ahora con `_check_traffic`, `_check_traffic_refused_in_replay` y `_check_traffic_on_the_grid`): `T`, `]`, `[`, `R`, `G`, Esc y un mapa nuevo; los coches y las lámparas dibujados coinciden uno a uno con `get_traffic` (posición, rumbo, color); cifras del HUD (`modo synthetic`, leyenda sintética); en una reproducción el núcleo rechaza el tráfico y el HUD lo dice; sobre la rejilla sintética, 100 y 200 coches y 110 semáforos que cambian de color. G01 (`ci/g01-delete-godot.sh`) sigue pasando.
+- `osm2xodr --synthetic-grid` y `ci/make-synthetic-grid.sh` (valida el paquete: `valid`, `MIT`, id).
+- `docs/CAPABILITY_MATRIX.md` regenerada: `enable_traffic`, `get_traffic` y `enable_signals` pasan a "juego"; `get_signals` sigue en NO porque el juego lee las señales de `get_traffic`.
+
+**Orden de los tests:** se escribieron junto al código, **sin RED previo**. El smoke de Godot encontró tres errores de la propia prueba (no del juego): el renderizador vacío de `--headless` no guarda el contenido de un `MultiMesh`, así que no se puede leer lo dibujado de vuelta (se compara con lo enviado al `MultiMesh`, no con lo que haría la GPU); una pulsación repetida en el mismo fotograma no cuenta como nueva (`await process_frame` entre teclas); y al recién activar el tráfico los coches están parados.
+
+**Rendimiento:** ver `docs/TRAFFIC_MODEL.md` (200 coches y 110 semáforos: 0,47 ms por fotograma en release y 1,35 ms en depuración, sin GPU).
+
+**Lo que NO se ha podido verificar: nada de lo visual.** No hay capturas de pantalla ni nadie ha visto el resultado: no se sabe si los coches se ven bien, si la escala es la adecuada, si las lámparas se distinguen desde la cámara de persecución, si los coches parecen deslizarse (se dibuja el último tick sin interpolar) ni cuál es la tasa de fotogramas con ventana y GPU. Lista de comprobación manual para quien lo pruebe (`cargo build`, `ci/build-godot-bridge.sh debug linux`, abrir `apps/godot-project` con Godot 4.7):
+
+1. Circuito, "Conducir", `T`: aparece el HUD "Tráfico: 40 coches ... Semáforos: 3, modo synthetic" y la leyenda de planes sintéticos. El coche del jugador vuelve a la salida.
+2. En el cruce en T (hay 3 semáforos, uno por rama de entrada): al acercarse, un poste a la derecha del carril con la lámpara roja arriba y la verde abajo; una barra blanca en la línea de parada. Los coches deben parar antes de la barra con rojo, arrancar en verde y no entrar a la vez desde ramas con verde y rojo contrarios.
+3. Los colores de las lámparas cambian solos (verde 20 s, ámbar 3 s, todo-rojo 2 s por fase) y los contadores del HUD cuadran con lo que se ve.
+4. Los coches miran hacia donde avanzan (morro con cabina, no marcha atrás) y siguen los carriles, también en las curvas.
+5. `]` y `[` cambian 10 coches; con demasiados, el HUD muestra el límite del núcleo y no pasa nada más.
+6. `R` conserva el tráfico y reinicia; `G` con tráfico muestra "No se pudo guardar la grabación: the world is not recorded"; `T` otra vez lo quita y `G` vuelve a guardar; Esc y volver a conducir no deja coches.
+7. Menú, "Instalar mapa desde archivo…", `synthetic-grid.carsymmap` (`ci/make-synthetic-grid.sh`), "Conducir", `T`, `]` hasta unos 200: unos 110 semáforos; ¿se ve fluido? ¿cuántos fotogramas por segundo da `Engine`/el monitor de Godot con GPU?
+8. Grabación: conducir, `G`, Esc, reproducir; `T` en la reproducción muestra la negativa del núcleo y no rompe nada.
+9. El jugador atraviesa los coches (límite conocido, no es un fallo nuevo).
+
+**Pendiente:** nivel de detalle y sustitución visible de coches que desaparecen (H2-6), interpolación entre ticks, reunir los fotogramas por segundo reales con ventana.
+
