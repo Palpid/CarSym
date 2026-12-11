@@ -22,7 +22,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 - [~] H2-4 Importador OSM → OpenDRIVE del Eixample (herramienta offline; la salida se versiona como `.carsymmap`).
 - [x] H2-9 Colisiones físicas con el tráfico: cuerpos físicos solo para el tráfico cercano a vehículos gestionados (jugador, otros jugadores, API), con histéresis; el resto sigue como agentes ligeros (también útil para la réplica P2P). Medir coste con 200 coches.
 - [x] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
-- [ ] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
+- [x] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
 - [x] H2-7 Godot: dibujar tráfico y semáforos (solo presentación).
 - [ ] H2-8 Informe: qué es real, qué es estimado, rendimiento, límites.
 
@@ -62,3 +62,9 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 - Builder ran full ci/check.sh: PASSED. Parent spot check: demand (15) and traffic_demand (9) tests green.
 - Default curve is a generic estimate (profile_source "estimate"), no real hourly data exists; count follows cap*factor, nothing changes within 80 m of managed vehicles.
 - Perf within noise (200 cars: ~137k to ~143k ticks/s). Tests written after code (no RED). Limits: one curve per map, no origin-destination, HUD not visually verified, no key for clock (use time_scale).
+
+## H2-6 evidence
+- Commits 962f155, 595cd27, e5f2fe6, 36fc55e plus matrix entries.
+- Builder ran full ci/check.sh: PASSED. Parent spot check: equivalence and traffic_cap tests green.
+- Measured (release, this machine): 3200 cars on 12x12 grid cost 0.47 ms/tick mean, worst p99 3.2 ms with 4 managed; cap raised 256 -> 2048 (core cap 4096). Pinned-state equivalence test; one hotspot (replacement scan) indexed by lane.
+- Limits: one machine, no GPU, 2048 not run in Godot, get_traffic JSON ~20 ms at 3200, max_traffic_bodies stays 64, vehicle pop-in on replacement unsolved.
