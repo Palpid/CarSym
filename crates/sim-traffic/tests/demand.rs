@@ -303,31 +303,39 @@ fn nothing_appears_or_disappears_near_a_managed_vehicle() {
 }
 
 #[test]
-fn a_vehicle_in_or_holding_a_junction_is_never_removed() {
+fn a_vehicle_in_a_junction_is_never_removed() {
     let graph = crossing();
-    let mut t = traffic(&graph, 5, 12, config(8.0, 3_600.0));
-    let mut before = t.vehicles();
     let mut removals = 0;
-    for step in 0..(60 * 120) {
-        let removed_before = t.demand_status().unwrap().removed;
-        let despawned_before = t.despawned();
-        t.step(&[]);
-        let after = t.vehicles();
-        if t.demand_status().unwrap().removed > removed_before && t.despawned() == despawned_before
-        {
-            removals += 1;
-            let kept: BTreeSet<u64> = after.iter().map(|v| v.id).collect();
-            for v in before.iter().filter(|v| !kept.contains(&v.id)) {
-                assert!(
-                    v.junction.is_none(),
-                    "step {step}: removed from junction {:?}",
-                    v.junction
-                );
+    // Several seeds and many up-and-down days, so that removals do meet
+    // vehicles that are crossing.
+    for seed in 1..=6 {
+        let mut t = traffic(&graph, seed, 14, config(8.0, 3_600.0));
+        let mut before = t.vehicles();
+        let mut crossing_seen = 0;
+        for step in 0..(60 * 180) {
+            let removed_before = t.demand_status().unwrap().removed;
+            let despawned_before = t.despawned();
+            t.step(&[]);
+            let after = t.vehicles();
+            crossing_seen += before.iter().filter(|v| v.junction.is_some()).count();
+            if t.demand_status().unwrap().removed > removed_before
+                && t.despawned() == despawned_before
+            {
+                removals += 1;
+                let kept: BTreeSet<u64> = after.iter().map(|v| v.id).collect();
+                for v in before.iter().filter(|v| !kept.contains(&v.id)) {
+                    assert!(
+                        v.junction.is_none(),
+                        "seed {seed} step {step}: removed from junction {:?}",
+                        v.junction
+                    );
+                }
             }
+            before = after;
         }
-        before = after;
+        assert!(crossing_seen > 100, "vehicles do cross: {crossing_seen}");
     }
-    assert!(removals > 3, "the demand did remove vehicles: {removals}");
+    assert!(removals > 50, "the demand did remove vehicles: {removals}");
 }
 
 /// A hit as the session would report it.

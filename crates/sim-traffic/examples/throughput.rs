@@ -6,7 +6,7 @@ mod common;
 
 use std::time::Instant;
 
-use sim_traffic::{SignalConfig, Traffic, TrafficConfig};
+use sim_traffic::{DemandConfig, DemandProfile, SignalConfig, Traffic, TrafficConfig};
 
 fn median_rate(graph: &sim_map::LaneGraph, vehicles: usize, signals: bool) -> f64 {
     let mut rates: Vec<f64> = (0..5)
@@ -15,6 +15,30 @@ fn median_rate(graph: &sim_map::LaneGraph, vehicles: usize, signals: bool) -> f6
             if signals {
                 traffic.enable_signals(&SignalConfig::new(1)).unwrap();
             }
+            let ticks = 6_000u32;
+            let started = Instant::now();
+            for _ in 0..ticks {
+                traffic.step(&[]);
+            }
+            f64::from(ticks) / started.elapsed().as_secs_f64()
+        })
+        .collect();
+    rates.sort_by(f64::total_cmp);
+    rates[rates.len() / 2]
+}
+
+/// Like [`median_rate`], with the count following the estimated demand profile
+/// through a day that passes at 600x (a whole day takes 144 s, 8 640 steps).
+fn demand_rate(graph: &sim_map::LaneGraph, vehicles: usize) -> f64 {
+    let mut rates: Vec<f64> = (0..5)
+        .map(|_| {
+            let demand = DemandConfig {
+                start_hour: 8.0,
+                time_scale: 600.0,
+                ..DemandConfig::new(DemandProfile::estimate())
+            };
+            let mut traffic =
+                Traffic::with_demand(graph, TrafficConfig::new(1, vehicles), demand).unwrap();
             let ticks = 6_000u32;
             let started = Instant::now();
             for _ in 0..ticks {
@@ -42,6 +66,10 @@ fn main() {
             median_rate(&roads, vehicles, false)
         );
     }
+    println!(
+        "8 straight roads, 200 vehicles cap, demand day at 600x: {:>9.0} ticks/s",
+        demand_rate(&roads, 200)
+    );
     for vehicles in [100, 160] {
         println!(
             "circuit + signals, {vehicles:>3} vehicles: {:>9.0} ticks/s",

@@ -1,4 +1,4 @@
-# Modelo de tráfico (H2-2, semáforos H2-3, choques H2-9)
+# Modelo de tráfico (H2-2, semáforos H2-3, choques H2-9, demanda horaria H2-5)
 
 Tráfico determinista y sin cabeza en el núcleo Rust: el crate `sim-traffic` mueve vehículos IA por los carriles de un mapa OpenDRIVE cargado por `sim-map`. No usa Godot ni red. Las operaciones `enable_traffic` y `get_traffic` de `sim-api` lo exponen igual por la CLI (`simctl session`) y por MCP.
 
@@ -105,14 +105,65 @@ Por qué no se deja el coche en su carril como pared cinemática: un cuerpo cine
 - La sustitución aparece de golpe, como las demás (H2-6).
 - `Prop` también servirá para la réplica P2P (cuerpo cinemático colocable); `sim-net` no se ha tocado (ver `docs/P2P_PROTOTYPE.md`).
 
+## Demanda por hora del día (H2-5)
+
+El número de coches activos sigue una curva de demanda a lo largo del día simulado. Vive en `sim-traffic` (`DemandProfile`, `DemandConfig`, `Traffic::with_demand`), sin reloj de pared ni `HashMap`, y la aleatoriedad sale de `SimRng`.
+
+**Los datos reales no existen en abierto para el Eixample** (`docs/DATA_LICENSES.md`: sin aforos horarios), así que **la curva por defecto es una estimación genérica que se inventó para este simulador, no una medida**. Se etiqueta `profile_source: "estimate"` en `enable_traffic`, en `get_traffic` y en el HUD de Godot. No cita ninguna fuente porque no la tiene: valle de madrugada, punta de la mañana a las 8 h, meseta de mediodía, punta de la tarde a las 18 h y bajada por la noche.
+
+| Hora | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Factor | 0,20 | 0,14 | 0,10 | 0,09 | 0,12 | 0,25 | 0,50 | 0,85 | 1,00 | 0,82 | 0,72 | 0,70 |
+
+| Hora | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Factor | 0,72 | 0,74 | 0,72 | 0,74 | 0,86 | 0,97 | 1,00 | 0,90 | 0,70 | 0,52 | 0,38 | 0,27 |
+
+**Curva.** 24 factores en `[0, 1]` (fracción de la punta) en el inicio de cada hora; entre horas, interpolación lineal, y de las 23 h a las 0 h por la medianoche (la curva se cierra: `factor(h + 24) = factor(h)`).
+
+**Reloj.** `hora = (start_hour + tick × dt × time_scale / 3600) mod 24`: función pura del número de pasos, sin reloj de pared. `start_hour` (0 a menos de 24, por defecto 8) es la hora al paso 0; `time_scale` (0 a 3 600, por defecto 1) son segundos de día por segundo simulado: 1 es tiempo real, 60 hace pasar una hora por minuto simulado, 0 detiene el reloj. El reloj avanza con `advance_simulation`, un paso por paso del mundo.
+
+**Objetivo y control.** `vehicles` de `enable_traffic` es el tope (el número a factor 1). El objetivo es `round(vehicles × factor(hora))`, siniestros incluidos. Al activar el tráfico se colocan solo los del objetivo de la hora de inicio (pero el mapa tiene que tener sitio para los `vehicles`, como antes). Después, **cada 0,25 s simulados se añade o se retira como mucho un coche**:
+
+- **Añadir**: al principio de un carril libre elegido con pesos (ver abajo), con los mismos huecos de siempre, y **solo si ningún vehículo gestionado está a menos de `MANAGED_CLEAR` = 80 m**.
+- **Retirar**: se sortea (con `SimRng`) uno entre los coches que **no** están en un cruce ni tienen reserva de uno, **no** tienen cuerpo físico (no están cerca de un gestionado) y están a 80 m o más de todo vehículo gestionado. Un siniestro nunca se retira por demanda: sigue su tiempo (`wreck_seconds`) y cuenta para el objetivo. Si no hay candidato, no se retira nada ese paso.
+- Los coches que llegan a un final de carretera se siguen reponiendo (si el objetivo lo pide), con el mismo ritmo y las mismas condiciones.
+
+Por tanto nada aparece ni desaparece a la vista de un jugador, y el número de coches sigue al objetivo con retraso: como mucho 4 coches por segundo simulado (más rápido que la curva a `time_scale` normal; con un día acelerado el retraso se nota, medido en las pruebas).
+
+**Pesos por carretera (opcionales, también estimación).** Sin datos, los coches nuevos se reparten por carril (proporcional al número de carriles de cada carretera; no hay clase de vía en `sim-map`) y se informa `segment_weights_source: "estimate"`. Un perfil puede traer `segment_weights` (identificador de carretera OpenDRIVE → multiplicador de 0 a 100, 1 si falta): se aplica a los carriles de esa carretera y `segment_weights_source` pasa a ser el `source` del perfil. Solo afecta a dónde se **añaden** coches; la colocación inicial y la ruta de cada coche siguen siendo las de siempre.
+
+**Perfil propio (datos reales más adelante).** `enable_traffic` acepta `profile` (JSON en línea) o `profile_path` (fichero con el mismo JSON, a través del acceso a ficheros del servidor; no ambos):
+
+```json
+{"source": "aforo-municipal", "attribution": "Conjunto, editor y licencia",
+ "hourly": [0.1, ... 24 valores entre 0 y 1 ...],
+ "segment_weights": {"12": 2.0}}
+```
+
+`source` es obligatorio y se repite en cada salida. Todo `source` distinto de `estimate` **exige `attribution`**: no se puede hacer pasar un número por dato sin un nombre detrás. Se rechazan (`invalid_argument`) longitudes distintas de 24, valores fuera de `[0, 1]` o no finitos, pesos negativos o por encima de 100, un `start_hour` fuera de `[0, 24)` y un `time_scale` fuera de `[0, 3600]`; con error se conserva el tráfico anterior. El fichero de ejemplo de las pruebas (`tests/fixtures/demand_profile.json`) tiene números inventados y lo dice en su `attribution`.
+
+**Determinismo.** Mismo mapa, semilla, perfil, reloj y entradas dan el mismo estado: el perfil, el reloj y el número de retiradas entran en `state_hash`. Sin perfil (`Traffic::new`) nada cambia: el tráfico sin demanda es idéntico bit a bit al de antes.
+
+**Grabaciones y reproducciones.** Sin cambios: el tráfico, con su reloj, se rechaza en mundos con `record` y en reproducciones.
+
+**Límites:**
+
+- Una sola curva para todo el mapa: no hay curvas horarias por tramo, solo un multiplicador por carretera de dónde aparecen coches nuevos. No hay día de la semana, festivos ni estaciones.
+- La curva por defecto es una suposición genérica, no calibrada con ningún dato de Barcelona.
+- La demanda solo cambia cuántos coches hay, no adónde van ni cuánto tardan (no hay origen-destino): los coches siguen paseando al azar.
+- Con `time_scale` alto el número de coches va por detrás de la curva (4 coches por segundo simulado como mucho).
+- Los coches desaparecen y aparecen de golpe, fuera de la vista de los vehículos gestionados pero no de una cámara libre.
+- Un siniestro puede dejar el número de coches de carril por debajo del objetivo hasta que expira.
+
 ## Otros actores como líderes
 
 `advance_simulation` pasa al tráfico la pose y velocidad de los vehículos del mundo físico (por ejemplo, el del jugador). Un actor cuenta como líder de un vehículo de tráfico si está delante (dentro de 120 m), a menos de 1,8 m de su eje, y va en el mismo sentido (coseno del ángulo entre rumbos mayor que 0,5). Es una comprobación geométrica en línea recta, no sigue el carril: en una curva cerrada puede no verlo hasta tenerlo recto delante, y un actor que cruza en perpendicular no se tiene en cuenta.
 
 ## API
 
-- `enable_traffic { session_id, seed, vehicles, near_radius?, far_radius?, wreck_seconds? }`: de 1 a `max_traffic_vehicles` (256); radios y tiempo de siniestro acotados como arriba (`invalid_argument` si no). El mundo necesita mapa y no puede estar grabado. Se rechaza con `invalid_argument` si el mapa no tiene sitio para tantos vehículos. Repetirlo sustituye el tráfico.
-- `get_traffic { session_id }`: vehículos por id (con `status` y `physical`), `signals` (vacío si no hay), `physics`, `bodies`, `wrecks`, `collisions`, `collisions_total`, `despawned`, `tick` y `state_hash`.
+- `enable_traffic { session_id, seed, vehicles, near_radius?, far_radius?, wreck_seconds?, start_hour?, time_scale?, profile?, profile_path? }`: de 1 a `max_traffic_vehicles` (256), que es el tope de la demanda; radios y tiempo de siniestro acotados como arriba y la demanda como en su sección (`invalid_argument` si no). El mundo necesita mapa y no puede estar grabado. Se rechaza con `invalid_argument` si el mapa no tiene sitio para tantos vehículos. Repetirlo sustituye el tráfico.
+- `get_traffic { session_id }`: vehículos por id (con `status` y `physical`), `signals` (vacío si no hay), `physics`, `bodies`, `wrecks`, `collisions`, `collisions_total`, `despawned`, `tick` y `state_hash`, más la demanda: `hour`, `demand_factor`, `target_vehicles`, `profile_source`, `profile_attribution` (solo si el perfil la trae), `segment_weights_source`, `time_scale` y `removed_by_demand`. `enable_traffic` devuelve los mismos campos de demanda.
 - `enable_signals { session_id, mode, seed?, green_seconds?, amber_seconds?, all_red_seconds?, junctions? }`: `mode` es `synthetic` u `off`; requiere tráfico y mundo sin `record`; entradas acotadas (ver `docs/CLI_REFERENCE.md`). `get_signals { session_id }`: por cada línea de parada, `junction`, `lane`, `phase`, `state`, `seconds_to_change` y `plan_source`, más los tiempos en vigor (`timings`).
 - El tráfico se mueve dentro de `advance_simulation`, un paso por paso del mundo.
 
@@ -129,7 +180,7 @@ Godot solo dibuja. El proyecto (`apps/godot-project`) no contiene lógica de tr�
 | `T` | activa o desactiva tráfico y semáforos sintéticos en el mapa cargado (semilla fija 1, 40 coches al activar) |
 | `]` (también `+`, `=`) / `[` (también `-`) | 10 coches más o menos; se acota entre 1 y el máximo del núcleo (256) |
 
-El HUD muestra el número de coches y el máximo, el número de semáforos, el modo (`synthetic`), cuántos están en verde, ámbar y rojo, y la leyenda fija **"PLANES DE SEMÁFOROS SINTÉTICOS: inventados, no son los reales de Barcelona"**.
+El HUD muestra el número de coches y el máximo, el número de semáforos, el modo (`synthetic`), cuántos están en verde, ámbar y rojo, y la leyenda fija **"PLANES DE SEMÁFOROS SINTÉTICOS: inventados, no son los reales de Barcelona"**. Desde H2-5 añade una línea con la hora del día simulada, el factor de demanda, el objetivo de coches y el perfil: `Hora 08:00 · demanda 100 % (objetivo 40 coches) · perfil: estimate (estimación genérica, no son datos medidos)`. El reloj corre en tiempo real (`time_scale` 1, desde las 8:00); Godot no tiene tecla para acelerarlo (se puede con `time_scale` por la CLI o MCP).
 
 **Qué hace `T` de verdad.** El núcleo rechaza el tráfico en mundos con `record`, y el juego graba toda conducción para poder guardarla con `G`. Por eso `T` **reinicia el recorrido** (el coche vuelve a la salida) con un mundo nuevo sin grabación y con tráfico; otro `T` vuelve a un mundo con grabación y sin tráfico. Con tráfico activo `G` responde con el error del núcleo (`the world is not recorded`). `R` reinicia conservando el tráfico; Esc, un mapa nuevo o una reproducción lo borran. En una reproducción, `T` pregunta igualmente al núcleo y se muestra su negativa en el HUD. Si se pide más de lo que cabe (el circuito admite 168 con la semilla 1), el núcleo responde, por ejemplo, `the map has room for 168 of the 256 vehicles`, el HUD lo muestra y se conserva el tráfico anterior.
 
@@ -176,7 +227,7 @@ El coste crece con los cuerpos (cada uno es un cuerpo de Rapier con su colisiona
 - Carriles `bidirectional`: se ignoran.
 - Dos conexiones consecutivas de cruce sin carretera entre ellas: la reserva es de un solo salto.
 - Grabación y reproducción: el tráfico no entra en las grabaciones, y `enable_traffic` se rechaza en mundos con `record`.
-- Perfiles horarios de demanda (H2-5) y nivel de detalle (H2-6).
+- Nivel de detalle (H2-6). La demanda horaria (H2-5) solo cambia cuántos coches hay, ver su sección y sus límites.
 
 ### Con semáforos
 
