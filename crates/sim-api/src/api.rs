@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 use sim_assets::MapStore;
-use sim_core::{InputCommand, SurfaceMesh};
+use sim_core::{EntityId, InputCommand, SurfaceMesh};
 
 use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
@@ -11,12 +11,13 @@ use crate::{
     Capabilities, ControlQueued, DEFAULT_VEHICLE, ErrorCode, EventPage, FileAccess, Limits,
     MapValidation, OPERATIONS, ObstacleList, OperationSummary, Request, Response, RoadSurfacePage,
     SURFACE_VERSION, SignalColor, SignalHeadState, SignalMode, SignalTimings, SignalsEnabled,
-    SignalsState, SurfaceSummary, TrafficEnabled, TrafficState, TrafficVehicleState, WorldCreated,
-    WorldDestroyed, WorldState, vehicle,
+    SignalsState, SurfaceSummary, TrafficCollisionState, TrafficEnabled, TrafficPhysics,
+    TrafficState, TrafficVehicleState, TrafficVehicleStatus, WorldCreated, WorldDestroyed,
+    WorldState, vehicle,
 };
 use crate::{diagnostics, map, maps, replay, scenario, strict};
 use sim_replay::Setup;
-use sim_traffic::SignalConfig;
+use sim_traffic::{SignalConfig, VehicleStatus};
 
 const LIMITATIONS: &[&str] = &[
     "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles; guard rails are chains of boxes up to 3 m long.",
@@ -25,7 +26,7 @@ const LIMITATIONS: &[&str] = &[
     "The tyre model does not hold a rolling car on a slope; only a braked, nearly still one does not creep.",
     "The vehicles of list_vehicles have placeholder values not measured from real cars, and a world uses one kind.",
     "Map packages hold OpenDRIVE only: no scenery, no markings and no signature; there is no uninstall.",
-    "Traffic is kinematic AI vehicles on lane centrelines: they do not collide with the physics world, change lanes, include pedestrians, and are not recorded. Other actors only count as leaders when ahead, in line and heading the same way. Traffic signals are opt-in, fixed-time, two-phase and synthetic (no real cycles exist, and map signals are not read); they do not detect traffic or turn arrows. There are no sensors, weather or benchmarks.",
+    "Traffic is AI vehicles that follow lane centrelines, do not change lanes, include no pedestrians and are not recorded. Only those within 40 m of a managed vehicle (default) have a physical body; one that a managed vehicle hits leaves its lane, becomes a wreck for 10 s (default) and is then replaced. Traffic vehicles do not collide with each other or with fixed boxes. Other actors only count as leaders when ahead, in line and heading the same way. Traffic signals are opt-in, fixed-time, two-phase and synthetic (no real cycles exist, and map signals are not read); they do not detect traffic or turn arrows. There are no sensors, weather or benchmarks.",
     "A recording replays only with the same build on the same platform and the same map package; it needs a map package or no map, and holds at most 36000 ticks.",
     "Repeatability is only claimed for the same build on the same platform.",
     "Sessions live in the memory of one process; a request runs while no other does.",
@@ -419,12 +420,19 @@ impl Api {
             )),
             Request::ListVehicles(_) => Response::ListVehicles(Box::new(maps::vehicles())),
             Request::EnableTraffic(request) => {
-                self.session(&request.session_id)?.enable_traffic(
+                let session = self.session(&request.session_id)?;
+                session.enable_traffic(
                     request.seed,
                     request.vehicles,
+                    (
+                        request.near_radius,
+                        request.far_radius,
+                        request.wreck_seconds,
+                    ),
                     &limits,
                 )?;
                 Response::EnableTraffic(Box::new(TrafficEnabled {
+                    physics: traffic_physics(session.traffic()?),
                     session_id: request.session_id,
                     seed: request.seed,
                     vehicles: request.vehicles,
@@ -487,9 +495,28 @@ impl Api {
                             length: v.length,
                             width: v.width,
                             desired_speed: v.desired_speed,
+                            status: match v.status {
+                                VehicleStatus::Driving => TrafficVehicleStatus::Driving,
+                                VehicleStatus::Wrecked => TrafficVehicleStatus::Wrecked,
+                            },
+                            physical: v.body,
                         })
                         .collect(),
                     signals: signal_heads(traffic),
+                    physics: traffic_physics(traffic),
+                    bodies: (traffic.body_count() + traffic.wreck_count()) as u32,
+                    wrecks: traffic.wreck_count() as u32,
+                    collisions: traffic
+                        .collisions()
+                        .iter()
+                        .map(|c| TrafficCollisionState {
+                            tick: c.tick,
+                            traffic_id: c.traffic_id,
+                            actor_id: EntityId(c.actor_id),
+                            impulse: c.impulse,
+                        })
+                        .collect(),
+                    collisions_total: traffic.collisions_total(),
                     despawned: traffic.despawned(),
                     state_hash: format!("{:016x}", traffic.state_hash()),
                 }))
@@ -548,6 +575,17 @@ fn unknown_session(session_id: &str) -> ApiError {
         format!("unknown session `{session_id}`"),
     )
     .with_hint("create_world returns the session_id to use")
+}
+
+fn traffic_physics(traffic: &sim_traffic::Traffic) -> TrafficPhysics {
+    let lod = traffic.lod().copied().unwrap_or_default();
+    TrafficPhysics {
+        near_radius: lod.near,
+        far_radius: lod.far,
+        wreck_seconds: lod.wreck_seconds,
+        max_bodies: lod.max_bodies as u32,
+        impulse_threshold: lod.impulse_threshold,
+    }
 }
 
 fn plan_source(source: sim_traffic::PlanSource) -> crate::PlanSource {

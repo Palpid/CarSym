@@ -134,7 +134,12 @@ impl From<PhysicsError> for ApiError {
             .with_hint("use a shorter timestep_seconds; the default is 1/60"),
             PhysicsError::InvalidSpec { .. }
             | PhysicsError::InvalidObstacle { .. }
-            | PhysicsError::InvalidSurface { .. } => api,
+            | PhysicsError::InvalidSurface { .. }
+            | PhysicsError::InvalidProp { .. } => api,
+            PhysicsError::TooManyProps { .. } => Self {
+                code: ErrorCode::LimitExceeded,
+                ..api
+            },
         }
     }
 }

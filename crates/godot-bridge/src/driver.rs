@@ -447,6 +447,9 @@ impl Driver {
             session_id: session_id.clone(),
             seed,
             vehicles,
+            near_radius: None,
+            far_radius: None,
+            wreck_seconds: None,
         });
         let Response::EnableTraffic(enabled) = self.execute(request)? else {
             return Err(unexpected());

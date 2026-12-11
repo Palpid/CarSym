@@ -410,6 +410,18 @@ pub struct EnableTraffic {
     /// Vehicles kept on the road, from 1 to `max_traffic_vehicles`. One that
     /// reaches a dead end is replaced at the start of another lane.
     pub vehicles: u32,
+    /// A traffic vehicle gets a physical body when it is this near (metres, on
+    /// the ground) a managed vehicle: 5 to 200, default 40.
+    #[serde(default)]
+    pub near_radius: Option<f64>,
+    /// It loses the body when it is farther than this from every managed
+    /// vehicle: at least `near_radius` + 1, up to 400, default 60.
+    #[serde(default)]
+    pub far_radius: Option<f64>,
+    /// How long a traffic vehicle that a managed vehicle has hit stays as a
+    /// wreck before it is removed, in seconds: 1 to 120, default 10.
+    #[serde(default)]
+    pub wreck_seconds: Option<f64>,
 }
 
 /// How the signals of a world are planned.
@@ -521,6 +533,43 @@ pub struct TrafficEnabled {
     pub session_id: String,
     pub seed: u64,
     pub vehicles: u32,
+    /// The radii, wreck time and body cap in force.
+    pub physics: TrafficPhysics,
+}
+
+/// When the traffic of a world has physical bodies and what a hit does.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct TrafficPhysics {
+    pub near_radius: f64,
+    pub far_radius: f64,
+    pub wreck_seconds: f64,
+    /// Most bodies at once, wrecks included (`max_traffic_bodies`).
+    pub max_bodies: u32,
+    /// Smallest contact impulse, in newton seconds, that counts as a hit.
+    pub impulse_threshold: f64,
+}
+
+/// What a traffic vehicle is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficVehicleStatus {
+    /// An agent on its lane.
+    Driving,
+    /// Hit by a managed vehicle: off its lane, moved by physics, an obstacle
+    /// until its time is up.
+    Wrecked,
+}
+
+/// A hit of a managed vehicle on a traffic vehicle.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct TrafficCollisionState {
+    /// Steps the traffic had taken (`tick` of get_traffic) when it was found.
+    pub tick: u64,
+    pub traffic_id: u64,
+    /// The managed actor.
+    pub actor_id: EntityId,
+    /// Impulse of the contact in newton seconds.
+    pub impulse: f64,
 }
 
 /// A vehicle of the traffic of a world.
@@ -542,6 +591,13 @@ pub struct TrafficVehicleState {
     pub length: f64,
     pub width: f64,
     pub desired_speed: f64,
+    /// `wrecked` after a hit: then `pose` is where physics left the vehicle (`z`
+    /// is still the height of the road under it), `speed` is its ground speed
+    /// and `lane` and `distance` are where it left its lane.
+    pub status: TrafficVehicleStatus,
+    /// Whether the vehicle has a physical body now: near a managed vehicle, or
+    /// wrecked.
+    pub physical: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -557,6 +613,17 @@ pub struct TrafficState {
     /// The signals of the world, in the same form as `get_signals`; empty when
     /// there are none. They are part of `state_hash`.
     pub signals: Vec<SignalHeadState>,
+    /// The radii, wreck time and body cap in force.
+    pub physics: TrafficPhysics,
+    /// Vehicles that have a body now, wrecks included.
+    pub bodies: u32,
+    /// Vehicles that are wrecks now.
+    pub wrecks: u32,
+    /// The most recent hits of managed vehicles on traffic, oldest first; at
+    /// most `max_traffic_collisions` (256).
+    pub collisions: Vec<TrafficCollisionState>,
+    /// Hits since traffic was enabled, those dropped from `collisions` included.
+    pub collisions_total: u64,
     /// 64-bit FNV-1a digest of the whole traffic state as 16 hex digits, for
     /// comparing runs. Not cryptographic.
     pub state_hash: String,
