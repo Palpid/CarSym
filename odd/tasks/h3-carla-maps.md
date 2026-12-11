@@ -11,10 +11,10 @@ Convert a complete, authorised CARLA map (first target: Town05) into an installa
 - Avoid Town10/Town15 as first target (possible real-place sources unknown).
 
 ## Tasks
-- [ ] H3-1 Licence record: DATA_LICENSES.md + THIRD_PARTY_NOTICES.md entry for CARLA (MIT code, CC-BY assets, written authorization exists without quoting it, pinned release).
-- [ ] H3-2 Acquisition + reproducible pipeline: script that obtains Town05 .xodr for a pinned CARLA version (export from a server or Content tarball), records SHA-256 and size, stores it outside git (data/raw).
-- [ ] H3-3 Importer gaps in sim-map found by probing Town05 (poly3/paramPoly3, tolerances, lateralProfile, junction types), with trimmed fixtures and tests. Unsupported errors are the work list.
-- [ ] H3-4 Converter + package: wrap the .xodr into `.carsymmap` (spawn points, barriers, attribution), respect the 4 MiB limit, `simctl map validate`, traffic run.
+- [x] H3-1 Licence record: DATA_LICENSES.md + THIRD_PARTY_NOTICES.md entry for CARLA (MIT code, CC-BY assets, written authorization exists without quoting it, pinned release).
+- [x] H3-2 Acquisition + reproducible pipeline: script that obtains Town05 .xodr for a pinned CARLA version (export from a server or Content tarball), records SHA-256 and size, stores it outside git (data/raw).
+- [x] H3-3 Importer gaps in sim-map found by probing Town05 (poly3/paramPoly3, tolerances, lateralProfile, junction types), with trimmed fixtures and tests. Unsupported errors are the work list.
+- [x] H3-4 Converter + package: wrap the .xodr into `.carsymmap` (spawn points, barriers, attribution), respect the 4 MiB limit, `simctl map validate`, traffic run.
 - [ ] H3-5 Vehicle catalogue: data-only manifest (dimensions, mass, class, blueprint id), generic names.
 - [ ] H3-6 Install and verify: docs, install/remove, end-to-end simctl check, owner check in Godot.
 
@@ -22,4 +22,8 @@ Convert a complete, authorised CARLA map (first target: Town05) into an installa
 Large Maps exceed the 4 MiB limit; signals/objects are ignored by the importer (synthetic signals remain); highways with banking are rejected.
 
 ## Evidence
-(none yet)
+- H3-1 1d373c6, H3-2 6f3524f (Town05 copy from CARLA-org scenario_runner commit 68842007, SHA-256 7edc53b0, not verified identical to 0.9.15; owner accepted).
+- H3-3 92d8231 + b72e52a: map limit 16 MiB, package 32 MiB, no schema bump; inline MCP maps still bounded by the 8 MiB request line.
+- H3-4 73b9e47: apps/carla2carsymmap, ci/make-town05.sh, assets/maps/town05/town05.carsymmap (2.4 MB, sha 94f9c634, byte-identical in two runs), 16 spawn points. Minify rounds to 10 significant digits (4 and 5 decimals break the map).
+- Parent re-ran: carla2carsymmap traffic test passes with no SKIPPED: 100 cars 5.34 m/s, longest stop 41.9 s; 200 cars 4.48 m/s, 81.0 s; 0 despawns; largest component 93.4 %. Full ci/check.sh PASSED (builder). Real-map tests skip in a clean clone.
+- Open: H3-5 catalogue, H3-6 install/Godot check by owner; no native review of H3 yet; signals/objects in the xodr are ignored (synthetic signals).
