@@ -285,7 +285,12 @@ fn render() -> String {
         let tests: Vec<String> = tests_of(name)
             .iter()
             .map(|(file, test)| {
-                let source = std::fs::read_to_string(workspace().join(file)).unwrap();
+                let read = std::fs::read_to_string(workspace().join(file));
+                // The bridge is deleted by gauntlet G01; its tests are then not there.
+                if read.is_err() && *file == BRIDGE {
+                    return format!("`{test}`");
+                }
+                let source = read.unwrap();
                 assert!(
                     source.contains(&format!("fn {test}(")),
                     "{file} has no test {test}"
