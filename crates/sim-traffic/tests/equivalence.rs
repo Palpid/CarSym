@@ -128,19 +128,24 @@ fn run_all() -> Vec<(&'static str, u64, u64)> {
     out
 }
 
-/// Recorded from the implementation before the per-lane index.
+/// Recorded from the implementation before the per-lane index, and re-recorded
+/// once, for the circuit and crossing scenarios, when H2-10 changed the
+/// junction model: connecting lanes that share no road space now run together,
+/// the junction state hashes as a list of them, and the time a vehicle has
+/// waited survives a red light. The straight-roads scenario has no junctions and
+/// still holds its original value.
 const EXPECTED: [u64; 12] = [
-    0x12311d70c711dea1,
-    0x69097c305da80c4c,
+    0x037ea85b8dc2dfc1,
+    0x4f9e534c7fd67d09,
     0x34e6754075becc7c,
-    0x44ca70b2da7f9d9f,
-    0x3a336c6b1162217f,
+    0x30838983fd1ce9d0,
+    0x510e88779010c4d7,
     0x4a701a5dd7e42afd,
-    0xd2cc802659a9bf12,
-    0xf0e158322a5a1d84,
+    0x13bb4e68dbfd9a3f,
+    0x3640582ec432d2ef,
     0x247d3e494adfd79f,
-    0x34b62baeeff002a9,
-    0x9ef81b929a5676c3,
+    0x052bbd53e89622e8,
+    0x6529b1c00209995d,
     0x27d2b8229cbec729,
 ];
 

@@ -163,16 +163,19 @@ fn green_does_not_bypass_the_junction_exclusion() {
     let mut inside = 0u32;
     for tick in 0..60 * 60 * 10 {
         traffic.step(&[]);
-        let lanes: Vec<LaneId> = traffic
+        let roads: Vec<String> = traffic
             .vehicles()
             .into_iter()
             .filter(|v| v.junction.is_some())
-            .map(|v| v.lane)
+            .map(|v| v.lane.road)
             .collect();
-        inside += u32::from(!lanes.is_empty());
+        inside += u32::from(!roads.is_empty());
+        // West-east and east-west (roads 9, 10) run side by side; neither may
+        // be inside with south-north or north-south (11, 12), which cross them.
+        let has = |ids: [&str; 2]| roads.iter().any(|r| ids.contains(&r.as_str()));
         assert!(
-            lanes.windows(2).all(|pair| pair[0] == pair[1]),
-            "tick {tick}: {lanes:?}"
+            !(has(["9", "10"]) && has(["11", "12"])),
+            "tick {tick}: {roads:?}"
         );
     }
     assert!(inside > 100, "{inside}");
@@ -376,4 +379,62 @@ fn signal_inputs_are_validated_and_bounded() {
         straight.enable_signals(&SignalConfig::new(1)),
         Err(TrafficError::NoJunctions)
     ));
+}
+
+/// Found with the OSM import of the Eixample (H2-10): the time a vehicle has
+/// waited counts through a red light. When it started over at every green,
+/// vehicles that were all waiting at the line at that moment were ordered by
+/// how close they had stopped to it, so one that stops short always lost to
+/// the same neighbour, and a junction that serves a few vehicles per green
+/// kept it waiting for minutes.
+#[test]
+fn the_vehicle_that_waited_longer_goes_first_after_a_red() {
+    let graph = sim_map::LaneGraph::from_xodr(include_str!(
+        "../../../tests/fixtures/opendrive/junction.xodr"
+    ))
+    .unwrap();
+    let mut traffic = Traffic::empty(&graph, 1, DT).unwrap();
+    traffic.enable_signals(&SignalConfig::new(1)).unwrap();
+    // Road 2 (west-bound, left lane) and the left turn out of road 1 cross, and
+    // the two approaches share a phase.
+    let westbound = LaneId::new("2", 0, 1);
+    step_until(&mut traffic, "1", SignalState::Red);
+    assert_eq!(traffic.signal_state(&westbound), Some(SignalState::Red));
+    let patient = IdmParams {
+        length: 4.0,
+        min_gap: 3.0,
+        ..IdmParams::default()
+    };
+    let eager = IdmParams {
+        length: 4.0,
+        min_gap: 1.0,
+        ..IdmParams::default()
+    };
+    // The first to arrive stops farther from the line than the second.
+    let first = traffic
+        .spawn_at(&westbound, 31.0, 0.0, patient, &[])
+        .unwrap();
+    for _ in 0..120 {
+        traffic.step(&[]);
+    }
+    let second = traffic
+        .spawn_at(&lane("1"), 34.0, 0.0, eager, &["3".to_string()])
+        .unwrap();
+    let mut entered = None;
+    for _ in 0..60 * 120 {
+        traffic.step(&[]);
+        entered = traffic
+            .vehicles()
+            .iter()
+            .find(|v| v.junction.is_some())
+            .map(|v| v.id);
+        if entered.is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        entered,
+        Some(first),
+        "vehicle {second} went first although {first} had been waiting longer"
+    );
 }

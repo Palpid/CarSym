@@ -173,8 +173,10 @@ fn the_same_seed_gives_the_same_state_and_another_seed_a_different_one() {
     assert_ne!(first, run(8).0);
 }
 
+/// Movements that run together do not touch: two vehicles inside one junction
+/// are never closer than a vehicle is wide.
 #[test]
-fn two_vehicles_are_never_in_the_same_junction_on_different_lanes() {
+fn two_vehicles_inside_a_junction_never_touch() {
     let graph = circuit();
     let mut traffic = Traffic::new(&graph, TrafficConfig::new(3, 60)).unwrap();
     let mut crossings = 0u32;
@@ -182,19 +184,26 @@ fn two_vehicles_are_never_in_the_same_junction_on_different_lanes() {
     for tick in 0..60 * 300 {
         traffic.step(&[]);
         let vehicles = traffic.vehicles();
-        let mut inside: BTreeMap<&str, Vec<&LaneId>> = BTreeMap::new();
+        let mut inside: BTreeMap<&str, Vec<&TrafficVehicle>> = BTreeMap::new();
         for car in &vehicles {
             moved += car.speed * DT;
             if let Some(junction) = &car.junction {
-                inside.entry(junction).or_default().push(&car.lane);
+                inside.entry(junction).or_default().push(car);
             }
         }
-        for (junction, lanes) in &inside {
+        for (junction, cars) in &inside {
             crossings += 1;
-            assert!(
-                lanes.windows(2).all(|pair| pair[0] == pair[1]),
-                "tick {tick}: junction {junction} holds {lanes:?}"
-            );
+            for (k, a) in cars.iter().enumerate() {
+                for b in &cars[k + 1..] {
+                    let apart = (a.pose.x - b.pose.x).hypot(a.pose.y - b.pose.y);
+                    assert!(
+                        apart >= 2.0,
+                        "tick {tick}: vehicles {} and {} are {apart:.1} m apart in junction {junction}",
+                        a.id,
+                        b.id
+                    );
+                }
+            }
         }
     }
     assert!(
@@ -403,4 +412,61 @@ fn a_waiting_vehicle_is_not_starved_by_a_stream_for_another_connection() {
         waiting_behind >= 2,
         "{waiting_behind} of the stream were still queued when it went; it was made to wait for all"
     );
+}
+
+/// Movements that do not share road space use the junction together, and ones
+/// that cross never do. In the four-way crossing, road 9 (west to east) and 10
+/// (east to west) run side by side, and both cross 11 and 12 (south-north and
+/// north-south).
+#[test]
+fn movements_that_do_not_cross_share_the_junction_and_crossing_ones_never_do() {
+    let graph = common::crossing();
+    let inside_together = |a: &str, b: &str| {
+        let mut traffic = Traffic::empty(&graph, 1, DT).unwrap();
+        for road in [a, b] {
+            traffic
+                .spawn_at(&right_lane(road), 80.0, 8.0, IdmParams::default(), &[])
+                .unwrap();
+        }
+        let mut together = false;
+        for _ in 0..60 * 10 {
+            traffic.step(&[]);
+            let inside = traffic
+                .vehicles()
+                .iter()
+                .filter(|v| v.junction.is_some())
+                .count();
+            together |= inside == 2;
+        }
+        together
+    };
+    assert!(inside_together("1", "2"), "west and east did not share it");
+    assert!(
+        inside_together("3", "4"),
+        "south and north did not share it"
+    );
+    assert!(
+        !inside_together("1", "3"),
+        "west and south crossed inside it"
+    );
+
+    // And with traffic coming from everywhere, the two axes are never inside at once.
+    let mut traffic = Traffic::new(&graph, TrafficConfig::new(5, 40)).unwrap();
+    let mut inside = 0u32;
+    for tick in 0..60 * 600 {
+        traffic.step(&[]);
+        let roads: Vec<String> = traffic
+            .vehicles()
+            .iter()
+            .filter(|v| v.junction.is_some())
+            .map(|v| v.lane.road.clone())
+            .collect();
+        let has = |ids: [&str; 2]| roads.iter().any(|r| ids.contains(&r.as_str()));
+        assert!(
+            !(has(["9", "10"]) && has(["11", "12"])),
+            "tick {tick}: crossing movements are inside together: {roads:?}"
+        );
+        inside += u32::from(!roads.is_empty());
+    }
+    assert!(inside > 100, "vehicles do cross the junction: {inside}");
 }

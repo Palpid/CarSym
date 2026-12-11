@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 mod bodies;
 mod demand_control;
@@ -31,6 +31,8 @@ const RESPAWN_ATTEMPTS: usize = 8;
 const RESPAWNS_PER_TICK: usize = 2;
 /// Distance kept from the end of a lane when placing a vehicle, in metres.
 const END_MARGIN: f64 = 1.0;
+/// Room, in metres, that a vehicle stopping at a line may stop short of where it aims.
+const STOP_SLACK: f64 = 0.5;
 /// Longest timestep accepted, in seconds.
 const MAX_TIMESTEP: f64 = 0.1;
 /// Other actors farther than this from a vehicle are not considered, in metres.
@@ -176,6 +178,8 @@ struct Agent {
     plan: VecDeque<String>,
     /// The junction this vehicle has the right of way in.
     held: Option<usize>,
+    /// The connecting lane it holds it for.
+    via: usize,
     /// Whether it has entered the junction it holds.
     entered: bool,
     /// Tick at which it started asking for the junction ahead, and has not got it.
@@ -184,9 +188,38 @@ struct Agent {
 
 #[derive(Debug, Clone, Default)]
 struct JunctionState {
-    /// The connecting lane that holders are on or bound for.
-    owner: Option<usize>,
-    holders: u32,
+    /// The connecting lanes that holders are on or bound for, with how many
+    /// vehicles hold each. Lanes that do not conflict (see
+    /// [`Network::conflicts`]) are in use at the same time.
+    active: Vec<(usize, u32)>,
+}
+
+impl JunctionState {
+    /// Whether a vehicle may use `connector` now, given what is in use.
+    fn admits(&self, net: &Network, connector: usize) -> bool {
+        self.active
+            .iter()
+            .all(|&(c, _)| c == connector || !net.conflict(c, connector))
+    }
+
+    fn take(&mut self, connector: usize) {
+        match self.active.iter_mut().find(|(c, _)| *c == connector) {
+            Some((_, n)) => *n += 1,
+            None => {
+                self.active.push((connector, 1));
+                self.active.sort_unstable();
+            }
+        }
+    }
+
+    fn give_back(&mut self, connector: usize) {
+        if let Some(at) = self.active.iter().position(|(c, _)| *c == connector) {
+            self.active[at].1 -= 1;
+            if self.active[at].1 == 0 {
+                self.active.remove(at);
+            }
+        }
+    }
 }
 
 /// The traffic of one map.
@@ -412,14 +445,14 @@ impl Traffic {
             route: VecDeque::new(),
             plan,
             held: None,
+            via: lane,
             entered: false,
             asking_since: None,
         };
         if let Some(j) = self.net.lanes[lane].junction {
             agent.held = Some(j);
             agent.entered = true;
-            self.junctions[j].holders += 1;
-            self.junctions[j].owner.get_or_insert(lane);
+            self.junctions[j].take(lane);
         }
         extend_route(&self.net, &mut self.rng, &mut agent);
         self.agents.push(agent);
@@ -589,18 +622,25 @@ impl Traffic {
         for i in 0..self.agents.len() {
             let agent = &self.agents[i];
             let gap = self.to_line(agent);
-            let eligible = agent.held.is_none()
+            let waiting = agent.held.is_none()
                 // Only the head of a lane: a vehicle queued behind one that is
                 // bound for another connecting lane would hold the junction
                 // against the head, which could then never get it.
                 && self.rank[i] + 1 == self.by_lane[agent.lane].len()
                 && self.pending_junction(i).is_some()
-                && !self.signal_stops(i, self.tick)
                 && gap <= Self::window(agent);
+            let stopped = waiting && self.signal_stops(i, self.tick);
             let agent = &mut self.agents[i];
-            if eligible {
+            if waiting {
+                // The time spent waiting counts through a red light too. If it
+                // started over at every green, vehicles that arrive at the same
+                // tick would be ordered by how close to the line they stopped,
+                // and a junction that serves only a few per green would pick
+                // the same ones every cycle and starve the rest for good.
                 let since = *agent.asking_since.get_or_insert(self.tick);
-                asking.push((since, gap, agent.id, i));
+                if !stopped {
+                    asking.push((since, gap, agent.id, i));
+                }
             } else {
                 agent.asking_since = None;
             }
@@ -608,30 +648,26 @@ impl Traffic {
         // Whoever has waited longest goes first, so that a vehicle that stops
         // closer to the line cannot keep overtaking one that was there before.
         asking.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        // Junctions where a vehicle bound for another connecting lane is waiting
-        // for the one in use. Nobody new joins the current platoon there, or a
-        // steady stream could keep the junction from the one that waits.
-        let contested: BTreeSet<usize> = asking
-            .iter()
-            .filter_map(|&(_, _, _, i)| {
-                let (junction, connector) = self.pending_junction(i)?;
-                let owner = self.junctions[junction].owner?;
-                (owner != connector).then_some(junction)
-            })
-            .collect();
+        // Connecting lanes that someone is waiting for because of a conflict
+        // with one in use. Nobody whose path crosses theirs goes ahead of them,
+        // or a steady stream could keep the junction from the one that waits.
+        let mut waiting: Vec<(usize, usize)> = Vec::new();
         for (_, _, _, i) in asking {
             let Some((junction, connector)) = self.pending_junction(i) else {
                 continue;
             };
-            let state = &self.junctions[junction];
-            let compatible = state.owner.is_none()
-                || (state.owner == Some(connector) && !contested.contains(&junction));
-            if compatible && self.exit_has_room(i) {
-                let state = &mut self.junctions[junction];
-                state.owner = Some(connector);
-                state.holders += 1;
+            let blocked_by_earlier = waiting.iter().any(|&(j, c)| {
+                j == junction && (c == connector || self.net.conflict(c, connector))
+            });
+            if blocked_by_earlier || !self.junctions[junction].admits(&self.net, connector) {
+                waiting.push((junction, connector));
+                continue;
+            }
+            if self.exit_has_room(i) {
+                self.junctions[junction].take(connector);
                 let agent = &mut self.agents[i];
                 agent.held = Some(junction);
+                agent.via = connector;
                 agent.entered = false;
                 agent.asking_since = None;
             }
@@ -831,7 +867,7 @@ impl Traffic {
             if let Some(j) = agent.held
                 && agent.entered
                 && net.lanes[agent.lane].junction != Some(j)
-                && agent.u >= (agent.params.length / 2.0).min(net.lanes[agent.lane].length)
+                && agent.u >= clear_distance(&agent.params, net.lanes[agent.lane].length)
             {
                 release(junctions, agent);
             }
@@ -959,20 +995,32 @@ impl Traffic {
             }
         }
         for junction in &self.junctions {
-            feed(junction.owner.map_or(u64::MAX, |l| l as u64));
-            feed(u64::from(junction.holders));
+            feed(junction.active.len() as u64);
+            for &(connector, holders) in &junction.active {
+                feed(connector as u64);
+                feed(u64::from(holders));
+            }
         }
         hash
     }
 }
 
+/// Distance into the exit lane at which a vehicle has cleared the junction it
+/// came from: its rear is past the start of the lane, which is
+/// `length / 2`. On a lane too short to hold it, where its stop line is
+/// closer than that, it cannot get its rear out while it waits at the line;
+/// it then clears the junction as soon as its centre is on the lane,
+/// as far in as it can still get. Without this, such a vehicle keeps the
+/// junction behind it while it waits for the one ahead, and a ring of short
+/// lanes locks for good.
+fn clear_distance(params: &IdmParams, lane_length: f64) -> f64 {
+    let reachable = lane_length - params.length / 2.0 - params.min_gap - STOP_SLACK;
+    (params.length / 2.0).min(reachable.max(0.0))
+}
+
 fn release(junctions: &mut [JunctionState], agent: &mut Agent) {
     if let Some(j) = agent.held.take() {
-        let state = &mut junctions[j];
-        state.holders = state.holders.saturating_sub(1);
-        if state.holders == 0 {
-            state.owner = None;
-        }
+        junctions[j].give_back(agent.via);
     }
     agent.entered = false;
 }

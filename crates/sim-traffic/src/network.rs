@@ -38,7 +38,15 @@ pub(crate) struct Network {
     pub lanes: Vec<Lane>,
     /// Ids of the junctions, ordered.
     pub junctions: Vec<String>,
+    /// For each lane, the other connecting lanes of its junction whose paths
+    /// it must not share with: they cross, merge into the same lane or run
+    /// closer than a vehicle is wide. Empty for lanes that are not connecting.
+    conflicts: Vec<Vec<usize>>,
 }
+
+/// Connecting lanes whose centrelines come closer than this, in metres, cannot
+/// be used at the same time. A vehicle is about 1.8 m wide.
+const CONFLICT_DISTANCE: f64 = 2.4;
 
 impl Network {
     pub fn build(graph: &LaneGraph) -> Result<Self, TrafficError> {
@@ -94,7 +102,17 @@ impl Network {
                 }
             }
         }
-        Ok(Self { lanes, junctions })
+        let conflicts = conflicts(&lanes, junctions.len());
+        Ok(Self {
+            lanes,
+            junctions,
+            conflicts,
+        })
+    }
+
+    /// Whether connecting lanes `a` and `b` of one junction share road space.
+    pub fn conflict(&self, a: usize, b: usize) -> bool {
+        self.conflicts[a].binary_search(&b).is_ok()
     }
 
     /// The centreline pose at distance `u` from the start of `lane`.
@@ -120,5 +138,50 @@ impl Network {
             z: a.z + t * (b.z - a.z),
             yaw: a.yaw + t * turn,
         }
+    }
+}
+
+/// Pairs of connecting lanes of the same junction that cannot be used at once.
+/// Lanes that leave the same lane never conflict (one vehicle at a time leaves
+/// it, and they part), lanes that arrive at the same lane always do, and the
+/// rest do when their centrelines come within [`CONFLICT_DISTANCE`].
+fn conflicts(lanes: &[Lane], junctions: usize) -> Vec<Vec<usize>> {
+    let mut of_junction: Vec<Vec<usize>> = vec![Vec::new(); junctions];
+    for (i, lane) in lanes.iter().enumerate() {
+        if let Some(j) = lane.junction {
+            of_junction[j].push(i);
+        }
+    }
+    let mut out = vec![Vec::new(); lanes.len()];
+    for members in &of_junction {
+        for (k, &a) in members.iter().enumerate() {
+            for &b in &members[k + 1..] {
+                if lanes[a].prev.iter().any(|p| lanes[b].prev.contains(p)) {
+                    continue;
+                }
+                let merge = lanes[a].next.iter().any(|n| lanes[b].next.contains(n));
+                if merge || lanes[a].comes_near(&lanes[b], CONFLICT_DISTANCE) {
+                    out[a].push(b);
+                    out[b].push(a);
+                }
+            }
+        }
+    }
+    for list in &mut out {
+        list.sort_unstable();
+    }
+    out
+}
+
+impl Lane {
+    /// Whether any point of this lane is within `distance` of a point of `other`.
+    fn comes_near(&self, other: &Lane, distance: f64) -> bool {
+        let limit = distance * distance;
+        self.points.iter().any(|p| {
+            other
+                .points
+                .iter()
+                .any(|q| (p.x - q.x).powi(2) + (p.y - q.y).powi(2) <= limit)
+        })
     }
 }
