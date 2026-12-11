@@ -213,8 +213,8 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 | Entradas por escenario | 10 000 |
 | Grabación | 36 000 ticks, 50 000 órdenes y 8 MiB |
 | Trabajo de una grabación | 1 000 000 de vehículo-pasos (vehículos vivos sumados paso a paso) |
-| Mapa | 4 MiB y 200 000 nodos XML |
-| Paquete de mapa | 8 MiB |
+| Mapa | 16 MiB y 200 000 nodos XML |
+| Paquete de mapa | 32 MiB |
 | Línea de petición o archivo de escenario | 8 MiB |
 | Eventos listados por respuesta | 1 000 (`events_total` indica el total) |
 | Eventos conservados por sesión | 20 000 |

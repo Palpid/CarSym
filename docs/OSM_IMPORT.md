@@ -96,7 +96,7 @@ El resumen sale por stderr: ways usados y descartados, carreteras, cruces, carre
 - Sin planes de semáforo reales (no hay datos abiertos, `docs/DATA_LICENSES.md`): `enable_signals` genera planes sintéticos. Los semáforos de OSM (`highway=traffic_signals`) no se leen.
 - Rotondas y bucles de una sola vía cerrados sobre sí mismos (inicio y fin en el mismo nodo) se pierden salvo que otra vía los corte; los giros de más de unos 69° se convierten en cruces de dos ramales.
 - Conexiones entre carriles distintos: el tráfico no cambia de carril, así que un carril solo puede seguir por las conexiones que se le generan.
-- Tamaños acotados: 128 MiB de entrada, 8 000 000 de nodos XML, 1 000 000 de nodos OSM, 200 000 vías, 2 000 nodos por vía, 256 etiquetas por vía. Se rechazan DTD, coordenadas fuera de rango y ids repetidos. El paquete resultante debe caber en los límites de `docs/MAP_FORMAT.md` (mapa de 4 MiB como máximo).
+- Tamaños acotados: 128 MiB de entrada, 8 000 000 de nodos XML, 1 000 000 de nodos OSM, 200 000 vías, 2 000 nodos por vía, 256 etiquetas por vía. Se rechazan DTD, coordenadas fuera de rango y ids repetidos. El paquete resultante debe caber en los límites de `docs/MAP_FORMAT.md` (mapa de 16 MiB como máximo).
 
 ## Resultado medido
 

@@ -70,13 +70,25 @@ Se rechaza, antes de usar nada:
 - enlaces simbólicos o duros, directorios, dispositivos y cabeceras extendidas;
 - entradas con permiso de ejecución;
 - cabeceras con suma de control errónea, archivos truncados o datos tras el final;
-- un paquete de más de 8 MiB, un manifiesto de más de 64 KiB, un mapa de más de 4 MiB o un `LICENSES` de más de 256 KiB;
+- un paquete de más de 32 MiB, un manifiesto de más de 64 KiB, un mapa de más de 16 MiB o un `LICENSES` de más de 256 KiB;
 - hashes o tamaños que no coinciden;
 - un mapa que el importador rechaza, sin carreteras, o cuya calzada supera 500 000 triángulos;
 - barreras u obstáculos fuera de la carretera, de tamaño no válido o por encima del límite de cajas;
 - un `id` que sea un nombre de dispositivo de Windows (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`).
 
 El listado (`list_maps`, el menú del juego) es deliberadamente barato: comprueba el contenedor, el manifiesto y los hashes, pero no importa el mapa. Un mapa listado puede rechazarse al cargarlo; cada carga lo valida por completo.
+
+## Límites de tamaño (cambio de H3)
+
+| Límite | Antes | Ahora |
+|---|---|---|
+| Paquete | 8 MiB | 32 MiB |
+| `map.xodr` | 4 MiB | 16 MiB |
+| Manifiesto, `LICENSES`, nodos XML (200 000), atributos (1 000 000), triángulos (500 000) | sin cambios | sin cambios |
+
+Motivo: el `Town05` oficial de CARLA ocupa 4,65 MB y no cabía (`docs/CARLA_IMPORT.md`). Se decidió reducir el `.xodr` al empaquetar **y** subir el tope con moderación (4x en el mapa, 4x en el paquete: un mapa de 16 MiB sigue cabiendo en memoria sin sorpresas y el resto de topes, que acotan el trabajo real, no cambian). La validación sigue rechazando todo lo que pase de ahí: los tests fijan los valores y comprueban que un mapa de exactamente 16 MiB se acepta y que uno de un byte más se rechaza con `limit_exceeded`.
+
+**`schema_version` no sube.** La versión describe la **estructura** del paquete (entradas, campos del manifiesto, qué significan), y eso no cambia: un paquete de `schema_version` 1 o 2 válido antes sigue siéndolo con los límites nuevos, byte a byte, y un lector con los límites nuevos acepta todo lo que aceptaba el anterior (los límites solo se ensanchan). Subirla rechazaría sin motivo a lectores que entienden el formato. Coste asumido: un paquete de más de 4 MiB en un mapa que lo lee una aplicación anterior se rechaza con `limit_exceeded` («bytes in map.xodr»), que es un error claro y no un malentendido del formato.
 
 ## Instalación
 

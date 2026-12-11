@@ -33,14 +33,14 @@ pub struct PackageLimits {
 impl Default for PackageLimits {
     fn default() -> Self {
         Self {
-            max_package_bytes: 8 << 20,
+            max_package_bytes: 32 << 20,
             max_manifest_bytes: 64 << 10,
-            max_map_bytes: 4 << 20,
+            max_map_bytes: 16 << 20,
             max_licenses_bytes: 256 << 10,
             max_spawn_points: 64,
             max_boxes: 2_048,
             import: ImportLimits {
-                max_bytes: 4 << 20,
+                max_bytes: 16 << 20,
                 max_nodes: 200_000,
                 max_attributes: 1_000_000,
             },

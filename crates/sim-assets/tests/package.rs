@@ -222,6 +222,32 @@ fn sizes_and_counts_are_limited() {
 }
 
 #[test]
+fn the_default_limits_are_the_documented_ones() {
+    let limits = limits();
+    assert_eq!(limits.max_map_bytes, 16 << 20);
+    assert_eq!(limits.max_package_bytes, 32 << 20);
+    assert_eq!(limits.max_manifest_bytes, 64 << 10);
+    assert_eq!(limits.max_licenses_bytes, 256 << 10);
+}
+
+#[test]
+fn a_map_exactly_at_the_size_limit_is_accepted_and_one_byte_more_is_refused() {
+    let limit = limits().max_map_bytes;
+    // Whitespace after the root element is valid XML and changes nothing else.
+    let padded = |size: usize| {
+        let mut xodr = String::from(XODR);
+        xodr.push_str(&" ".repeat(size - xodr.len()));
+        xodr
+    };
+    let at_limit = Package::build(MANIFEST, padded(limit), LICENSES.into(), &limits()).unwrap();
+    let bytes = at_limit.to_bytes();
+    assert!(bytes.len() > limit && bytes.len() <= limits().max_package_bytes);
+    Package::read(&bytes, &limits()).unwrap();
+    let over = Package::build(MANIFEST, padded(limit + 1), LICENSES.into(), &limits());
+    assert!(matches!(over, Err(AssetError::Limit { limit: l, .. }) if l == limit));
+}
+
+#[test]
 fn the_manifest_is_checked_against_the_schema_and_the_map() {
     let reject = |key: &str, value: serde_json::Value| {
         let mut manifest = full_manifest();
