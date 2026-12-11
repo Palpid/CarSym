@@ -7,6 +7,7 @@ pub mod network;
 pub mod osm;
 pub mod pack;
 pub mod project;
+pub mod synthetic;
 pub mod xodr;
 
 pub use network::{Network, Stats};
