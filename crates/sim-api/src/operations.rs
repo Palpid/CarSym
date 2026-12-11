@@ -190,10 +190,10 @@ operations! {
         "Run a declarative scenario in a temporary world and return the outcome.";
     EnableTraffic(EnableTraffic) -> TrafficEnabled, "enable_traffic", true,
         "sim_traffic::Traffic::new",
-        "Fill the lanes of a world's map with AI vehicles from a seed; advance_simulation then drives them.";
+        "Fill the lanes of a world's map with AI vehicles from a seed; advance_simulation then drives them. Those near a managed vehicle get a physical body and can be hit.";
     GetTraffic(SessionRef) -> TrafficState, "get_traffic", false,
         "sim_traffic::Traffic::vehicles",
-        "Get the pose, speed and lane of every AI vehicle of a world, its signals, and a hash of their state.";
+        "Get the pose, speed, lane and status of every AI vehicle of a world, the hits of managed vehicles on them, its signals, and a hash of their state.";
     EnableSignals(EnableSignals) -> SignalsEnabled, "enable_signals", true,
         "sim_traffic::Traffic::enable_signals",
         "Put deterministic fixed-time traffic signals (synthetic plans, from a seed) on the junctions of a world's traffic, or remove them.";

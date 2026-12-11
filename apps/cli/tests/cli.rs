@@ -137,6 +137,48 @@ fn a_session_keeps_state_across_lines_under_an_explicit_id() {
     );
 }
 
+/// One straight road of 600 m along +X with a driving lane on each side.
+fn straight_road() -> String {
+    "<?xml version=\"1.0\"?><OpenDRIVE><header revMajor=\"1\" revMinor=\"6\" name=\"t\"/>\
+     <road id=\"1\" length=\"600\" junction=\"-1\"><planView>\
+     <geometry s=\"0\" x=\"0\" y=\"0\" hdg=\"0\" length=\"600\"><line/></geometry>\
+     </planView><lanes><laneSection s=\"0\">\
+     <left><lane id=\"1\" type=\"driving\"><width sOffset=\"0\" a=\"3.5\" b=\"0\" c=\"0\" d=\"0\"/></lane></left>\
+     <center><lane id=\"0\" type=\"none\"/></center>\
+     <right><lane id=\"-1\" type=\"driving\"><width sOffset=\"0\" a=\"3.5\" b=\"0\" c=\"0\" d=\"0\"/></lane></right>\
+     </laneSection></lanes></road></OpenDRIVE>"
+        .to_string()
+}
+
+/// Seed 1 puts the only vehicle on the right lane near the start of the road,
+/// where a player that arrives from behind at full throttle hits it.
+#[test]
+fn a_player_hitting_traffic_is_reported_in_get_traffic() {
+    let requests = [
+        json!({"op": "create_world", "seed": 1, "map": {"xodr": straight_road()}}),
+        json!({"op": "spawn_actor", "session_id": "s-1",
+               "at": {"pose": {"x": -30.0, "y": -1.75, "yaw": 0.0}}}),
+        json!({"op": "enable_traffic", "session_id": "s-1", "seed": 1, "vehicles": 1,
+               "near_radius": 40.0, "far_radius": 60.0, "wreck_seconds": 10.0}),
+        json!({"op": "control_vehicle", "session_id": "s-1", "actor_id": 1,
+               "throttle": 1.0, "brake": 0.0, "steer": 0.0, "gear": 1}),
+        json!({"op": "advance_simulation", "session_id": "s-1", "ticks": 600}),
+        json!({"op": "get_traffic", "session_id": "s-1"}),
+    ];
+    let input: String = requests.iter().map(|r| format!("{r}\n")).collect();
+    let output = simctl(&["session"], &input);
+    assert_eq!(output.status.code(), Some(0));
+    let replies = replies(&output);
+    assert_eq!(replies[2]["result"]["physics"]["near_radius"], 40.0);
+    let state = &replies[5]["result"];
+    assert_eq!(state["collisions_total"], 1);
+    let collision = &state["collisions"][0];
+    assert_eq!(collision["actor_id"], 1);
+    assert_eq!(collision["traffic_id"], 1);
+    assert!(collision["impulse"].as_f64().unwrap() > 300.0);
+    assert_eq!(state["vehicles"][0]["status"], "wrecked");
+}
+
 #[test]
 fn traffic_is_driven_from_a_session() {
     let requests = [
