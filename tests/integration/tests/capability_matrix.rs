@@ -161,6 +161,8 @@ fn tests_of(operation: &str) -> Tests {
                 "a_player_that_rams_a_traffic_car_gets_the_contact_reported_and_the_car_becomes_a_wreck",
             ),
             (API_COLLISIONS, "runs_with_collisions_are_deterministic"),
+            (API_CAP, "the_cap_is_accepted_and_one_more_is_refused"),
+            (API_CAP, "a_limit_chosen_by_the_caller_is_the_one_enforced"),
             (
                 API_DEMAND,
                 "the_default_is_the_labelled_estimate_from_eight_in_the_morning",
