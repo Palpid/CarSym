@@ -24,7 +24,7 @@ Un tráfico determinista dentro del núcleo Rust (sin Godot), con semáforos y c
 - [x] H2-5 Demanda: perfil horario (hora punta/valle) por tramo; datos reales donde existan, estimaciones marcadas como tales.
 - [x] H2-6 Escala: nivel de detalle (físico completo cerca del jugador, simplificado lejos). Medir coches simulables a 60 Hz.
 - [x] H2-7 Godot: dibujar tráfico y semáforos (solo presentación).
-- [ ] H2-8 Informe: qué es real, qué es estimado, rendimiento, límites.
+- [x] H2-8 Informe: qué es real, qué es estimado, rendimiento, límites.
 
 ## Criterios de aceptación
 
@@ -46,9 +46,9 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 - H2-1: docs/DATA_LICENSES.md (d30e7b8). Sin aforos horarios ni ciclos semafóricos publicados: serán sintéticos y marcados como tal. No usar datos OMC (licencia sin verificar).
 - Licencia del proyecto: MIT (409870d); ci/check.sh pasó.
 - H2-2: crates/sim-traffic (6341903, 72da95f). ci/check.sh pasó (Builder) y tests de sim-traffic repetidos por mí. 200 coches a 138.205 ticks/s en release (~2300x tiempo real). Límite: el tráfico no es cuerpo físico, el coche del jugador lo atraviesa.
-- H2-3: semáforos sintéticos (1add508, b7ff17e). ci/check.sh pasó (Builder); tests de sim-traffic repetidos por mí. 200 coches y 8 cruces con semáforos: 60.151 ticks/s. Planes siempre sintéticos (sim-map no lee <signal>/<controller>). Tests escritos después del código; mutación verificada. Sin revisión nativa (H2-2 y H2-3 sin revisar).
+- H2-3: semáforos sintéticos (1add508, b7ff17e). ci/check.sh pasó (Builder); tests de sim-traffic repetidos por mí. 200 coches y 8 cruces con semáforos: 60.151 ticks/s. Planes siempre sintéticos (sim-map no lee <signal>/<controller>). Tests escritos después del código; mutación verificada. Revisión nativa de H2-2 y H2-3: aprobada y cerrada (tramo revisado tras el commit de licencia MIT).
 - H2-4: importador apps/osm2xodr hecho y verificado (ci/check.sh pasó; tests repetidos por mí). PENDIENTE: no hay extracto real del Eixample; Overpass respondió 502 y no se reintentó. Resultados de tráfico son sobre una rejilla sintética 4x4 (60 calles, 25 cruces, 17,3 km de carril). Corregido un bloqueo real en la reserva de cruces de sim-traffic. Descargar el extracto a mano cuando Overpass responda: ver docs/OSM_IMPORT.md.
-- H2-7: tráfico y semáforos en Godot (traffic.gd, godot-bridge). ci/check.sh pasó (Builder); smoke de Godot repetido por mí. Headless: 200 coches 0,47 ms/frame release. NO verificado visualmente: pendiente prueba humana (lista en docs/TEST_REPORT.md). Mapa demo: ci/make-synthetic-grid.sh. Sin revisión nativa.
+- H2-7: tráfico y semáforos en Godot (traffic.gd, godot-bridge). ci/check.sh pasó (Builder); smoke de Godot repetido por mí. Headless: 200 coches 0,47 ms/frame release. NO verificado visualmente: pendiente prueba humana (lista en docs/TEST_REPORT.md). Mapa demo: ci/make-synthetic-grid.sh. Revisión nativa aprobada (tramo H2-7, 1 hallazgo crítico en ci/make-synthetic-grid.sh corregido en c4b8966). Prueba humana del propietario: el tráfico y las colisiones van bien; HUD de choques corregido (4b0b7a0).
 
 ## H2-9 evidence
 - Commits c0f357d, 732b44c, 8c6c479, 7194b30, e42ef1d (feature/h2-traffic-eixample).
@@ -68,3 +68,7 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 - Builder ran full ci/check.sh: PASSED. Parent spot check: equivalence and traffic_cap tests green.
 - Measured (release, this machine): 3200 cars on 12x12 grid cost 0.47 ms/tick mean, worst p99 3.2 ms with 4 managed; cap raised 256 -> 2048 (core cap 4096). Pinned-state equivalence test; one hotspot (replacement scan) indexed by lane.
 - Limits: one machine, no GPU, 2048 not run in Godot, get_traffic JSON ~20 ms at 3200, max_traffic_bodies stays 64, vehicle pop-in on replacement unsolved.
+
+## H2-8 and H2 close
+- Informe: docs/H2_REPORT.md (a12586b). Revisión nativa aprobada: H2-2/H2-3, H2-4, H2-7, H2-9. Sin revisión nativa (solo ci/check.sh completo): H2-5, H2-6.
+- Pendiente antes de H3: extracto real de OSM (H2-4 sigue [~]); fusión de feature/h2-traffic-eixample en develop.
