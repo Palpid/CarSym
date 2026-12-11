@@ -1204,7 +1204,7 @@ mod tests {
     fn traffic_arrives_as_the_core_reports_it_in_the_godot_frame() {
         let (mut driver, setup) = traffic_driver(40);
         assert_eq!(setup.vehicles, 40);
-        assert_eq!(setup.max_vehicles, 256);
+        assert_eq!(setup.max_vehicles, 2_048);
         assert_eq!(setup.plan_source, "synthetic");
         for _ in 0..300 {
             driver.frame(DT, pedal(0.0)).unwrap();
@@ -1307,8 +1307,8 @@ mod tests {
     #[test]
     fn traffic_is_bounded_by_the_core_and_new_worlds_have_none() {
         let (mut driver, _) = traffic_driver(10);
-        let error = driver.enable_traffic(1, 257, true).unwrap_err();
-        assert!(error.contains("256"), "{error}");
+        let error = driver.enable_traffic(1, 2_049, true).unwrap_err();
+        assert!(error.contains("2048"), "{error}");
         driver.enable_traffic(1, 12, false).unwrap();
         assert_eq!(driver.traffic().unwrap().ids.len(), 12);
         assert!(driver.traffic().unwrap().signal_states.is_empty());

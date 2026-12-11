@@ -61,7 +61,7 @@ impl Default for Limits {
         Self {
             max_sessions: 8,
             max_actors_per_session: 128,
-            max_traffic_vehicles: 256,
+            max_traffic_vehicles: 2_048,
             max_traffic_bodies: 64,
             max_traffic_collisions: 256,
             max_ticks_per_request: 36_000,

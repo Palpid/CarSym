@@ -98,12 +98,12 @@ fn traffic_requests_are_validated_and_bounded() {
         Err("invalid_argument".into())
     );
     assert_eq!(
-        enable(&mut api, &session, 257),
+        enable(&mut api, &session, 2_049),
         Err("limit_exceeded".into())
     );
     // More than the lanes of the map can hold.
     assert_eq!(
-        enable(&mut api, &session, 256),
+        enable(&mut api, &session, 2_048),
         Err("invalid_argument".into())
     );
     assert_eq!(enable(&mut api, "s-99", 5), Err("unknown_session".into()));

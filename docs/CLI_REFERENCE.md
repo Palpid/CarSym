@@ -74,7 +74,7 @@ END
 | `create_map_package` | `source` (directorio), `output` (`.carsymmap` que no exista) |
 | `get_road_surface` | `session_id`, `from_patch?` (0) |
 | `get_obstacles` | `session_id` |
-| `enable_traffic` | `session_id`, `seed`, `vehicles` (1 a `max_traffic_vehicles`, 256); opcionales `near_radius` (5 a 200 m, 40), `far_radius` (`near_radius` + 1 a 400 m, 60) y `wreck_seconds` (1 a 120 s, 10); demanda por hora (H2-5): `start_hour` (0 a menos de 24, 8), `time_scale` (0 a 3 600, 1) y `profile` o `profile_path` (perfil propio) |
+| `enable_traffic` | `session_id`, `seed`, `vehicles` (1 a `max_traffic_vehicles`, 2 048); opcionales `near_radius` (5 a 200 m, 40), `far_radius` (`near_radius` + 1 a 400 m, 60) y `wreck_seconds` (1 a 120 s, 10); demanda por hora (H2-5): `start_hour` (0 a menos de 24, 8), `time_scale` (0 a 3 600, 1) y `profile` o `profile_path` (perfil propio) |
 | `get_traffic` | `session_id` |
 | `enable_signals` | `session_id`, `mode` (`synthetic` u `off`), `seed?` (0), `green_seconds?` (5 a 120, 20), `amber_seconds?` (1 a 10, 3), `all_red_seconds?` (0 a 10, 2), `junctions?` (hasta 256 ids de cruce; por defecto todos los de al menos dos carriles de entrada) |
 | `get_signals` | `session_id` |
@@ -202,7 +202,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 |---|---|
 | Sesiones simultáneas | 8 |
 | Actores por sesión | 128 |
-| Vehículos de tráfico por mundo | 256 |
+| Vehículos de tráfico por mundo | 2 048 |
 | Cuerpos físicos de tráfico por mundo (siniestros incluidos) | 64 |
 | Choques de tráfico guardados por mundo | 256 |
 | Ticks por petición o escenario | 36 000 |

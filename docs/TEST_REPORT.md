@@ -260,7 +260,7 @@ Tests: `osm2xodr` (`--lib`: proyección, 3; `--test import`: 13; `--test traffic
 
 **Qué se ha verificado (automático).**
 
-- `godot-bridge --lib` (5 tests nuevos en `driver.rs`): lo que llega a Godot es lo que da el núcleo (ids, posición `[x, z, -y]`, rumbo, velocidad, largo) sobre 40 coches y 300 fotogramas; los semáforos se colocan en las líneas de parada que da el núcleo y su color por fotograma coincide con `get_signals` durante 33 s con al menos dos colores distintos; un mundo con grabación devuelve el error del núcleo y sigue funcionando; el límite de 256 y que un mundo nuevo no tiene tráfico; misma semilla, mismo tráfico.
+- `godot-bridge --lib` (5 tests nuevos en `driver.rs`): lo que llega a Godot es lo que da el núcleo (ids, posición `[x, z, -y]`, rumbo, velocidad, largo) sobre 40 coches y 300 fotogramas; los semáforos se colocan en las líneas de parada que da el núcleo y su color por fotograma coincide con `get_signals` durante 33 s con al menos dos colores distintos; un mundo con grabación devuelve el error del núcleo y sigue funcionando; el límite de 2 048 (antes 256) y que un mundo nuevo no tiene tráfico; misma semilla, mismo tráfico.
 - `sim-api --test traffic`: `stop_line` presente, finito y distinto por semáforo.
 - `ci/godot-smoke.sh` (Godot sin ventana, ahora con `_check_traffic`, `_check_traffic_refused_in_replay` y `_check_traffic_on_the_grid`): `T`, `]`, `[`, `R`, `G`, Esc y un mapa nuevo; los coches y las lámparas dibujados coinciden uno a uno con `get_traffic` (posición, rumbo, color); cifras del HUD (`modo synthetic`, leyenda sintética); en una reproducción el núcleo rechaza el tráfico y el HUD lo dice; sobre la rejilla sintética, 100 y 200 coches y 110 semáforos que cambian de color. G01 (`ci/g01-delete-godot.sh`) sigue pasando.
 - `osm2xodr --synthetic-grid` y `ci/make-synthetic-grid.sh` (valida el paquete: `valid`, `MIT`, id).
@@ -282,7 +282,18 @@ Tests: `osm2xodr` (`--lib`: proyección, 3; `--test import`: 13; `--test traffic
 8. Grabación: conducir, `G`, Esc, reproducir; `T` en la reproducción muestra la negativa del núcleo y no rompe nada.
 9. El jugador atraviesa los coches (límite conocido, no es un fallo nuevo).
 
-**Pendiente:** nivel de detalle y sustitución visible de coches que desaparecen (H2-6), interpolación entre ticks, reunir los fotogramas por segundo reales con ventana.
+**Pendiente:** sustitución visible de coches que desaparecen (H2-6 no la resolvió), interpolación entre ticks, reunir los fotogramas por segundo reales con ventana.
+
+## Escala del tráfico (H2-6)
+
+Tests: `sim-traffic --test equivalence` (1) y `sim-api --test traffic_cap` (4); ajustados `sim-api --test traffic` y `godot-bridge --lib` por el nuevo tope de 2 048.
+
+- `equivalence`: el estado del tráfico (hash cada 500 pasos y todos los vehículos bit a bit al final) a lo largo de 3 000 pasos con cuatro semillas y tres escenarios (circuito con semáforos; ocho cruces con demanda a 600x, semáforos; ocho rectas de 300 m con reposición continua y un actor externo). Los 12 valores se registraron con la implementación **anterior** al índice por carril y no cambiaron: ningún golden se tocó. Mutación comprobada: quitar la línea que añade un coche recién colocado al índice rompe el test.
+- `traffic_cap`: el tope por defecto es 2 048 y cabe en el núcleo; 2 048 coches se aceptan, avanzan y se leen, y 2 049 dan `limit_exceeded` sin dejar tráfico; un `Limits` propio (10) manda; un `Limits` por encima de lo que admite el núcleo se rechaza con `limit_exceeded`, no con un pánico. Mutación comprobada: cambiar `>` por `>=` en la comprobación del tope hace fallar dos de los cuatro.
+- Smoke de Godot: ahora 100, 200, 1 000 y 1 500 coches en la rejilla (antes 100 y 200); con 1 000 o más el núcleo repone menos de lo pedido, así que se admite hasta un 10 % menos y se compara con `get_traffic`.
+- Tiempos: solo en `cargo run --release -p sim-api --example traffic_physics -- scale|breakdown` y `ci/godot-smoke.sh` (que imprime y no afirma). **No se añadió ninguna prueba con reloj** al conjunto normal. Cifras y límites: `docs/TRAFFIC_MODEL.md`, «Escala (H2-6)».
+- Tests escritos después del código (sin RED previo), salvo que `equivalence` se escribió y fijó **antes** de la optimización a propósito.
+- Sin verificar: fluidez visual en GPU, más de 1 500 coches en Godot, otra máquina, P2P.
 
 ## Choques con el tráfico (H2-9)
 

@@ -100,10 +100,12 @@ func _process(delta: float) -> void:
 		return
 	if Input.is_action_just_pressed("traffic"):
 		toggle_traffic()
+	# Shift moves ten times as much: the cap is in the thousands.
+	var traffic_step := TRAFFIC_STEP * (10 if Input.is_key_pressed(KEY_SHIFT) else 1)
 	if Input.is_action_just_pressed("traffic_more"):
-		change_traffic(TRAFFIC_STEP)
+		change_traffic(traffic_step)
 	if Input.is_action_just_pressed("traffic_less"):
-		change_traffic(-TRAFFIC_STEP)
+		change_traffic(-traffic_step)
 	if Input.is_action_just_pressed("save"):
 		save_recording()
 	if Input.is_action_just_pressed("toggle_reverse"):

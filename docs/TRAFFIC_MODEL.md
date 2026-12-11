@@ -1,4 +1,4 @@
-# Modelo de tráfico (H2-2, semáforos H2-3, choques H2-9, demanda horaria H2-5)
+# Modelo de tráfico (H2-2, semáforos H2-3, choques H2-9, demanda horaria H2-5, escala H2-6)
 
 Tráfico determinista y sin cabeza en el núcleo Rust: el crate `sim-traffic` mueve vehículos IA por los carriles de un mapa OpenDRIVE cargado por `sim-map`. No usa Godot ni red. Las operaciones `enable_traffic` y `get_traffic` de `sim-api` lo exponen igual por la CLI (`simctl session`) y por MCP.
 
@@ -36,7 +36,7 @@ La deceleración se limita a 9 m/s². La integración es balística y una parada
 
 Cada vehículo conoce tres carriles por delante y los elige al entrar en el anterior: de los sucesores del carril, uno al azar (paseo aleatorio sembrado). Con `Traffic::spawn_at` se puede dar una lista de ids de carretera (`road_plan`); en cada bifurcación se toma el sucesor que lleva a la siguiente carretera de la lista (una conexión de cruce vale por la carretera a la que lleva) y, si no se puede seguir, se abandona la lista y se vuelve al azar. `enable_traffic` usa solo el paseo aleatorio.
 
-**Final de carretera sin continuación:** el vehículo se retira (`despawned` cuenta cuántos) y se sustituye por otro, de parámetros nuevos, parado al principio de un carril aleatorio con sitio libre (35 m libres por detrás); como mucho 2 sustituciones por paso. El número de vehículos se mantiene. Se eligió retirar y no dar la vuelta porque un giro en U exigiría cambiar de carril. Las sustituciones aparecen de golpe: es visible, y es lo que H2-6 (nivel de detalle) debe resolver.
+**Final de carretera sin continuación:** el vehículo se retira (`despawned` cuenta cuántos) y se sustituye por otro, de parámetros nuevos, parado al principio de un carril aleatorio con sitio libre (35 m libres por detrás); como mucho 2 sustituciones por paso. El número de vehículos se mantiene. Se eligió retirar y no dar la vuelta porque un giro en U exigiría cambiar de carril. Las sustituciones aparecen de golpe: es visible y H2-6 **no** lo ha resuelto (solo midió y subió el tope; la demanda, H2-5, evita que ocurra a menos de 80 m de un gestionado).
 
 ## Prioridad en cruces
 
@@ -102,7 +102,7 @@ Por qué no se deja el coche en su carril como pared cinemática: un cuerpo cine
 - El tráfico no choca con el tráfico (ni un siniestro con los coches que frenan detrás, salvo que un coche de carril con cuerpo lo empuje al ser cinemático) ni con cajas fijas, y un siniestro puede salir de la calzada hacia el suelo plano.
 - Un siniestro dentro de un cruce no hace frenar a los coches de otras conexiones del cruce que no lo ven en línea recta; dura como mucho `wreck_seconds`. Un coche que ya tenía la reserva y espera detrás de un siniestro en su carril la conserva hasta que este desaparece (como mucho `wreck_seconds`).
 - `spawn_actor` no comprueba solapamiento con cuerpos de tráfico: un jugador puesto encima de un coche con cuerpo es separado por el solver.
-- La sustitución aparece de golpe, como las demás (H2-6).
+- La sustitución aparece de golpe, como las demás (sin resolver en H2-6, que solo midió la escala).
 - `Prop` también servirá para la réplica P2P (cuerpo cinemático colocable); `sim-net` no se ha tocado (ver `docs/P2P_PROTOTYPE.md`).
 
 ## Demanda por hora del día (H2-5)
@@ -162,7 +162,7 @@ Por tanto nada aparece ni desaparece a la vista de un jugador por culpa de la cu
 
 ## API
 
-- `enable_traffic { session_id, seed, vehicles, near_radius?, far_radius?, wreck_seconds?, start_hour?, time_scale?, profile?, profile_path? }`: de 1 a `max_traffic_vehicles` (256), que es el tope de la demanda; radios y tiempo de siniestro acotados como arriba y la demanda como en su sección (`invalid_argument` si no). El mundo necesita mapa y no puede estar grabado. Se rechaza con `invalid_argument` si el mapa no tiene sitio para tantos vehículos. Repetirlo sustituye el tráfico.
+- `enable_traffic { session_id, seed, vehicles, near_radius?, far_radius?, wreck_seconds?, start_hour?, time_scale?, profile?, profile_path? }`: de 1 a `max_traffic_vehicles` (2 048; era 256 antes de H2-6), que es el tope de la demanda; radios y tiempo de siniestro acotados como arriba y la demanda como en su sección (`invalid_argument` si no). El mundo necesita mapa y no puede estar grabado. Se rechaza con `invalid_argument` si el mapa no tiene sitio para tantos vehículos. Repetirlo sustituye el tráfico.
 - `get_traffic { session_id }`: vehículos por id (con `status` y `physical`), `signals` (vacío si no hay), `physics`, `bodies`, `wrecks`, `collisions`, `collisions_total`, `despawned`, `tick` y `state_hash`, más la demanda: `hour`, `demand_factor`, `target_vehicles`, `profile_source`, `profile_attribution` (solo si el perfil la trae), `segment_weights_source`, `time_scale` y `removed_by_demand`. `enable_traffic` devuelve los mismos campos de demanda.
 - `enable_signals { session_id, mode, seed?, green_seconds?, amber_seconds?, all_red_seconds?, junctions? }`: `mode` es `synthetic` u `off`; requiere tráfico y mundo sin `record`; entradas acotadas (ver `docs/CLI_REFERENCE.md`). `get_signals { session_id }`: por cada línea de parada, `junction`, `lane`, `phase`, `state`, `seconds_to_change` y `plan_source`, más los tiempos en vigor (`timings`).
 - El tráfico se mueve dentro de `advance_simulation`, un paso por paso del mundo.
@@ -178,17 +178,17 @@ Godot solo dibuja. El proyecto (`apps/godot-project`) no contiene lógica de tr�
 | Tecla | Efecto |
 |---|---|
 | `T` | activa o desactiva tráfico y semáforos sintéticos en el mapa cargado (semilla fija 1, 40 coches al activar) |
-| `]` (también `+`, `=`) / `[` (también `-`) | 10 coches más o menos; se acota entre 1 y el máximo del núcleo (256) |
+| `]` (también `+`, `=`) / `[` (también `-`) | 10 coches más o menos (100 con Mayús); se acota entre 1 y el máximo del núcleo (2 048) |
 
 El HUD muestra el número de coches y el máximo, el número de semáforos, el modo (`synthetic`), cuántos están en verde, ámbar y rojo, y la leyenda fija **"PLANES DE SEMÁFOROS SINTÉTICOS: inventados, no son los reales de Barcelona"**. Desde H2-5 añade una línea con la hora del día simulada, el factor de demanda, el objetivo de coches y el perfil: `Hora 08:00 · demanda 100 % (objetivo 40 coches) · perfil: estimate (estimación genérica, no son datos medidos)`. El reloj corre en tiempo real (`time_scale` 1, desde las 8:00); Godot no tiene tecla para acelerarlo (se puede con `time_scale` por la CLI o MCP).
 
-**Qué hace `T` de verdad.** El núcleo rechaza el tráfico en mundos con `record`, y el juego graba toda conducción para poder guardarla con `G`. Por eso `T` **reinicia el recorrido** (el coche vuelve a la salida) con un mundo nuevo sin grabación y con tráfico; otro `T` vuelve a un mundo con grabación y sin tráfico. Con tráfico activo `G` responde con el error del núcleo (`the world is not recorded`). `R` reinicia conservando el tráfico; Esc, un mapa nuevo o una reproducción lo borran. En una reproducción, `T` pregunta igualmente al núcleo y se muestra su negativa en el HUD. Si se pide más de lo que cabe (el circuito admite 168 con la semilla 1), el núcleo responde, por ejemplo, `the map has room for 168 of the 256 vehicles`, el HUD lo muestra y se conserva el tráfico anterior.
+**Qué hace `T` de verdad.** El núcleo rechaza el tráfico en mundos con `record`, y el juego graba toda conducción para poder guardarla con `G`. Por eso `T` **reinicia el recorrido** (el coche vuelve a la salida) con un mundo nuevo sin grabación y con tráfico; otro `T` vuelve a un mundo con grabación y sin tráfico. Con tráfico activo `G` responde con el error del núcleo (`the world is not recorded`). `R` reinicia conservando el tráfico; Esc, un mapa nuevo o una reproducción lo borran. En una reproducción, `T` pregunta igualmente al núcleo y se muestra su negativa en el HUD. Si se pide más de lo que cabe (el circuito admite 168 con la semilla 1), el núcleo responde, por ejemplo, `the map has room for 168 of the 2048 vehicles`, el HUD lo muestra y se conserva el tráfico anterior.
 
 **Qué se dibuja.** Un solo `MultiMeshInstance3D` para todos los coches (caja con cabina y ruedas, geometría propia; color por id entre 8 pinturas con un ligero cambio de brillo; orientación por el rumbo del núcleo; largo y ancho del vehículo). Cada semáforo es un poste con caja de lámparas a la derecha del carril, justo pasada la línea de parada, con tres lámparas que miran al tráfico que llega, y una barra blanca en la línea de parada; la lámpara encendida es la del estado que da el núcleo. La posición y el rumbo de la línea de parada (`stop_line`: fin de la línea central del carril y rumbo del tráfico) son un campo nuevo, aditivo, de `get_signals` y de `signals` en `get_traffic`.
 
 **Puente.** `SimBridge.enable_traffic(seed, vehicles, signals)` devuelve el máximo, `plan_source` y los semáforos (posición, rumbo, cruce) una sola vez; `SimBridge.traffic()` devuelve por cada tick, en arrays tipados y con el mapeo `[x, y, z] -> [x, z, -y]` de siempre, `ids`, `positions`, `yaws`, `speeds`, `lengths`, `widths` y `signal_states` (0 verde, 1 ámbar, 2 rojo, en el orden de los semáforos). La lectura se pide una vez por tick del mundo (se guarda en caché), no una vez por cada llamada.
 
-**Límites.** El tráfico se dibuja en el último tick, sin interpolar entre los 60 Hz del núcleo. Desde H2-9 el coche del jugador choca con los coches de tráfico cercanos (el núcleo les da cuerpo; Godot no cambió: los siniestros llegan en los mismos arrays de `traffic()`, con la pose que deja la física y sin marca visual), pero atraviesa los semáforos, y no hay audio ni luces de frenado. El número de coches visible puede quedar unos pocos por debajo del pedido durante un instante, porque un coche que llega a un fondo de saco se sustituye al paso siguiente. No hay nivel de detalle: con 200 coches todos se dibujan con el mismo modelo.
+**Límites.** El tráfico se dibuja en el último tick, sin interpolar entre los 60 Hz del núcleo. Desde H2-9 el coche del jugador choca con los coches de tráfico cercanos (el núcleo les da cuerpo; Godot no cambió: los siniestros llegan en los mismos arrays de `traffic()`, con la pose que deja la física y sin marca visual), pero atraviesa los semáforos, y no hay audio ni luces de frenado. El número de coches visible puede quedar unos pocos por debajo del pedido durante un instante, porque un coche que llega a un fondo de saco se sustituye al paso siguiente. No hay nivel de detalle visual: todos los coches se dibujan con el mismo modelo, sea cual sea su distancia (el nivel de detalle de H2-9 y H2-6 es de simulación, no de dibujo).
 
 ## Rendimiento
 
@@ -203,7 +203,7 @@ Medido con `cargo run --release -p sim-traffic --example throughput` (mediana de
 | 8 carreteras rectas de 1 km | **200** | **138 205** |
 | 8 carreteras rectas de 1 km | 400 | 73 519 |
 
-El circuito admite como mucho 168 vehículos con semilla 1 (la colocación inicial deja `min_gap` entre ellos y no usa los carriles de cruce), así que los 200 se miden en un mapa sintético de ocho rectas sin cruces y el circuito se mide con 100. Equivale a unas 2 300 veces el tiempo real. No se ha optimizado: la sustitución de vehículos y la búsqueda de huecos recorren todos los vehículos. El test `throughput` comprueba en depuración, de forma holgada, que 200 vehículos van al menos al doble del tiempo real.
+El circuito admite como mucho 168 vehículos con semilla 1 (la colocación inicial deja `min_gap` entre ellos y no usa los carriles de cruce), así que los 200 se miden en un mapa sintético de ocho rectas sin cruces y el circuito se mide con 100. Equivale a unas 2 300 veces el tiempo real. Desde H2-6 la búsqueda de hueco para un sustituto usa un índice por carril (ver «Escala»). El test `throughput` comprueba en depuración, de forma holgada, que 200 vehículos van al menos al doble del tiempo real.
 
 ### Con cuerpos físicos (H2-9)
 
@@ -218,6 +218,110 @@ El circuito admite como mucho 168 vehículos con semilla 1 (la colocación inici
 
 El coste crece con los cuerpos (cada uno es un cuerpo de Rapier con su colisionador) y la ejecución no choca (0 golpes). Sigue muy por encima del tiempo real. El resto de las medidas de este documento no cambian: sin vehículos gestionados la física del tráfico no existe.
 
+## Escala (H2-6)
+
+El esquema de nivel de detalle ya estaba (H2-9): agentes cinemáticos ligeros en todo el mapa y cuerpos de Rapier solo para el tráfico a `near_radius` de un vehículo gestionado, con tope `max_traffic_bodies` (64). H2-6 no cambió ese esquema: **midió** cuántos coches caben a 60 Hz, hizo explícito el tope y quitó el único punto que crecía peor que linealmente.
+
+**Qué se midió y cómo.** `cargo run --release -p sim-api --example traffic_physics -- scale` (el mismo ejemplo de H2-9; `-- scale --quick` es una pasada corta; `-- breakdown` da el reparto por fases dentro de `sim-traffic`). Por la interfaz JSON como cualquier cliente: un `advance_simulation` de **un** paso por petición, cronometrado cada uno (media, p99 y máximo sobre 1 800 pasos tras 120 de calentamiento; mediana de tres ejecuciones por la media). Semáforos sintéticos activados en todas las filas. «Gestionados» son vehículos de la API a 8 m/s por la rejilla, que dan cuerpos de Rapier al tráfico cercano. «Demanda off» es el reloj parado a las 8:00 (factor 1, siempre el tope); «on» es un día a 600x desde las 8:00, así que el número de coches baja y se retiran y reponen vehículos durante la medida (la columna de coches vivos del ejemplo lo muestra). Aparte, cada segundo simulado el cliente hace un `get_traffic` (columna `get_traffic`, coste de una petición con todos los vehículos serializados en JSON; no entra en el coste por paso) y un `inspect_actor` y un `control_vehicle` por gestionado.
+
+Mapas: la rejilla sintética 4x4 de `ci/make-synthetic-grid.sh` (25 cruces, 17,3 km de carril) y una de 12x12 manzanas del mismo tipo (calles de doble sentido, 169 cruces; generador propio dentro del ejemplo, no son datos de OpenStreetMap). **La 4x4 solo admite 1 552 coches con la semilla 1** (`the map has room for 1552 of the 1600 vehicles`: no cabe nada más en reposo con los huecos mínimos), así que 1 600 y 3 200 solo se miden en la 12x12; en la 4x4 se añadió 1 500, casi lo máximo que admite. Presupuesto de referencia: 2x el tiempo real = 8,33 ms por paso.
+
+**grid 4x4**
+
+| Vehículos | Gestionados | Demanda off: media / p99 (ms) | Demanda on: media / p99 (ms) | Cuerpos (máx.) | `get_traffic` (ms) |
+|---|---|---|---|---|---|
+| 100 | 0 | 0.014 / 0.033 | 0.011 / 0.026 | 0 | 0.7 |
+| 100 | 1 | 0.062 / 0.112 | 0.055 / 0.112 | 4 | 0.6 |
+| 100 | 4 | 0.130 / 0.313 | 0.111 / 0.295 | 17 | 0.7 |
+| 200 | 0 | 0.024 / 0.047 | 0.019 / 0.048 | 0 | 1.0 |
+| 200 | 1 | 0.103 / 0.165 | 0.088 / 0.168 | 7 | 1.0 |
+| 200 | 4 | 0.197 / 0.416 | 0.163 / 0.249 | 29 | 1.0 |
+| 400 | 0 | 0.044 / 0.075 | 0.040 / 0.093 | 0 | 1.6 |
+| 400 | 1 | 0.185 / 0.278 | 0.172 / 0.292 | 15 | 1.7 |
+| 400 | 4 | 0.326 / 0.450 | 0.289 / 0.438 | 53 | 1.7 |
+| 800 | 0 | 0.087 / 0.128 | 0.082 / 0.160 | 0 | 4.0 |
+| 800 | 1 | 0.367 / 0.472 | 0.352 / 0.491 | 20 | 4.1 |
+| 800 | 4 | 0.542 / 0.675 | 0.538 / 0.708 | 64 | 2.9 |
+| 1500 | 0 | 0.155 / 0.208 | 0.158 / 0.221 | 0 | 6.9 |
+| 1500 | 1 | 0.658 / 0.804 | 0.652 / 0.819 | 33 | 7.4 |
+| 1500 | 4 | 0.862 / 1.028 | 0.868 / 1.050 | 64 | 7.1 |
+
+**grid 12x12**
+
+| Vehículos | Gestionados | Demanda off: media / p99 (ms) | Demanda on: media / p99 (ms) | Cuerpos (máx.) | `get_traffic` (ms) |
+|---|---|---|---|---|---|
+| 100 | 0 | 0.021 / 0.047 | 0.017 / 0.042 | 0 | 2.1 |
+| 100 | 1 | 0.064 / 0.099 | 0.053 / 0.083 | 0 | 2.0 |
+| 100 | 4 | 0.124 / 0.179 | 0.112 / 0.170 | 2 | 2.0 |
+| 200 | 0 | 0.037 / 0.061 | 0.029 / 0.068 | 0 | 2.4 |
+| 200 | 1 | 0.118 / 0.172 | 0.089 / 0.152 | 1 | 2.4 |
+| 200 | 4 | 0.184 / 0.247 | 0.154 / 0.225 | 5 | 2.3 |
+| 400 | 0 | 0.075 / 0.113 | 0.062 / 0.130 | 0 | 3.2 |
+| 400 | 1 | 0.238 / 0.317 | 0.201 / 0.322 | 2 | 3.1 |
+| 400 | 4 | 0.351 / 0.455 | 0.309 / 0.449 | 9 | 3.1 |
+| 800 | 0 | 0.144 / 0.191 | 0.136 / 0.264 | 0 | 4.8 |
+| 800 | 1 | 0.439 / 0.556 | 0.413 / 0.620 | 2 | 4.3 |
+| 800 | 4 | 0.609 / 0.881 | 0.570 / 0.788 | 15 | 4.5 |
+| 1500 | 0 | 0.249 / 0.314 | 0.251 / 0.472 | 0 | 7.1 |
+| 1500 | 1 | 0.835 / 1.004 | 0.817 / 1.138 | 7 | 7.0 |
+| 1500 | 4 | 1.023 / 1.219 | 1.012 / 1.382 | 32 | 6.9 |
+| 1600 | 0 | 0.264 / 0.337 | 0.261 / 0.501 | 0 | 7.5 |
+| 1600 | 1 | 0.895 / 1.080 | 0.860 / 1.182 | 6 | 7.5 |
+| 1600 | 4 | 1.076 / 1.288 | 1.081 / 1.505 | 32 | 7.4 |
+| 3200 | 0 | 0.471 / 0.647 | 0.499 / 1.261 | 0 | 19.5 |
+| 3200 | 1 | 1.702 / 2.309 | 1.689 / 2.784 | 9 | 19.4 |
+| 3200 | 4 | 2.051 / 2.754 | 2.019 / 3.226 | 50 | 20.4 |
+
+Máquina: la de desarrollo (28 hilos lógicos, un solo hilo usado por la simulación), `rustc 1.99.1`, release. **Solo vale para esta máquina**: no se ha medido en otra.
+
+**Resultado.** Ninguna combinación supera el presupuesto, así que no se encontró un techo de coches por tiempo de simulación en lo medido: el peor p99 por paso fue **3,2 ms con 3 200 coches, demanda en marcha y 4 gestionados** (el peor paso aislado, 4,0 ms): el paso cabe unas 5 veces en un fotograma de 16,7 ms. Con 1 500 coches y 4 gestionados el p99 es de 1,0 a 1,4 ms (≈ 12 a 16 veces). Lo que limita antes es el sitio del mapa (1 552 en la 4x4) y el coste fuera del paso: serializar `get_traffic` (unos 19 a 20 ms con 3 200 coches, 7 ms con 1 500; un cliente que lo pida cada paso a 60 Hz no cabe, pero Godot no lo hace, ver abajo). El coste crece **linealmente** con los coches y con los cuerpos. Lo que más pesa en cuanto hay un gestionado es la física de los cuerpos cercanos: con 1 500 coches en la 4x4 el paso pasa de 0,16 ms sin gestionados a 0,66 ms con uno (33 cuerpos) y a 0,86 ms con cuatro (64 cuerpos, el tope).
+
+**Dónde se va el tiempo** (`-- breakdown`, solo `sim-traffic`, microsegundos por paso, mediana de una ejecución de 1 800 pasos; el JSON y la física no entran):
+
+| Mapa | Coches | Total | Demanda | Sustitución | Orden por carril | Cruces (reservas, semáforos) | Seguimiento (vecino, línea de parada, semáforo, IDM) | Integración |
+|---|---|---|---|---|---|---|---|---|
+| 4x4 | 800 | 71 | 0,1 | 4,2 | 9,3 | 11,5 | 39,9 | 5,9 |
+| 4x4 | 1 500 | 136 | 0,1 | 9,9 | 18,1 | 20,7 | 74,6 | 12,7 |
+| 12x12 | 1 600 | 244 | 0,1 | 0,1 | 38,5 | 67,0 | 122,2 | 15,9 |
+| 12x12 | 3 200 | 437 | 0,1 | 0,1 | 72,5 | 90,1 | 242,7 | 31,2 |
+
+(Con demanda en marcha, la fase «Demanda» sube a 14 a 30 µs a 1 500 a 3 200 coches: retirar uno recorre todos los vehículos cada 0,25 s simulados.) Con el seguimiento (≈ 50 a 55 % del paso) manda la búsqueda del vecino de delante y de la línea de parada; después, cruces (≈ 15 a 20 %). Los cuerpos físicos no entran en esta tabla porque viven en `sim-api`: se leen como la diferencia entre 0 y 1 o 4 gestionados de la tabla anterior, que con 3 200 coches es de 0,47 a 2,05 ms por paso. No se midió por separado semáforos frente a coches porque se evalúan dentro de las dos fases que los consultan.
+
+**Lo que se arregló y lo que no.** El vecino de delante ya era por carril ordenado (O(1) por coche) y la reserva de cruces mira solo la cabeza de cada carril: no había nada cuadrático ahí. Lo único que recorría todos los vehículos por intento era **colocar un sustituto** (hasta 16 intentos por paso, cada uno O(n)): con 1 500 coches en la 4x4 costaba 41 µs por paso (24 % del total) y ahora 9 µs, con un índice por carril construido una vez por paso. Mismas decisiones, mismos sorteos: el test `equivalence` fija el estado a lo largo de 3 000 pasos con cuatro semillas y tres escenarios (el valor se registró **antes** del cambio y no varió; ningún golden se tocó). Quedan O(n) por vez la retirada por demanda (cada 0,25 s) y `Vec::remove` al salir un coche; no pesan.
+
+**Topes elegidos.**
+
+| Tope | Antes | Ahora | Por qué |
+|---|---|---|---|
+| `Limits::max_traffic_vehicles` (API, CLI, MCP, Godot) | 256 | **2 048** | Lo máximo medido (3 200 coches) cabe con margen, y 2 048 deja 1,5x en coches y unas 4x en tiempo por paso respecto a 8,33 ms (p99 estimado de unos 2 ms con 4 gestionados, interpolando entre 1 600 y 3 200; es una interpolación). Godot en release está medido hasta 1 500 (2,8 ms por fotograma). Una respuesta `get_traffic` de 2 048 coches pesa más de un megabyte de JSON. |
+| `sim_traffic::MAX_VEHICLES` (núcleo) | 1 024 | 4 096 | Tiene que ser mayor o igual que el de la API; un `Limits` con más es rechazado por el núcleo (`limit_exceeded`), sin pánico. Probado hasta 3 200 en el ejemplo. |
+| `max_traffic_bodies` | 64 | 64 | Con 4 gestionados se llega al tope (64 cuerpos en la 4x4 a 800 y 1 500 coches); sube el coste lineal con él y no se ha probado más. |
+
+El tope de la API es un `Limits` (`max_traffic_vehicles`), igual que antes. El mapa puede admitir menos (el circuito, 168; la 4x4 sintética, 1 552): se rechaza con `invalid_argument` como siempre.
+
+**Godot** (`apps/godot-project/tests/smoke.gd`, sin ventana y con el renderizador vacío, rejilla 4x4 con 110 semáforos, tiempo medio de `drive()` por fotograma durante 600 fotogramas, sin gestionados que choquen): incluye avanzar el núcleo, `traffic()`, convertir a arrays y rellenar el `MultiMesh`, pero **no dibujar en una GPU**.
+
+| Puente | Sin tráfico | 100 | 200 | 1 000 | 1 500 |
+|---|---|---|---|---|---|
+| depuración (el de `ci/godot-smoke.sh`) | 0,34 ms | 1,17 | 1,66 | 7,1 | 9,7 |
+| release | 0,05 ms | 0,36 | 0,60 | 2,04 | 2,78 |
+
+Extrapolado linealmente, 2 048 coches serían ≈ 3,8 ms por fotograma en release (≈ 23 % de 16,7 ms) y ≈ 13 ms en depuración; **eso es una extrapolación, no una medida** (la 4x4 no admite 2 048). Con muchos coches el núcleo repone menos de lo pedido en la 4x4: con 1 000 pedidos había unos 960 (el tope del smoke admite hasta un 10 % menos). **No se afirma fluidez visual**: nadie ha visto 1 000 o más coches en una GPU; el coste de dibujar tantas instancias de `MultiMesh` no está medido. Con Mayús, `]` y `[` mueven 100 coches.
+
+**Límites de estas medidas.** Una sola máquina; sin GPU; sin P2P (el tráfico no se reparte entre equipos); semáforos sintéticos y tráfico sin cambios de carril ni origen-destino, así que cualquier extrapolación a una ciudad real depende de cuánto se parezca su red a estas rejillas; cuerpos de Rapier hasta 64; la 12x12 no es una red real. El tiempo de un paso incluye el coste de la petición JSON, no el de un cliente que lea el estado cada paso.
+
+**Cómo repetirlo.**
+
+```sh
+export CARGO_TARGET_DIR=$PWD/target
+cargo run --release -p sim-api --example traffic_physics -- scale        # unos 6 minutos
+cargo run --release -p sim-api --example traffic_physics -- scale --quick
+cargo run --release -p sim-api --example traffic_physics -- breakdown
+cargo run --release -p sim-traffic --example throughput                  # el de H2-2
+```
+
+El tiempo solo se mide en el ejemplo; ninguna prueba del conjunto normal compara tiempos de H2-6 (las tres de `throughput` que ya existían siguen comprobando de forma holgada el doble del tiempo real en depuración).
+
 ## Qué no se modela
 
 - Cambios de carril y adelantamientos.
@@ -227,7 +331,7 @@ El coste crece con los cuerpos (cada uno es un cuerpo de Rapier con su colisiona
 - Carriles `bidirectional`: se ignoran.
 - Dos conexiones consecutivas de cruce sin carretera entre ellas: la reserva es de un solo salto.
 - Grabación y reproducción: el tráfico no entra en las grabaciones, y `enable_traffic` se rechaza en mundos con `record`.
-- Nivel de detalle (H2-6). La demanda horaria (H2-5) solo cambia cuántos coches hay, ver su sección y sus límites.
+- Nivel de detalle visual: el de simulación (cuerpos solo cerca de gestionados, H2-9) ya existe y se mide en «Escala (H2-6)»; no hay modelos distintos por distancia en Godot. La demanda horaria (H2-5) solo cambia cuántos coches hay, ver su sección y sus límites.
 
 ### Con semáforos
 
