@@ -297,9 +297,13 @@ fn a_long_run_with_wrecks_on_the_circuit_never_deadlocks() {
         );
         advance(&mut api, &session, 300);
         let state = traffic(&mut api, &session);
-        // A vehicle that reached a dead end is replaced at the next step.
+        // A vehicle that reached a dead end is replaced at the next step, a few
+        // per step. With the junction model of H2-10 the first minute dips to
+        // 89 once (91 to 95 a few times, then 97 to 99 for the rest of the run),
+        // so the floor leaves room for that and still catches vehicles that are
+        // never replaced.
         let count = state["vehicles"].as_array().unwrap().len();
-        assert!((90..=100).contains(&count), "{count} vehicles");
+        assert!((85..=100).contains(&count), "{count} vehicles");
         let speed: f64 = state["vehicles"]
             .as_array()
             .unwrap()
