@@ -54,6 +54,19 @@ Consecuencia comprobada por test: dos vehículos dentro del mismo cruce nunca es
 
 Medido sobre `assets/maps/eixample/eixample.carsymmap` (68 calles, 42 cruces, 12,8 km de carril; instantánea de OSM de 2026-12-10) con `simctl`, semilla 7, 20 000 pasos, semáforos sintéticos con y sin ellos: 100 coches, 4,6 m/s de media y 67 s de mayor parada sin semáforos (3,9 m/s y 80 s con ellos); 200 coches, 3,2 m/s y 44 s sin semáforos (3,0 m/s y 90 s con ellos); entre 48 000 y 80 000 pasos por segundo (el tiempo real son 60). Los coches no circulan sin fin: el mayor componente fuertemente conexo del grafo de carriles es el 6 % y casi todo es tráfico de paso de un borde del recorte a otro (`docs/OSM_IMPORT.md`, «Eixample real»). Los semáforos siguen siendo sintéticos y el propietario aún no ha visto este mapa en Godot.
 
+### Tráfico sobre Town05 de CARLA (H3-4)
+
+Medido sobre `assets/maps/town05/town05.carsymmap` (323 carreteras, 21 cruces, 486 carriles, 23,9 km de carril, 2,4 MB; conversión del `Town05` oficial de CARLA, `docs/CARLA_IMPORT.md`) con `simctl session`, semilla 7, 20 000 pasos (19 980 en la sesión, muestreados cada segundo simulado), semáforos sintéticos y 0 salidas en todos los casos:
+
+| Coches | Velocidad media | Mayor parada seguida | Pasos por segundo (`advance_simulation`) |
+|---|---|---|---|
+| 100 | 5,37 m/s | 36 s (muestreo a 1 Hz) | unos 36 700 |
+| 200 | 4,30 m/s | 82 s (muestreo a 1 Hz) | unos 19 700 |
+
+El test `real_town05_runs_with_traffic_and_signals_if_present` (`apps/carla2carsymmap/tests/traffic.rs`, mismo `run` y mismos umbrales que el Eixample: parada menor de 150 s y media mayor de 2 m/s) mide cada paso: 100 coches, 5,34 m/s y 41,9 s; 200 coches, 4,48 m/s y 81,0 s. No hay interbloqueo. El mayor componente fuertemente conexo del grafo de carriles es el 93,4 % (454 de 486 carriles; sin carriles sin salida), así que los coches circulan sin fin. Es un mapa de ciudad con mucha más calle de la que usan 200 coches; los semáforos siguen siendo sintéticos y el propietario aún no ha visto este mapa en Godot.
+
+El mapa admite más de lo que cabía antes en un paquete: el tope de `map.xodr` pasó a 16 MiB y el del paquete a 32 MiB (`docs/MAP_FORMAT.md`); el resto de topes de este documento no cambia.
+
 ## Semáforos (H2-3)
 
 Opcionales: se activan con `enable_signals` (después de `enable_traffic`) y funcionan dentro de `sim-traffic`, sin Godot ni reloj.

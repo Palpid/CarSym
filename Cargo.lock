@@ -304,6 +304,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "carla2carsymmap"
+version = "0.1.0"
+dependencies = [
+ "osm2xodr",
+ "roxmltree",
+ "serde_json",
+ "sha2",
+ "sim-assets",
+ "sim-map",
+ "sim-traffic",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cc"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

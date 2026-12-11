@@ -1,0 +1,27 @@
+[package]
+name = "carla2carsymmap"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Offline tool: CARLA OpenDRIVE (.xodr) to a minified, reproducible .carsymmap. Not part of the game."
+
+[lib]
+name = "carla2carsymmap"
+path = "src/lib.rs"
+
+[[bin]]
+name = "carla2carsymmap"
+path = "src/main.rs"
+
+[dependencies]
+osm2xodr.workspace = true
+roxmltree.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sim-assets.workspace = true
+sim-map.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+sim-traffic.workspace = true

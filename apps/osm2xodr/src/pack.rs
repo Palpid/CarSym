@@ -90,6 +90,17 @@ pub fn pack(
             "no street long enough for a spawn point".into(),
         ));
     }
+    pack_with_spawns(&spawns, xodr, options)
+}
+
+/// A validated package of any OpenDRIVE map with the given spawn points
+/// (`manifest.json` entries); `options.spawn_points` is not used. Other
+/// importers share this so that every `.carsymmap` is written the same way.
+pub fn pack_with_spawns(
+    spawns: &[serde_json::Value],
+    xodr: String,
+    options: &PackOptions,
+) -> Result<Vec<u8>, ImportError> {
     let manifest = serde_json::json!({
         "id": options.id,
         "version": options.version,

@@ -88,6 +88,8 @@ El listado (`list_maps`, el menú del juego) es deliberadamente barato: comprueb
 
 Motivo: el `Town05` oficial de CARLA ocupa 4,65 MB y no cabía (`docs/CARLA_IMPORT.md`). Se decidió reducir el `.xodr` al empaquetar **y** subir el tope con moderación (4x en el mapa, 4x en el paquete: un mapa de 16 MiB sigue cabiendo en memoria sin sorpresas y el resto de topes, que acotan el trabajo real, no cambian). La validación sigue rechazando todo lo que pase de ahí: los tests fijan los valores y comprueban que un mapa de exactamente 16 MiB se acepta y que uno de un byte más se rechaza con `limit_exceeded`.
 
+Un mapa enviado **en línea** (MCP, línea de petición de la CLI) sigue acotado por la línea de petición de 8 MiB, que no cambia: los mapas y paquetes de más de 8 MiB solo entran como archivo (`--root` en MCP, ruta en la CLI).
+
 **`schema_version` no sube.** La versión describe la **estructura** del paquete (entradas, campos del manifiesto, qué significan), y eso no cambia: un paquete de `schema_version` 1 o 2 válido antes sigue siéndolo con los límites nuevos, byte a byte, y un lector con los límites nuevos acepta todo lo que aceptaba el anterior (los límites solo se ensanchan). Subirla rechazaría sin motivo a lectores que entienden el formato. Coste asumido: un paquete de más de 4 MiB en un mapa que lo lee una aplicación anterior se rechaza con `limit_exceeded` («bytes in map.xodr»), que es un error claro y no un malentendido del formato.
 
 ## Instalación
@@ -125,3 +127,7 @@ simctl map install hill.carsymmap
 ## Mapas generados desde OpenStreetMap
 
 `osm2xodr` (`docs/OSM_IMPORT.md`) produce un `.xodr` y un `.carsymmap` de `schema_version` 2 sin barreras ni obstáculos. Es una herramienta offline; el mapa que genera (Eixample) no va dentro del binario y tiene su propia licencia (ODbL, `assets/maps/eixample/ATTRIBUTION.md`).
+
+## Mapas de CARLA
+
+`carla2carsymmap` (`docs/CARLA_IMPORT.md`) empaqueta un `.xodr` de CARLA como `.carsymmap` de `schema_version` 2 (sin barreras ni obstáculos): minifica el XML, añade puntos de aparición y escribe el reconocimiento de CARLA en `LICENSES`. El mapa que genera (`town05`, 2,4 MB) no va dentro del binario y tiene su propia licencia y atribución (`assets/maps/town05/ATTRIBUTION.md`).
