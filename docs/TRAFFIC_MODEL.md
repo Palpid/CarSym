@@ -1,10 +1,10 @@
-# Modelo de tráfico (H2-2, semáforos H2-3)
+# Modelo de tráfico (H2-2, semáforos H2-3, choques H2-9)
 
 Tráfico determinista y sin cabeza en el núcleo Rust: el crate `sim-traffic` mueve vehículos IA por los carriles de un mapa OpenDRIVE cargado por `sim-map`. No usa Godot ni red. Las operaciones `enable_traffic` y `get_traffic` de `sim-api` lo exponen igual por la CLI (`simctl session`) y por MCP.
 
 ## Qué es un vehículo de tráfico
 
-Un agente cinemático sobre la línea central de un carril: conoce un carril y la distancia `u` recorrida desde su inicio, en el sentido de la marcha. **No** es un cuerpo de Rapier: no colisiona con el mundo físico, ni los vehículos del jugador chocan con él. Publica `pose` (`x`, `y`, `z`, `yaw`) en el mismo sistema que el resto del núcleo (metros, Z hacia arriba, yaw antihorario desde +X; `z` es la altura de la calzada), velocidad y aceleración, para que Godot los dibuje y otro código los use como obstáculos.
+Un agente cinemático sobre la línea central de un carril: conoce un carril y la distancia `u` recorrida desde su inicio, en el sentido de la marcha. **Por defecto no es un cuerpo de Rapier**: solo lo es mientras está cerca de un vehículo gestionado (sección «Choques con vehículos gestionados»); lejos de ellos no cuesta nada de física. Publica `pose` (`x`, `y`, `z`, `yaw`) en el mismo sistema que el resto del núcleo (metros, Z hacia arriba, yaw antihorario desde +X; `z` es la altura de la calzada), velocidad y aceleración, para que Godot los dibuje y otro código los use como obstáculos.
 
 La línea central se muestrea cada 1 m con `LaneGraph::centerline` y se interpola linealmente (el rumbo, por el camino angular corto).
 
@@ -73,14 +73,46 @@ Comprobado por test: ningún vehículo cruza una línea en rojo en 10 minutos (c
 
 Límites: sin flechas de giro (todos los movimientos de un grupo comparten fase), sin detección de vehículos ni coordinación entre cruces (ola verde), sin fase peatonal, sin ciclos reales. Conectar dos cruces señalizados seguidos no se ha probado. Un vehículo que llega con el ámbar ya en curso y a velocidad alta puede frenar por encima de la deceleración cómoda.
 
+## Choques con vehículos gestionados (H2-9)
+
+**Vehículo gestionado** es todo actor del mundo físico (`spawn_actor`): lo conduce un jugador, otro jugador o la API. Es lo único que tiene cuerpo Rapier de serie; el tráfico no lo tiene. Decisión del propietario: física solo para el tráfico cercano a un gestionado; el resto sigue siendo agente de carril. La lógica vive en el núcleo (`sim-traffic::LodConfig`/`body_targets`/`apply_bodies`, orquestada por `sim-api`), no en Godot, y funciona igual por la CLI y por MCP.
+
+**Cuerpos por proximidad.** Un coche de tráfico recibe un cuerpo cuando está a `near_radius` o menos de algún gestionado (distancia en el suelo entre centros; 40 m por defecto, 5 a 200) y lo pierde cuando está a más de `far_radius` de todos (60 m por defecto, `near_radius` + 1 a 400). Entre los dos radios conserva lo que tenía (histéresis): no parpadea en el borde. Sin gestionados no hay cuerpos de coches que circulan (los siniestros que ya existan siguen su curso). El tope es `max_traffic_bodies` (64, siniestros incluidos; como mucho 256, el límite de `sim-physics`): si hay más candidatos, los que ya tienen cuerpo conservan el suyo y entre los nuevos entran primero los más cercanos (a igualdad, el de menor id). Cuesta O(vehículos × gestionados) por paso.
+
+**Cuerpo de un coche que circula.** Una caja de Rapier (largo y ancho del coche, 1,4 m de alto, 1 200 kg) cinemática por velocidad (`sim-physics::Prop`, modo `Kinematic`), puesta sobre la calzada. Mientras no lo golpean, **el agente de carril manda**: cada paso se mueve el cuerpo a la pose que el agente tendrá al final del paso (con su velocidad actual), así que el tráfico normal no cambia y el cuerpo tiene la velocidad del coche cuando choca. Las ruedas de los vehículos no ruedan sobre estos cuerpos.
+
+**Regla de un golpe** (la elegida y por qué):
+
+1. Si un gestionado toca un cuerpo con un impulso de contacto de al menos **300 N·s** (aprox. 0,25 m/s de velocidad relativa de un coche de 1 200 kg contra uno inmóvil; por debajo es un roce y no pasa nada), el coche **pasa a siniestro** (`wrecked`) en ese mismo paso.
+2. Deja de ser agente de carril **de inmediato**: sale de las listas de los carriles y, si tenía reserva de un cruce, **se libera en ese instante** (sale del cruce aunque su cuerpo siga dentro). No hay dos controladores (agente y física) que se disputen el coche, y un coche fuera de su carril no puede retener un cruce.
+3. Su cuerpo pasa a **dinámico** (rotación solo en el eje vertical, gravedad, amortiguamiento lineal 1,5 s⁻¹ y angular 3 s⁻¹ más la fricción del suelo) y conserva la velocidad que traía: el gestionado lo empuja y él se frena solo hasta pararse (en las pruebas de la API, un coche que circulaba a 9 a 14 m/s lleva menos de 6 m/s medio segundo después del golpe, y uno liberado se para por sí solo en menos de 30 s).
+4. Durante **`wreck_seconds`** (10 por defecto, 1 a 120) es un obstáculo. Los coches de carril lo tratan como **líder parado** con el mismo IDM: lo ven si está delante, a menos de 120 m y su caja (con el giro que haya tomado) solapa lateralmente el ancho del coche; frenan detrás y el hueco no llega a cero en las pruebas. Es una comprobación en línea recta, como la de los actores externos: en una curva cerrada puede verlo tarde.
+5. Pasado el tiempo se retira (cuerpo y datos) y **otro coche lo sustituye** al principio de un carril libre, como un coche que sale del mapa. El número de coches (agentes más siniestros) se mantiene. Así un siniestro nunca bloquea un cruce para siempre: la reserva ya se soltó en (2) y el obstáculo desaparece en (5).
+6. Cada golpe a un coche que circula se anota en `collisions` (`tick` del tráfico, `traffic_id`, `actor_id`, `impulse`). Un siniestro vuelve a anotarse si un gestionado lo golpea de nuevo, pero un contacto largo cuenta una sola vez. El historial es acotado (`max_traffic_collisions`, 256) y `collisions_total` cuenta también lo descartado.
+
+Por qué no se deja el coche en su carril como pared cinemática: un cuerpo cinemático es inmóvil para el solver, así que el jugador chocaría contra una pared que sigue su camino, y el agente seguiría conduciendo un coche al que acaban de golpear. Por qué no empujar el agente por la respuesta del contacto: el agente solo conoce una distancia sobre una línea; un coche desplazado de lado o girado no tiene sitio en ese modelo. Un siniestro es lo más simple que es cierto: lo que queda es un cuerpo físico, no un agente.
+
+**Determinismo.** Mismas semilla, mapa y entradas del jugador dan el mismo estado: el orden de creación de los cuerpos es el de id, los empates se rompen por id, Rapier es determinista en la misma compilación y plataforma, y los cuerpos, siniestros e historial entran en `state_hash`. Hay test (con choques) en `sim-api` y en `sim-traffic`.
+
+**Grabaciones y reproducciones.** Sin cambios: el tráfico se rechaza en mundos con `record` y en reproducciones, así que ningún choque con tráfico puede entrar en una grabación ni divergir en una reproducción. Los cuerpos del tráfico no son actores: no aparecen en `get_world_snapshot`, en `list_actors` ni en los eventos del mundo (`Event::Collision`); los choques con tráfico se leen solo en `get_traffic`.
+
+**Límites de esta primera versión:**
+
+- En el paso del primer contacto el coche aún es una pared cinemática: el gestionado frena en seco contra algo inmóvil y solo desde el paso siguiente el coche golpeado cede. El impulso notificado es el de ese paso (el de una pared), no el de un choque entre dos masas.
+- El tráfico no choca con el tráfico (ni un siniestro con los coches que frenan detrás, salvo que un coche de carril con cuerpo lo empuje al ser cinemático) ni con cajas fijas, y un siniestro puede salir de la calzada hacia el suelo plano.
+- Un siniestro dentro de un cruce no hace frenar a los coches de otras conexiones del cruce que no lo ven en línea recta; dura como mucho `wreck_seconds`. Un coche que ya tenía la reserva y espera detrás de un siniestro en su carril la conserva hasta que este desaparece (como mucho `wreck_seconds`).
+- `spawn_actor` no comprueba solapamiento con cuerpos de tráfico: un jugador puesto encima de un coche con cuerpo es separado por el solver.
+- La sustitución aparece de golpe, como las demás (H2-6).
+- `Prop` también servirá para la réplica P2P (cuerpo cinemático colocable); `sim-net` no se ha tocado (ver `docs/P2P_PROTOTYPE.md`).
+
 ## Otros actores como líderes
 
 `advance_simulation` pasa al tráfico la pose y velocidad de los vehículos del mundo físico (por ejemplo, el del jugador). Un actor cuenta como líder de un vehículo de tráfico si está delante (dentro de 120 m), a menos de 1,8 m de su eje, y va en el mismo sentido (coseno del ángulo entre rumbos mayor que 0,5). Es una comprobación geométrica en línea recta, no sigue el carril: en una curva cerrada puede no verlo hasta tenerlo recto delante, y un actor que cruza en perpendicular no se tiene en cuenta.
 
 ## API
 
-- `enable_traffic { session_id, seed, vehicles }`: de 1 a `max_traffic_vehicles` (256). El mundo necesita mapa y no puede estar grabado. Se rechaza con `invalid_argument` si el mapa no tiene sitio para tantos vehículos. Repetirlo sustituye el tráfico.
-- `get_traffic { session_id }`: vehículos por id, `signals` (vacío si no hay), `despawned`, `tick` y `state_hash`.
+- `enable_traffic { session_id, seed, vehicles, near_radius?, far_radius?, wreck_seconds? }`: de 1 a `max_traffic_vehicles` (256); radios y tiempo de siniestro acotados como arriba (`invalid_argument` si no). El mundo necesita mapa y no puede estar grabado. Se rechaza con `invalid_argument` si el mapa no tiene sitio para tantos vehículos. Repetirlo sustituye el tráfico.
+- `get_traffic { session_id }`: vehículos por id (con `status` y `physical`), `signals` (vacío si no hay), `physics`, `bodies`, `wrecks`, `collisions`, `collisions_total`, `despawned`, `tick` y `state_hash`.
 - `enable_signals { session_id, mode, seed?, green_seconds?, amber_seconds?, all_red_seconds?, junctions? }`: `mode` es `synthetic` u `off`; requiere tráfico y mundo sin `record`; entradas acotadas (ver `docs/CLI_REFERENCE.md`). `get_signals { session_id }`: por cada línea de parada, `junction`, `lane`, `phase`, `state`, `seconds_to_change` y `plan_source`, más los tiempos en vigor (`timings`).
 - El tráfico se mueve dentro de `advance_simulation`, un paso por paso del mundo.
 
@@ -105,7 +137,7 @@ El HUD muestra el número de coches y el máximo, el número de semáforos, el m
 
 **Puente.** `SimBridge.enable_traffic(seed, vehicles, signals)` devuelve el máximo, `plan_source` y los semáforos (posición, rumbo, cruce) una sola vez; `SimBridge.traffic()` devuelve por cada tick, en arrays tipados y con el mapeo `[x, y, z] -> [x, z, -y]` de siempre, `ids`, `positions`, `yaws`, `speeds`, `lengths`, `widths` y `signal_states` (0 verde, 1 ámbar, 2 rojo, en el orden de los semáforos). La lectura se pide una vez por tick del mundo (se guarda en caché), no una vez por cada llamada.
 
-**Límites.** El tráfico se dibuja en el último tick, sin interpolar entre los 60 Hz del núcleo. Los coches de tráfico no son cuerpos físicos: el coche del jugador los atraviesa (y a los semáforos) y no hay audio ni luces de frenado. El número de coches visible puede quedar unos pocos por debajo del pedido durante un instante, porque un coche que llega a un fondo de saco se sustituye al paso siguiente. No hay nivel de detalle: con 200 coches todos se dibujan con el mismo modelo.
+**Límites.** El tráfico se dibuja en el último tick, sin interpolar entre los 60 Hz del núcleo. Desde H2-9 el coche del jugador choca con los coches de tráfico cercanos (el núcleo les da cuerpo; Godot no cambió: los siniestros llegan en los mismos arrays de `traffic()`, con la pose que deja la física y sin marca visual), pero atraviesa los semáforos, y no hay audio ni luces de frenado. El número de coches visible puede quedar unos pocos por debajo del pedido durante un instante, porque un coche que llega a un fondo de saco se sustituye al paso siguiente. No hay nivel de detalle: con 200 coches todos se dibujan con el mismo modelo.
 
 ## Rendimiento
 
@@ -122,12 +154,25 @@ Medido con `cargo run --release -p sim-traffic --example throughput` (mediana de
 
 El circuito admite como mucho 168 vehículos con semilla 1 (la colocación inicial deja `min_gap` entre ellos y no usa los carriles de cruce), así que los 200 se miden en un mapa sintético de ocho rectas sin cruces y el circuito se mide con 100. Equivale a unas 2 300 veces el tiempo real. No se ha optimizado: la sustitución de vehículos y la búsqueda de huecos recorren todos los vehículos. El test `throughput` comprueba en depuración, de forma holgada, que 200 vehículos van al menos al doble del tiempo real.
 
+### Con cuerpos físicos (H2-9)
+
+`cargo run --release -p sim-api --example traffic_physics`: mediana de cinco ejecuciones de 3 000 pasos (50 s) por la interfaz JSON, ocho rectas de 1 km (sin cruces ni semáforos) con los vehículos gestionados circulando a 10 m/s por la zona. Incluye el coste de las peticiones (una `advance_simulation` y un `get_traffic` por segundo simulado, más un `inspect_actor` y un `control_vehicle` por gestionado). Misma máquina y compilación `release`:
+
+| Tráfico | Gestionados | Ticks/s | Cuerpos a la vez (máx.) | Veces el tiempo real |
+|---|---|---|---|---|
+| 200 | 0 | 28 321 | 0 | ~470 |
+| 200 | 1 | 11 441 | 10 | ~190 |
+| 200 | 4 | 7 778 | 40 | ~130 |
+| 256 | 4 | 6 340 | 43 | ~105 |
+
+El coste crece con los cuerpos (cada uno es un cuerpo de Rapier con su colisionador) y la ejecución no choca (0 golpes). Sigue muy por encima del tiempo real. El resto de las medidas de este documento no cambian: sin vehículos gestionados la física del tráfico no existe.
+
 ## Qué no se modela
 
 - Cambios de carril y adelantamientos.
 - Señales de stop o ceda y prioridad por la derecha: la regla del cruce no distingue vías principal y secundaria. Los semáforos (H2-3) se describen arriba, con sus límites.
 - Peatones y ciclistas.
-- Colisiones entre el tráfico y el mundo físico: el jugador puede atravesar un coche IA, y el tráfico solo frena ante otros actores según el apartado anterior.
+- Colisiones del tráfico entre sí o con cajas fijas; los choques con vehículos gestionados sí se modelan (H2-9), solo cerca de ellos y con los límites de esa sección. Lejos de un gestionado no hay cuerpos y nada colisiona.
 - Carriles `bidirectional`: se ignoran.
 - Dos conexiones consecutivas de cruce sin carretera entre ellas: la reserva es de un solo salto.
 - Grabación y reproducción: el tráfico no entra en las grabaciones, y `enable_traffic` se rechaza en mundos con `record`.

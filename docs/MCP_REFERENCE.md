@@ -56,8 +56,8 @@ Los mapas se instalan en el directorio de datos del usuario (`docs/MAP_FORMAT.md
 | `replay_recording` | no | Reproduce una grabación y señala la primera divergencia |
 | `open_replay` | sí | Crea una sesión alimentada por una grabación |
 | `run_scenario` | no | Ejecuta un escenario en un mundo temporal |
-| `enable_traffic` | sí | Llena los carriles del mapa de un mundo con vehículos IA a partir de una semilla |
-| `get_traffic` | no | Pose, velocidad y carril de cada vehículo IA, sus semáforos y un hash de su estado |
+| `enable_traffic` | sí | Llena los carriles del mapa de un mundo con vehículos IA a partir de una semilla; los cercanos a un vehículo gestionado tienen cuerpo físico y se pueden golpear (`near_radius`, `far_radius`, `wreck_seconds` opcionales) |
+| `get_traffic` | no | Pose, velocidad, carril y estado (`driving`/`wrecked`) de cada vehículo IA, los choques de vehículos gestionados contra ellos (`collisions`), sus semáforos y un hash de su estado |
 | `enable_signals` | sí | Pone semáforos de tiempo fijo (planes sintéticos, desde una semilla) en los cruces del tráfico de un mundo, o los quita |
 | `get_signals` | no | Estado de cada semáforo, tiempo hasta su próximo cambio y origen del plan (`plan_source`) |
 
@@ -94,4 +94,4 @@ Flujo habitual: `get_capabilities`, `create_world`, `spawn_actor`, `control_vehi
 
 ## Limitaciones actuales
 
-Las mismas de la CLI: calzada sin peralte, bordillos ni terreno, tres vehículos provisionales, y sin tráfico, sensores, meteorología ni benchmarks. La reproducción solo vale para la misma compilación y plataforma. Tampoco hay recursos ni prompts MCP.
+Las mismas de la CLI: calzada sin peralte, bordillos ni terreno, tres vehículos provisionales, y sin sensores, meteorología ni benchmarks; el tráfico solo tiene cuerpo físico cerca de un vehículo gestionado (`docs/TRAFFIC_MODEL.md`). La reproducción solo vale para la misma compilación y plataforma. Tampoco hay recursos ni prompts MCP.

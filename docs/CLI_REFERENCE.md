@@ -74,7 +74,7 @@ END
 | `create_map_package` | `source` (directorio), `output` (`.carsymmap` que no exista) |
 | `get_road_surface` | `session_id`, `from_patch?` (0) |
 | `get_obstacles` | `session_id` |
-| `enable_traffic` | `session_id`, `seed`, `vehicles` (1 a `max_traffic_vehicles`, 256) |
+| `enable_traffic` | `session_id`, `seed`, `vehicles` (1 a `max_traffic_vehicles`, 256); opcionales `near_radius` (5 a 200 m, 40), `far_radius` (`near_radius` + 1 a 400 m, 60) y `wreck_seconds` (1 a 120 s, 10) |
 | `get_traffic` | `session_id` |
 | `enable_signals` | `session_id`, `mode` (`synthetic` u `off`), `seed?` (0), `green_seconds?` (5 a 120, 20), `amber_seconds?` (1 a 10, 3), `all_red_seconds?` (0 a 10, 2), `junctions?` (hasta 256 ids de cruce; por defecto todos los de al menos dos carriles de entrada) |
 | `get_signals` | `session_id` |
@@ -147,6 +147,8 @@ Al crear un mundo con mapa se genera una malla de triángulos con la elevación,
 
 `enable_traffic` pone `vehicles` coches IA en los carriles del mapa del mundo; `advance_simulation` los mueve a la vez que el mundo y `get_traffic` los lee: `id`, `lane`, `junction`, `distance`, `pose` (sistema del mundo; `z` es la altura de la calzada), `speed`, `acceleration`, `length`, `width` y `desired_speed`, más `tick`, `despawned` y `state_hash` (FNV-1a de 64 bits del estado completo, 16 cifras hexadecimales). Mismo mapa, semilla, número de vehículos y pasos dan el mismo `state_hash`. Llamar otra vez a `enable_traffic` sustituye el tráfico. Se rechaza con `invalid_argument` sin mapa (`unknown_lane`), en un mundo con `record`, con 0 vehículos o con más de los que caben, y con `limit_exceeded` por encima del límite. Reglas y límites del modelo: `docs/TRAFFIC_MODEL.md`.
 
+**Choques con vehículos gestionados (H2-9).** Un coche de tráfico a menos de `near_radius` metros de un vehículo gestionado (cualquier actor del mundo: jugador, otro jugador o API) tiene un cuerpo físico hasta que queda a más de `far_radius` de todos; los demás siguen siendo agentes ligeros. Si un vehículo gestionado lo golpea con un impulso de al menos 300 N·s, el coche sale de su carril y se queda como siniestro (`status: "wrecked"`) `wreck_seconds` segundos; luego se retira y otro lo sustituye en otro punto. `get_traffic` añade a cada vehículo `status` y `physical`, y al conjunto `physics` (radios, tiempo, tope de cuerpos, umbral de impulso), `bodies`, `wrecks`, `collisions` (los últimos `max_traffic_collisions` = 256 choques, del más antiguo al más nuevo: `tick` del tráfico, `traffic_id`, `actor_id`, `impulse` en N·s) y `collisions_total`. `enable_traffic` devuelve `physics`. Radios o tiempo fuera de rango dan `invalid_argument` y conservan el tráfico anterior. El tráfico sigue rechazado en mundos con `record` o en reproducción; los choques no entran en ninguna grabación. Detalle: `docs/TRAFFIC_MODEL.md`.
+
 ## Grabación y reproducción
 
 Una grabación guarda las **entradas** de un mundo, no sus estados: semilla, paso de tiempo, vehículo, mapa (`id`, versión y SHA-256 del paquete), obstáculos de la petición y cada aparición, retirada y cambio de mandos con su tick; además, el hash del estado y de los eventos cada 60 ticks y al final.
@@ -199,6 +201,8 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 | Sesiones simultáneas | 8 |
 | Actores por sesión | 128 |
 | Vehículos de tráfico por mundo | 256 |
+| Cuerpos físicos de tráfico por mundo (siniestros incluidos) | 64 |
+| Choques de tráfico guardados por mundo | 256 |
 | Ticks por petición o escenario | 36 000 |
 | Tiempo de simulación por petición | 60 s |
 | Entradas en cola por actor | 256 |
@@ -223,7 +227,7 @@ La CLI lee cualquier archivo normal que el usuario pueda leer, siempre con un ta
 - El controlador de vehículo de Rapier no retiene un coche en pendiente: solo se compensa cuando está frenado y casi parado (velocidad en el plano de 0,1 m/s como máximo). Sin freno rueda cuesta abajo; no hay freno motor.
 - Hay tres vehículos con valores provisionales no medidos de coches reales; no se admiten especificaciones propias.
 - Los paquetes de mapa solo contienen OpenDRIVE: sin decorado, sin firma y sin desinstalación.
-- El tráfico es cinemático y no entra en el mundo físico ni en las grabaciones; los semáforos son opcionales, de tiempo fijo y sintéticos; no hay sensores, meteorología ni benchmarks. Detalle en `docs/TRAFFIC_MODEL.md`.
+- El tráfico son agentes de carril; solo los coches cercanos a un vehículo gestionado tienen cuerpo físico (y un coche golpeado se vuelve un siniestro temporal), y el tráfico no entra en las grabaciones; los semáforos son opcionales, de tiempo fijo y sintéticos; no hay sensores, meteorología ni benchmarks. Detalle en `docs/TRAFFIC_MODEL.md`.
 - Una petición que supera su tiempo termina con `deadline_exceeded` y `completed_ticks`. En `advance_simulation` esos ticks quedan aplicados y la sesión sigue siendo utilizable; sus eventos se leen con `get_events`. Hasta dónde llega depende de la máquina. El tiempo se comprueba entre pasos: un paso en curso no se interrumpe.
 - No hay opciones para cambiar ese tiempo ni para cancelar en la CLI; interrumpir el proceso descarta las sesiones.
 - Las colisiones entre vehículos se han probado hasta 300 m/s de velocidad de aproximación, con pasos de 1/60 y 1/30 s. Por encima, o con pasos mayores, no hay garantía.

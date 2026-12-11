@@ -202,7 +202,7 @@ Lo que funciona: el transporte, el relevo de coordinador entre dos nodos, el rel
 
 Antes de portar el tráfico:
 
-1. **Cambio mínimo en el núcleo** (fuera de esta tarea): un cuerpo cinemático colocable (`set_kinematic_pose(actor, pose, velocity)`) o, al menos, fijar la velocidad de un vehículo al recolocarlo. Hoy la réplica es un coche dinámico que pierde la velocidad al recolocarse.
+1. **Cuerpo cinemático colocable** (hecho en H2-9, sin usar todavía en `sim-net`): `sim_physics::Simulation::set_props` crea, mueve cada paso por velocidad hasta una pose objetivo y retira cajas Rapier (`Prop`, modo `Kinematic`), con el tamaño de un coche, acotadas a `MAX_PROPS` (256), deterministas y que los vehículos golpean y a los que sienten la velocidad. Es lo que la réplica necesita: sustituir el coche dinámico de `arena.rs` por un `Prop` colocado en la última pose y velocidad conocidas del vecino evitaría que pierda la velocidad al recolocarse. **No se ha cambiado `sim-net`**: la réplica sigue siendo el coche dinámico descrito arriba. Un `Prop` no es un actor (no sale en eventos ni en instantáneas), de modo que habría que informar del contacto con `Simulation::prop_contacts`.
 2. Decidir si cada equipo simula también el tráfico cercano: el esquema «dueño de un solo vehículo» no se generaliza solo; hace falta asignar y traspasar la propiedad de los coches del tráfico, y esto no se ha probado.
 3. Probar con dos máquinas reales, con NAT y con relés (activarlos es una decisión de despliegue: iroh los ofrece, pero implican servidores y datos que salen de la LAN).
 4. Elegir una política de trampas y confianza (hoy ninguna), y decidir si el apodo de «equipo» tiene identidad más allá de la clave.
