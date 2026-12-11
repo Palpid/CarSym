@@ -83,3 +83,4 @@ Integrar el prototipo P2P en `develop` y empezar por H2-1.
 - Pinned equivalence digests re-recorded (8 of 12) because the junction model changed; loosened floor in one sim-api test (documented).
 - Honest limits: largest strongly connected component is 6% of lanes (traffic is mostly pass-through); living_street ways (42) not imported; one-way ring gridlock in tight lattices not fixed; test skips in fresh clone (no data/raw); no native review of H2-5, H2-6, H2-10; not seen in Godot yet.
 - Pending: ci/check.sh full run after the capability matrix fix; merge into develop.
+- Owner checked the real Eixample map in Godot (2026-12-11): traffic flows, frame rate good, vehicles look fine.
