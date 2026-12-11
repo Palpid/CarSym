@@ -411,7 +411,7 @@ impl Traffic {
     /// Replaces vehicles that left the map, a few per step, at the start of a
     /// random lane where there is room.
     fn respawn(&mut self, actors: &[ExternalActor]) {
-        let mut budget = self.spawn_budget();
+        let mut budget = RESPAWNS_PER_TICK;
         while self.agents.len() + self.bodies.wrecks.len() < self.target
             && budget > 0
             && !self.spawnable.is_empty()
@@ -866,6 +866,7 @@ impl Traffic {
         if let Some(d) = &self.demand {
             feed(3);
             feed(d.cap as u64);
+            feed(d.allowed as u64);
             feed(d.removed);
             feed(d.config.start_hour.to_bits());
             feed(d.config.time_scale.to_bits());

@@ -438,3 +438,30 @@ fn per_road_weights_steer_where_new_vehicles_appear() {
 fn estimate_curve() -> [f64; HOURS] {
     *DemandProfile::estimate().hourly()
 }
+
+#[test]
+fn vehicles_that_leave_at_a_dead_end_are_replaced_as_fast_as_in_plain_traffic() {
+    // Short roads: a vehicle reaches the end every few seconds. The demand is
+    // constant (stopped clock at the peak), so only replacements move the count,
+    // and it must keep up with what plain traffic keeps up with.
+    let graph = straight_roads(4, 60.0);
+    let mean = |mut t: Traffic| -> f64 {
+        let mut sum = 0usize;
+        for _ in 0..60 * 120 {
+            t.step(&[]);
+            sum += t.vehicle_count();
+        }
+        assert!(
+            t.despawned() > 200,
+            "many reached an end: {}",
+            t.despawned()
+        );
+        sum as f64 / (60.0 * 120.0)
+    };
+    let plain = mean(Traffic::new(&graph, TrafficConfig::new(3, 36)).unwrap());
+    let demand = mean(traffic(&graph, 3, 36, config(8.0, 0.0)));
+    assert!(
+        demand >= plain - 1.0,
+        "demand traffic averages {demand}, plain traffic {plain}"
+    );
+}

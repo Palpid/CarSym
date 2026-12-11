@@ -1,9 +1,11 @@
 //! Keeps the number of vehicles on the road at what the time of day asks for.
 //!
 //! Each step the wanted count `round(cap * factor(hour))` is computed from the
-//! step count. When it is above the vehicles on the road, one vehicle is added
-//! every [`ADJUST_SECONDS`] at the start of a free lane; when it is below, one
-//! is removed in the same rhythm. Vehicles are only added or removed where no
+//! step count. The count the traffic is allowed to hold moves one vehicle
+//! towards it every [`ADJUST_SECONDS`]: vehicles are then added at the start of
+//! a free lane (as for any replacement) or, when there are too many, one is
+//! removed in the same rhythm. A vehicle that leaves at a dead end is replaced
+//! at once, as in plain traffic. Vehicles are only added or removed where no
 //! managed vehicle is within [`MANAGED_CLEAR`] metres, and only vehicles that
 //! are not wrecks, not inside a junction and not holding one are removed, so
 //! nothing appears or disappears next to a player and no junction is left with
@@ -25,6 +27,8 @@ pub(super) struct DemandControl {
     pub cap: usize,
     /// Running sum of the weights of `Traffic::spawnable`, lane by lane.
     pub cumulative: Vec<f64>,
+    /// Vehicles the traffic may hold now: it moves one at a time to `wanted`.
+    pub allowed: usize,
     /// Steps between adjustments.
     pub interval: u64,
     pub removed: u64,
@@ -47,6 +51,9 @@ impl Traffic {
         let want = traffic.wanted();
         traffic.agents.truncate(want);
         traffic.target = want;
+        if let Some(d) = &mut traffic.demand {
+            d.allowed = want;
+        }
         Ok(traffic)
     }
 
@@ -77,6 +84,7 @@ impl Traffic {
             cap: self.target,
             config,
             cumulative,
+            allowed: self.target,
             interval,
             removed: 0,
         });
@@ -109,26 +117,27 @@ impl Traffic {
         })
     }
 
-    /// Start of a step: sets the wanted count and, on the adjustment beat,
-    /// removes one vehicle if there are too many.
+    /// Start of a step: on the adjustment beat, moves the allowed count one
+    /// vehicle towards the wanted one and removes a vehicle if there are too
+    /// many.
     pub(super) fn steer_demand(&mut self, actors: &[ExternalActor]) {
         let Some(interval) = self.demand.as_ref().map(|d| d.interval) else {
             return;
         };
-        self.target = self.wanted();
-        if self.tick.is_multiple_of(interval)
-            && self.agents.len() + self.bodies.wrecks.len() > self.target
-        {
-            self.remove_one(actors);
+        if !self.tick.is_multiple_of(interval) {
+            return;
         }
-    }
-
-    /// Whether this step may add a vehicle, and how many: the plain traffic
-    /// replaces up to a few per step; demand-driven traffic one per beat.
-    pub(super) fn spawn_budget(&self) -> usize {
-        match &self.demand {
-            Some(d) => usize::from(self.tick.is_multiple_of(d.interval)),
-            None => RESPAWNS_PER_TICK,
+        let wanted = self.wanted();
+        if let Some(d) = &mut self.demand {
+            match d.allowed.cmp(&wanted) {
+                std::cmp::Ordering::Less => d.allowed += 1,
+                std::cmp::Ordering::Greater => d.allowed -= 1,
+                std::cmp::Ordering::Equal => {}
+            }
+            self.target = d.allowed;
+        }
+        if self.agents.len() + self.bodies.wrecks.len() > self.target {
+            self.remove_one(actors);
         }
     }
 

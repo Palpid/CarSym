@@ -123,13 +123,13 @@ El número de coches activos sigue una curva de demanda a lo largo del día simu
 
 **Reloj.** `hora = (start_hour + tick × dt × time_scale / 3600) mod 24`: función pura del número de pasos, sin reloj de pared. `start_hour` (0 a menos de 24, por defecto 8) es la hora al paso 0; `time_scale` (0 a 3 600, por defecto 1) son segundos de día por segundo simulado: 1 es tiempo real, 60 hace pasar una hora por minuto simulado, 0 detiene el reloj. El reloj avanza con `advance_simulation`, un paso por paso del mundo.
 
-**Objetivo y control.** `vehicles` de `enable_traffic` es el tope (el número a factor 1). El objetivo es `round(vehicles × factor(hora))`, siniestros incluidos. Al activar el tráfico se colocan solo los del objetivo de la hora de inicio (pero el mapa tiene que tener sitio para los `vehicles`, como antes). Después, **cada 0,25 s simulados se añade o se retira como mucho un coche**:
+**Objetivo y control.** `vehicles` de `enable_traffic` es el tope (el número a factor 1). El objetivo es `round(vehicles × factor(hora))`, siniestros incluidos. Al activar el tráfico se colocan solo los del objetivo de la hora de inicio (pero el mapa tiene que tener sitio para los `vehicles`, como antes). Después, **cada 0,25 s simulados el número de coches permitido se acerca en uno al objetivo**:
 
-- **Añadir**: al principio de un carril libre elegido con pesos (ver abajo), con los mismos huecos de siempre, y **solo si ningún vehículo gestionado está a menos de `MANAGED_CLEAR` = 80 m**.
-- **Retirar**: se sortea (con `SimRng`) uno entre los coches que **no** están en un cruce ni tienen reserva de uno, **no** tienen cuerpo físico (no están cerca de un gestionado) y están a 80 m o más de todo vehículo gestionado. Un siniestro nunca se retira por demanda: sigue su tiempo (`wreck_seconds`) y cuenta para el objetivo. Si no hay candidato, no se retira nada ese paso.
-- Los coches que llegan a un final de carretera se siguen reponiendo (si el objetivo lo pide), con el mismo ritmo y las mismas condiciones.
+- **Más coches**: se reponen como siempre, al principio de un carril libre elegido con pesos (ver abajo), con los mismos huecos de siempre, y **solo si ningún vehículo gestionado está a menos de `MANAGED_CLEAR` = 80 m**.
+- **Menos coches**: se sortea (con `SimRng`) uno entre los coches que **no** están en un cruce ni tienen reserva de uno, **no** tienen cuerpo físico (no están cerca de un gestionado) y están a 80 m o más de todo vehículo gestionado, y se retira. Un siniestro nunca se retira por demanda: sigue su tiempo (`wreck_seconds`) y cuenta para el objetivo. Si no hay candidato, no se retira nada ese paso.
+- Los coches que llegan a un final de carretera se reponen **enseguida**, como en el tráfico sin demanda (hasta 2 por paso), pero con la misma condición de distancia a los vehículos gestionados.
 
-Por tanto nada aparece ni desaparece a la vista de un jugador, y el número de coches sigue al objetivo con retraso: como mucho 4 coches por segundo simulado (más rápido que la curva a `time_scale` normal; con un día acelerado el retraso se nota, medido en las pruebas).
+Por tanto nada aparece ni desaparece a la vista de un jugador por culpa de la curva, y el número de coches sigue al objetivo con retraso: como mucho 4 coches por segundo simulado (con un día acelerado, `time_scale` alto, el retraso se nota; medido en las pruebas).
 
 **Pesos por carretera (opcionales, también estimación).** Sin datos, los coches nuevos se reparten por carril (proporcional al número de carriles de cada carretera; no hay clase de vía en `sim-map`) y se informa `segment_weights_source: "estimate"`. Un perfil puede traer `segment_weights` (identificador de carretera OpenDRIVE → multiplicador de 0 a 100, 1 si falta): se aplica a los carriles de esa carretera y `segment_weights_source` pasa a ser el `source` del perfil. Solo afecta a dónde se **añaden** coches; la colocación inicial y la ruta de cada coche siguen siendo las de siempre.
 
@@ -152,7 +152,7 @@ Por tanto nada aparece ni desaparece a la vista de un jugador, y el número de c
 - Una sola curva para todo el mapa: no hay curvas horarias por tramo, solo un multiplicador por carretera de dónde aparecen coches nuevos. No hay día de la semana, festivos ni estaciones.
 - La curva por defecto es una suposición genérica, no calibrada con ningún dato de Barcelona.
 - La demanda solo cambia cuántos coches hay, no adónde van ni cuánto tardan (no hay origen-destino): los coches siguen paseando al azar.
-- Con `time_scale` alto el número de coches va por detrás de la curva (4 coches por segundo simulado como mucho).
+- Con `time_scale` alto el número de coches va por detrás de la curva (4 coches por segundo simulado como mucho; la reposición en un final de carretera no cuenta).
 - Los coches desaparecen y aparecen de golpe, fuera de la vista de los vehículos gestionados pero no de una cámara libre.
 - Un siniestro puede dejar el número de coches de carril por debajo del objetivo hasta que expira.
 
