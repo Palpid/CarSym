@@ -473,11 +473,22 @@ impl Traffic {
     /// Replaces vehicles that left the map, a few per step, at the start of a
     /// random lane where there is room.
     fn respawn(&mut self, actors: &[ExternalActor]) {
-        let mut budget = RESPAWNS_PER_TICK;
-        while self.agents.len() + self.bodies.wrecks.len() < self.target
-            && budget > 0
-            && !self.spawnable.is_empty()
+        if self.agents.len() + self.bodies.wrecks.len() >= self.target
+            || self.spawnable.is_empty()
         {
+            return;
+        }
+        // The free room of a lane is judged from the vehicles on it and on the
+        // lanes leading to it, so index them once instead of scanning every
+        // vehicle for each attempt. `occupy` rebuilds the index, sorted, after.
+        for list in &mut self.by_lane {
+            list.clear();
+        }
+        for (i, agent) in self.agents.iter().enumerate() {
+            self.by_lane[agent.lane].push(i);
+        }
+        let mut budget = RESPAWNS_PER_TICK;
+        while self.agents.len() + self.bodies.wrecks.len() < self.target && budget > 0 {
             budget -= 1;
             for _ in 0..RESPAWN_ATTEMPTS {
                 let params = IdmParams::sample(&mut self.rng);
@@ -487,14 +498,17 @@ impl Traffic {
                 if fits && self.is_clear(lane, u, &params) && self.clear_of_managed(lane, u, actors)
                 {
                     self.insert(lane, u, 0.0, params, VecDeque::new());
+                    self.by_lane[lane].push(self.agents.len() - 1);
                     break;
                 }
             }
         }
     }
 
+    /// Whether a vehicle could be put `u` metres into `lane`. Reads `by_lane`
+    /// as indexed by [`Traffic::respawn`].
     fn is_clear(&self, lane: usize, u: f64, params: &IdmParams) -> bool {
-        let same_lane = self.agents.iter().filter(|a| a.lane == lane).all(|a| {
+        let same_lane = self.by_lane[lane].iter().map(|&i| &self.agents[i]).all(|a| {
             if a.u >= u {
                 a.u - u - (a.params.length + params.length) / 2.0 >= params.min_gap + 2.0
             } else {
@@ -513,9 +527,9 @@ impl Traffic {
         let remaining = need - from;
         self.net.lanes[lane].prev.iter().all(|&p| {
             let length = self.net.lanes[p].length;
-            self.agents
+            self.by_lane[p]
                 .iter()
-                .filter(|a| a.lane == p)
+                .map(|&i| &self.agents[i])
                 .all(|a| length - a.u >= remaining)
                 && self.clear_behind(p, length, remaining, depth + 1)
         })
