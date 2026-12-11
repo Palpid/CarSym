@@ -14,8 +14,8 @@ use sim_map::LaneGraph;
 use sim_physics::{BoxObstacle, Prop, PropDrive, Scene, Simulation, VehicleSpec};
 use sim_replay::{Player, Recorder, Recording, RecordingLimits, Setup};
 use sim_traffic::{
-    BODY_MASS_KG, BodyContact, BodyDrive, BodyState, ExternalActor, LodConfig, SignalConfig,
-    Traffic, TrafficBody, TrafficConfig,
+    BODY_MASS_KG, BodyContact, BodyDrive, BodyState, DemandConfig, ExternalActor, LodConfig,
+    SignalConfig, Traffic, TrafficBody, TrafficConfig,
 };
 
 use crate::map::{self, LoadedMap};
@@ -223,6 +223,7 @@ impl Session {
         seed: u64,
         vehicles: u32,
         radii: (Option<f64>, Option<f64>, Option<f64>),
+        demand: DemandConfig,
         limits: &Limits,
     ) -> Result<(), ApiError> {
         self.refuse_replay()?;
@@ -267,7 +268,7 @@ impl Session {
             max_history: limits.max_traffic_collisions,
             ..defaults
         };
-        let mut traffic = Traffic::new(graph, config)?;
+        let mut traffic = Traffic::with_demand(graph, config, demand)?;
         traffic.enable_lod(lod)?;
         self.traffic = Some(traffic);
         // The bodies of earlier traffic are removed by the next step.

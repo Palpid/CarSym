@@ -8,16 +8,16 @@ use sim_core::{EntityId, InputCommand, SurfaceMesh};
 use crate::session::{EventLog, Session, Stop, Watch};
 use crate::{
     API_VERSION, ActorDestroyed, ActorList, ActorSpawned, ActorState, Advanced, ApiError,
-    Capabilities, ControlQueued, DEFAULT_VEHICLE, ErrorCode, EventPage, FileAccess, Limits,
-    MapValidation, OPERATIONS, ObstacleList, OperationSummary, Request, Response, RoadSurfacePage,
-    SURFACE_VERSION, SignalColor, SignalHeadState, SignalMode, SignalTimings, SignalsEnabled,
-    SignalsState, SurfaceSummary, TrafficCollisionState, TrafficEnabled, TrafficPhysics,
-    TrafficState, TrafficVehicleState, TrafficVehicleStatus, WorldCreated, WorldDestroyed,
-    WorldState, vehicle,
+    Capabilities, ControlQueued, DEFAULT_VEHICLE, DemandProfileSpec, EnableTraffic, ErrorCode,
+    EventPage, FileAccess, Limits, MapValidation, OPERATIONS, ObstacleList, OperationSummary,
+    Request, Response, RoadSurfacePage, SURFACE_VERSION, SignalColor, SignalHeadState, SignalMode,
+    SignalTimings, SignalsEnabled, SignalsState, SurfaceSummary, TrafficCollisionState,
+    TrafficDemandState, TrafficEnabled, TrafficPhysics, TrafficState, TrafficVehicleState,
+    TrafficVehicleStatus, WorldCreated, WorldDestroyed, WorldState, vehicle,
 };
 use crate::{diagnostics, map, maps, replay, scenario, strict};
 use sim_replay::Setup;
-use sim_traffic::{SignalConfig, VehicleStatus};
+use sim_traffic::{DemandConfig, DemandProfile, SignalConfig, VehicleStatus};
 
 const LIMITATIONS: &[&str] = &[
     "Without a map the ground is flat at z = 0; with one, the road surface lies over a flat ground 0.1 m under its lowest point. Boxes are the only obstacles; guard rails are chains of boxes up to 3 m long.",
@@ -420,6 +420,7 @@ impl Api {
             )),
             Request::ListVehicles(_) => Response::ListVehicles(Box::new(maps::vehicles())),
             Request::EnableTraffic(request) => {
+                let demand = demand_config(&request, &self.files)?;
                 let session = self.session(&request.session_id)?;
                 session.enable_traffic(
                     request.seed,
@@ -429,10 +430,12 @@ impl Api {
                         request.far_radius,
                         request.wreck_seconds,
                     ),
+                    demand,
                     &limits,
                 )?;
                 Response::EnableTraffic(Box::new(TrafficEnabled {
                     physics: traffic_physics(session.traffic()?),
+                    demand: demand_state(session.traffic()?),
                     session_id: request.session_id,
                     seed: request.seed,
                     vehicles: request.vehicles,
@@ -517,6 +520,7 @@ impl Api {
                         })
                         .collect(),
                     collisions_total: traffic.collisions_total(),
+                    demand: demand_state(traffic),
                     despawned: traffic.despawned(),
                     state_hash: format!("{:016x}", traffic.state_hash()),
                 }))
@@ -575,6 +579,65 @@ fn unknown_session(session_id: &str) -> ApiError {
         format!("unknown session `{session_id}`"),
     )
     .with_hint("create_world returns the session_id to use")
+}
+
+/// Largest profile file or inline profile the server reads, in bytes.
+const MAX_PROFILE_BYTES: usize = 64 * 1024;
+
+/// The clock and curve a request asks for: the built-in estimate unless a
+/// profile is given inline or in a file.
+fn demand_config(request: &EnableTraffic, files: &FileAccess) -> Result<DemandConfig, ApiError> {
+    let spec = match (&request.profile, &request.profile_path) {
+        (Some(_), Some(_)) => {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "give either `profile` or `profile_path`, not both",
+            ));
+        }
+        (Some(spec), None) => Some(spec.clone()),
+        (None, Some(path)) => {
+            let text = files.read(path, None, MAX_PROFILE_BYTES)?;
+            Some(serde_json::from_str::<DemandProfileSpec>(&text).map_err(|error| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{path} is not a demand profile: {error}"),
+                )
+                .with_hint("it needs `source`, `attribution` (unless `estimate`) and 24 `hourly` factors")
+            })?)
+        }
+        (None, None) => None,
+    };
+    let profile = match spec {
+        None => DemandProfile::estimate(),
+        Some(spec) => DemandProfile::new(
+            &spec.source,
+            spec.attribution.as_deref(),
+            &spec.hourly,
+            spec.segment_weights.unwrap_or_default(),
+        )?,
+    };
+    let mut config = DemandConfig::new(profile);
+    if let Some(hour) = request.start_hour {
+        config.start_hour = hour;
+    }
+    if let Some(scale) = request.time_scale {
+        config.time_scale = scale;
+    }
+    Ok(config)
+}
+
+fn demand_state(traffic: &sim_traffic::Traffic) -> Option<TrafficDemandState> {
+    let status = traffic.demand_status()?;
+    Some(TrafficDemandState {
+        hour: status.hour,
+        demand_factor: status.factor,
+        target_vehicles: status.target_vehicles as u32,
+        profile_source: status.profile_source,
+        profile_attribution: status.profile_attribution,
+        segment_weights_source: status.segment_weights_source,
+        time_scale: status.time_scale,
+        removed_by_demand: status.removed,
+    })
 }
 
 fn traffic_physics(traffic: &sim_traffic::Traffic) -> TrafficPhysics {

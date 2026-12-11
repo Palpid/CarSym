@@ -206,7 +206,8 @@ impl From<TrafficError> for ApiError {
             | TrafficError::InvalidPosition
             | TrafficError::Overlap
             | TrafficError::UnknownJunction(_)
-            | TrafficError::NoJunctions => ErrorCode::InvalidArgument,
+            | TrafficError::NoJunctions
+            | TrafficError::InvalidDemand(_) => ErrorCode::InvalidArgument,
         };
         Self::new(code, error.to_string())
     }

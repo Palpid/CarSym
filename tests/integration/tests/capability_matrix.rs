@@ -22,6 +22,7 @@ const API_REPLAY: &str = "crates/sim-api/tests/replay.rs";
 const API_PACKAGES: &str = "crates/sim-api/tests/packages.rs";
 const API_TRAFFIC: &str = "crates/sim-api/tests/traffic.rs";
 const API_COLLISIONS: &str = "crates/sim-api/tests/traffic_collisions.rs";
+const API_DEMAND: &str = "crates/sim-api/tests/traffic_demand.rs";
 const BRIDGE: &str = "crates/godot-bridge/src/driver.rs";
 
 /// One-shot `simctl` commands; every operation is also a `session` request.
@@ -159,6 +160,19 @@ fn tests_of(operation: &str) -> Tests {
                 "a_player_that_rams_a_traffic_car_gets_the_contact_reported_and_the_car_becomes_a_wreck",
             ),
             (API_COLLISIONS, "runs_with_collisions_are_deterministic"),
+            (
+                API_DEMAND,
+                "the_default_is_the_labelled_estimate_from_eight_in_the_morning",
+            ),
+            (
+                API_DEMAND,
+                "a_supplied_profile_keeps_its_source_and_attribution",
+            ),
+            (CLI, "the_time_of_day_demand_is_driven_from_a_session"),
+            (
+                MCP,
+                "an_agent_can_set_the_hour_and_read_the_demand_with_its_source",
+            ),
             (CLI, "traffic_is_driven_from_a_session"),
             (CLI, "a_player_hitting_traffic_is_reported_in_get_traffic"),
             (MCP, "an_agent_can_add_traffic_to_a_world_and_read_it"),

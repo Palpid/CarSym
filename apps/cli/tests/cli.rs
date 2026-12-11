@@ -201,6 +201,38 @@ fn traffic_is_driven_from_a_session() {
 }
 
 #[test]
+fn the_time_of_day_demand_is_driven_from_a_session() {
+    let requests = [
+        json!({"op": "create_world", "seed": 5, "map": {"package": "carsym-circuit"}}),
+        json!({"op": "enable_traffic", "session_id": "s-1", "seed": 3, "vehicles": 20,
+               "start_hour": 3.0, "time_scale": 600.0}),
+        json!({"op": "advance_simulation", "session_id": "s-1", "ticks": 600}),
+        json!({"op": "get_traffic", "session_id": "s-1"}),
+        json!({"op": "enable_traffic", "session_id": "s-1", "seed": 3, "vehicles": 20,
+               "profile": {"source": "survey", "hourly": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+                 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+                 0.5, 0.5, 0.5, 0.5]}}),
+    ];
+    let input: String = requests.iter().map(|r| format!("{r}\n")).collect();
+    let output = simctl(&["session"], &input);
+    assert_eq!(output.status.code(), Some(3));
+    let replies = replies(&output);
+    assert_eq!(replies[1]["result"]["profile_source"], "estimate");
+    assert_eq!(replies[1]["result"]["target_vehicles"], 2);
+    let state = &replies[3]["result"];
+    // 10 simulated seconds at 600x from 03:00 is 04:40.
+    let hour = state["hour"].as_f64().unwrap();
+    assert!(
+        (hour - (3.0 + 10.0 * 600.0 / 3600.0)).abs() < 1e-6,
+        "{hour}"
+    );
+    assert_eq!(state["profile_source"], "estimate");
+    assert!(state["target_vehicles"].as_u64().unwrap() >= 2);
+    // A source that is not the estimate needs an attribution.
+    assert_eq!(replies[4]["error"]["code"], "invalid_argument");
+}
+
+#[test]
 fn signals_are_driven_from_a_session() {
     let requests = [
         json!({"op": "create_world", "seed": 5, "map": {"package": "carsym-circuit"}}),

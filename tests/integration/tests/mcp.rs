@@ -147,6 +147,43 @@ fn an_agent_can_add_traffic_to_a_world_and_read_it() {
     assert!(mcp.close());
 }
 
+#[test]
+fn an_agent_can_set_the_hour_and_read_the_demand_with_its_source() {
+    let mut mcp = Mcp::connected();
+    let tools = mcp.tools();
+    let tool = |mcp: &mut Mcp, name: &str, arguments: Value| {
+        let result = mcp.tool(name, arguments);
+        assert_matches_output_schema(&tools, name, &result);
+        result
+    };
+    let world = tool(
+        &mut mcp,
+        "create_world",
+        json!({"seed": 1, "map": {"package": "carsym-circuit"}}),
+    );
+    let session = world["session_id"].clone();
+    let enabled = tool(
+        &mut mcp,
+        "enable_traffic",
+        json!({"session_id": session, "seed": 4, "vehicles": 20, "start_hour": 18.0,
+               "time_scale": 60.0}),
+    );
+    assert_eq!(enabled["profile_source"], "estimate");
+    tool(
+        &mut mcp,
+        "advance_simulation",
+        json!({"session_id": session, "ticks": 3600}),
+    );
+    let state = tool(&mut mcp, "get_traffic", json!({"session_id": session}));
+    // A simulated minute at 60x is an hour: 19:00.
+    assert!((state["hour"].as_f64().unwrap() - 19.0).abs() < 1e-6);
+    assert_eq!(state["profile_source"], "estimate");
+    assert_eq!(state["segment_weights_source"], "estimate");
+    assert!(state["demand_factor"].as_f64().unwrap() < 1.0);
+    assert!(state["target_vehicles"].as_u64().unwrap() <= 20);
+    assert!(mcp.close());
+}
+
 /// One straight road of 600 m along +X with a driving lane on each side.
 fn straight_road() -> String {
     "<?xml version=\"1.0\"?><OpenDRIVE><header revMajor=\"1\" revMinor=\"6\" name=\"t\"/>\

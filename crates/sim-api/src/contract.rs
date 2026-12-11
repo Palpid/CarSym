@@ -422,6 +422,72 @@ pub struct EnableTraffic {
     /// wreck before it is removed, in seconds: 1 to 120, default 10.
     #[serde(default)]
     pub wreck_seconds: Option<f64>,
+    /// Hour of the simulated day at the start, in `[0, 24)`. Default 8. The
+    /// number of vehicles follows a demand profile through the day: `vehicles`
+    /// is the count at the peak (factor 1).
+    #[serde(default)]
+    pub start_hour: Option<f64>,
+    /// Simulated seconds of the day per simulated second of the world, 0 to
+    /// 3600. Default 1 (real time); 60 makes an hour pass in a minute; 0 stops
+    /// the clock.
+    #[serde(default)]
+    pub time_scale: Option<f64>,
+    /// A demand profile given inline. Without `profile` and `profile_path` the
+    /// built-in generic estimate is used, with `profile_source: "estimate"`.
+    #[serde(default)]
+    pub profile: Option<DemandProfileSpec>,
+    /// Path of a JSON file with the same shape as `profile`, read through the
+    /// file access of the server. Not together with `profile`.
+    #[serde(default)]
+    pub profile_path: Option<String>,
+}
+
+/// A demand profile supplied by the caller, so that real data can be plugged in.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DemandProfileSpec {
+    /// What the numbers are: `estimate` for assumptions, or a short name for
+    /// the kind of data (for example `"measured"`). It is repeated in every
+    /// output and in the HUD, so it must not overstate the data.
+    pub source: String,
+    /// Who made the data: dataset, publisher and licence. Required unless
+    /// `source` is `estimate`.
+    #[serde(default)]
+    pub attribution: Option<String>,
+    /// Exactly 24 factors, from 0 to 1, the fraction of the peak at the start
+    /// of hours 0 to 23. The curve between hours is linear and wraps at
+    /// midnight.
+    pub hourly: Vec<f64>,
+    /// Multiplier from 0 to 100 of how likely a road, by OpenDRIVE road id, is
+    /// to receive a new vehicle, relative to its number of lanes. Absent roads
+    /// count as 1.
+    #[serde(default)]
+    pub segment_weights: Option<std::collections::BTreeMap<String, f64>>,
+}
+
+/// What the time-of-day demand of a world's traffic is doing.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TrafficDemandState {
+    /// Hour of the simulated day, in `[0, 24)`.
+    pub hour: f64,
+    /// Fraction of the peak that is wanted at `hour`.
+    pub demand_factor: f64,
+    /// Vehicles wanted now: `round(vehicles * demand_factor)`, wrecks included.
+    /// The count on the road follows it at a few vehicles per second.
+    pub target_vehicles: u32,
+    /// Where the hourly curve comes from: `estimate` (generic, made up, not
+    /// measured) or the `source` of a supplied profile.
+    pub profile_source: String,
+    /// Who the supplied profile is attributed to; absent for the estimate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_attribution: Option<String>,
+    /// Where the per-road weights come from: `estimate` (proportional to the
+    /// number of lanes) or the profile's `source` when it carries weights.
+    pub segment_weights_source: String,
+    pub time_scale: f64,
+    /// Vehicles taken off the road because demand fell, since traffic was
+    /// enabled.
+    pub removed_by_demand: u64,
 }
 
 /// How the signals of a world are planned.
@@ -535,6 +601,9 @@ pub struct TrafficEnabled {
     pub vehicles: u32,
     /// The radii, wreck time and body cap in force.
     pub physics: TrafficPhysics,
+    /// The demand at the start hour.
+    #[serde(flatten)]
+    pub demand: Option<TrafficDemandState>,
 }
 
 /// When the traffic of a world has physical bodies and what a hit does.
@@ -624,6 +693,10 @@ pub struct TrafficState {
     pub collisions: Vec<TrafficCollisionState>,
     /// Hits since traffic was enabled, those dropped from `collisions` included.
     pub collisions_total: u64,
+    /// Time of day, demand factor, target count and where the profile comes
+    /// from.
+    #[serde(flatten)]
+    pub demand: Option<TrafficDemandState>,
     /// 64-bit FNV-1a digest of the whole traffic state as 16 hex digits, for
     /// comparing runs. Not cryptographic.
     pub state_hash: String,
