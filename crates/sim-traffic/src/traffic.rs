@@ -1,11 +1,13 @@
 use std::collections::{BTreeSet, VecDeque};
 
 mod bodies;
+mod demand_control;
 
 pub use bodies::{
     BODY_HALF_HEIGHT, BODY_MASS_KG, BodyContact, BodyDrive, BodyState, LodConfig, MAX_BODIES,
     MAX_COLLISION_HISTORY, TrafficBody, TrafficCollision,
 };
+pub use demand_control::MANAGED_CLEAR;
 
 use sim_core::{Pose, SimRng};
 use sim_map::{LaneGraph, LaneId, MapError};
@@ -60,6 +62,8 @@ pub enum TrafficError {
     UnknownJunction(String),
     #[error("the map has no junction to put signals on")]
     NoJunctions,
+    #[error("invalid demand profile: {0}")]
+    InvalidDemand(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -161,6 +165,7 @@ pub struct Traffic {
     junctions: Vec<JunctionState>,
     signals: Option<Signals>,
     bodies: bodies::Bodies,
+    demand: Option<demand_control::DemandControl>,
     spawnable: Vec<usize>,
     rng: SimRng,
     seed: u64,
@@ -220,6 +225,7 @@ impl Traffic {
             junctions: vec![JunctionState::default(); net.junctions.len()],
             signals: None,
             bodies: bodies::Bodies::default(),
+            demand: None,
             by_lane: vec![Vec::new(); net.lanes.len()],
             net,
             agents: Vec::new(),
@@ -392,7 +398,8 @@ impl Traffic {
     /// Advances every vehicle by one timestep. `actors` are the other things on
     /// the road, such as the player's car, as they are at the start of the step.
     pub fn step(&mut self, actors: &[ExternalActor]) {
-        self.respawn();
+        self.steer_demand(actors);
+        self.respawn(actors);
         self.occupy();
         self.revoke_unsafe();
         self.reserve();
@@ -403,8 +410,8 @@ impl Traffic {
 
     /// Replaces vehicles that left the map, a few per step, at the start of a
     /// random lane where there is room.
-    fn respawn(&mut self) {
-        let mut budget = RESPAWNS_PER_TICK;
+    fn respawn(&mut self, actors: &[ExternalActor]) {
+        let mut budget = self.spawn_budget();
         while self.agents.len() + self.bodies.wrecks.len() < self.target
             && budget > 0
             && !self.spawnable.is_empty()
@@ -412,11 +419,11 @@ impl Traffic {
             budget -= 1;
             for _ in 0..RESPAWN_ATTEMPTS {
                 let params = IdmParams::sample(&mut self.rng);
-                let lane =
-                    self.spawnable[(self.rng.next_u64() % self.spawnable.len() as u64) as usize];
+                let lane = self.pick_spawn_lane();
                 let u = params.length / 2.0 + 0.5 + unit(&mut self.rng) * 3.0;
                 let fits = u + params.length / 2.0 <= self.net.lanes[lane].length - END_MARGIN;
-                if fits && self.is_clear(lane, u, &params) {
+                if fits && self.is_clear(lane, u, &params) && self.clear_of_managed(lane, u, actors)
+                {
                     self.insert(lane, u, 0.0, params, VecDeque::new());
                     break;
                 }
@@ -854,6 +861,22 @@ impl Traffic {
                 for value in [w.x, w.y, w.z, w.yaw, w.vx, w.vy] {
                     feed(value.to_bits());
                 }
+            }
+        }
+        if let Some(d) = &self.demand {
+            feed(3);
+            feed(d.cap as u64);
+            feed(d.removed);
+            feed(d.config.start_hour.to_bits());
+            feed(d.config.time_scale.to_bits());
+            for f in d.config.profile.hourly() {
+                feed(f.to_bits());
+            }
+            for (road, w) in d.config.profile.segment_weights() {
+                for b in road.bytes() {
+                    feed(u64::from(b));
+                }
+                feed(w.to_bits());
             }
         }
         for junction in &self.junctions {

@@ -14,11 +14,16 @@
 //! from [`sim_core::SimRng`]: the same map, seed, vehicle count and inputs give
 //! the same state, bit for bit, on the same build and platform.
 
+mod demand;
 mod idm;
 mod network;
 mod signals;
 mod traffic;
 
+pub use demand::{
+    DemandConfig, DemandProfile, DemandStatus, ESTIMATE_SOURCE, HOURS, MAX_LABEL,
+    MAX_SEGMENT_WEIGHT, MAX_SEGMENT_WEIGHTS, MAX_TIME_SCALE,
+};
 pub use idm::{IdmParams, MAX_BRAKING, acceleration};
 pub use signals::{
     ALL_RED_RANGE, AMBER_RANGE, GREEN_RANGE, MAX_SIGNAL_JUNCTIONS, PlanSource, SignalConfig,
@@ -26,6 +31,6 @@ pub use signals::{
 };
 pub use traffic::{
     BODY_HALF_HEIGHT, BODY_MASS_KG, BodyContact, BodyDrive, BodyState, ExternalActor, LodConfig,
-    MAX_BODIES, MAX_COLLISION_HISTORY, MAX_VEHICLES, Traffic, TrafficBody, TrafficCollision,
-    TrafficConfig, TrafficError, TrafficVehicle, VehicleStatus,
+    MANAGED_CLEAR, MAX_BODIES, MAX_COLLISION_HISTORY, MAX_VEHICLES, Traffic, TrafficBody,
+    TrafficCollision, TrafficConfig, TrafficError, TrafficVehicle, VehicleStatus,
 };
