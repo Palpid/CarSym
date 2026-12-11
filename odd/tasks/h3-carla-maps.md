@@ -27,3 +27,4 @@ Large Maps exceed the 4 MiB limit; signals/objects are ignored by the importer (
 - H3-4 73b9e47: apps/carla2carsymmap, ci/make-town05.sh, assets/maps/town05/town05.carsymmap (2.4 MB, sha 94f9c634, byte-identical in two runs), 16 spawn points. Minify rounds to 10 significant digits (4 and 5 decimals break the map).
 - Parent re-ran: carla2carsymmap traffic test passes with no SKIPPED: 100 cars 5.34 m/s, longest stop 41.9 s; 200 cars 4.48 m/s, 81.0 s; 0 despawns; largest component 93.4 %. Full ci/check.sh PASSED (builder). Real-map tests skip in a clean clone.
 - Open: H3-5 catalogue, H3-6 install/Godot check by owner; no native review of H3 yet; signals/objects in the xodr are ignored (synthetic signals).
+- Owner checked Town05 in Godot (2026-12-11): works, also fine with 2048 vehicles.
