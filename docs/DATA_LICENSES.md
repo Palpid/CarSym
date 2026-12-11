@@ -9,6 +9,7 @@
 | OpenStreetMap | ODbL 1.0 | "© OpenStreetMap contributors" + enlace a la licencia | Sí, con condiciones | Sí, para bases de datos derivadas |
 | Open Data BCN (datasets citados) | CC BY 4.0 | "Source of the data: Barcelona City Council" | Sí, indicando cambios | No |
 | OMC / IMD (Generalitat) | NO VERIFICADO | NO VERIFICADO | NO VERIFICADO | NO VERIFICADO |
+| CARLA (mapas y activos, H3) | Código MIT; activos propios CC-BY; autorización escrita del equipo CARLA (CVC/UAB) | Reconocimiento de CARLA / CVC / UAB | Sí, dentro del alcance de la autorización | No |
 
 ## 1. OpenStreetMap (ODbL 1.0)
 
@@ -73,3 +74,13 @@ El importador `osm2xodr` y el directorio `assets/maps/eixample/` aplican la secc
 ## 5. Aplicación (H2-5)
 
 La demanda por hora del día (`docs/TRAFFIC_MODEL.md`, sección «Demanda por hora del día») **no usa ningún dato de esta lista**: la curva incorporada es una estimación genérica inventada, **sin calibrar con la IMD ni con ningún otro dato** (a diferencia de lo que sugería el punto 5 de la sección 3), y sale etiquetada `profile_source: "estimate"` en la API y en el HUD. Un perfil con datos reales (por ejemplo, de una fuente de la sección 2 una vez verificada su licencia) entra por `enable_traffic` con `source` y `attribution` obligatorios; esa atribución es responsabilidad de quien aporta el perfil y no se incluye en el repositorio.
+
+## 6. CARLA (H3: mapas y activos)
+
+Fuentes: <https://github.com/carla-simulator/carla/blob/0.9.15/README.md> (sección "Licenses"), <https://github.com/carla-simulator/carla/blob/0.9.15/Util/ContentVersions.txt>.
+
+- **Licencias publicadas.** El README de CARLA declara que el código específico de CARLA es MIT y que sus activos específicos son CC-BY. Los ficheros `.xodr` oficiales de las ciudades (`Town01`..) son contenido de CARLA (Computer Vision Center, CVC, Universitat Autònoma de Barcelona, UAB).
+- **Autorización escrita.** El propietario del proyecto dispone de una autorización escrita del equipo del proyecto CARLA (CVC/UAB) para convertir, portar y redistribuir los mapas y activos propiedad de CARLA, con la condición de mantener el reconocimiento de CARLA; el material de terceros sigue bajo su propia licencia. El texto de la autorización no se reproduce ni se guarda en este repositorio.
+- **Fuera de alcance (terceros).** Las marcas y nombres comerciales de los vehículos y el contenido de Unreal Engine son de terceros y **no se redistribuyen**: el catálogo de vehículos usa nombres genéricos y conserva el id de blueprint de CARLA solo como procedencia.
+- **Versión fijada.** CARLA 0.9.15, contenido `20231108_c5101a5` (última línea de `Util/ContentVersions.txt`, verificada el 2026-12-11). Cómo se obtiene el `.xodr` y con qué hash: `docs/CARLA_IMPORT.md`.
+- **Atribución.** Todo mapa derivado de CARLA debe llevar en su `LICENSES`/`ATTRIBUTION.md` el reconocimiento "CARLA Simulator, CVC/UAB, <https://carla.org>" y la nota de que es una conversión.
