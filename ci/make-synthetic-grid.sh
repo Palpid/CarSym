@@ -16,7 +16,7 @@ cargo run --quiet --locked -p osm2xodr -- --synthetic-grid \
   --pack "$out" --id synthetic-grid --version 1.0.0 --spawns 8
 report=$(cargo run --quiet --locked -p simctl -- map validate "$out")
 for expected in '"valid":true' '"license":"MIT"' '"id":"synthetic-grid"'; do
-  if ! rg -qF -- "" <<<""; then
+  if ! rg -qF -- "$expected" <<<"$report"; then
     echo "the generated package lacks $expected" >&2
     exit 1
   fi
