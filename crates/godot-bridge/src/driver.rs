@@ -201,6 +201,8 @@ struct TrafficRead {
     /// The world tick of `frame`.
     tick: u64,
     frame: Option<TrafficFrame>,
+    /// `collisions_total` of the traffic already added to the player's count.
+    hits_seen: u64,
 }
 
 impl Driver {
@@ -494,6 +496,7 @@ impl Driver {
             signals: setup.signals.positions.len(),
             tick: 0,
             frame: None,
+            hits_seen: 0,
         });
         Ok(setup)
     }
@@ -516,6 +519,25 @@ impl Driver {
                 "the core now reports {} signals, not {signals}",
                 state.signals.len()
             ));
+        }
+        // Hits on traffic are not core events: count the player's here.
+        if let Some(world) = self.world.as_mut() {
+            let player = world.player.0;
+            if let Some(read) = world.traffic.as_mut() {
+                let new = state.collisions_total.saturating_sub(read.hits_seen);
+                read.hits_seen = state.collisions_total;
+                let skip = state
+                    .collisions
+                    .len()
+                    .saturating_sub(usize::try_from(new).unwrap_or(usize::MAX));
+                let mine = state
+                    .collisions
+                    .iter()
+                    .skip(skip)
+                    .filter(|hit| hit.actor_id.0 == player)
+                    .count() as u64;
+                world.collisions += mine;
+            }
         }
         let mut frame = TrafficFrame {
             tick,
@@ -1188,6 +1210,25 @@ mod tests {
             assert_eq!(frame.lengths[i], vehicle["length"].as_f64().unwrap());
         }
         assert!(frame.speeds.iter().any(|&speed| speed > 1.0), "{frame:?}");
+    }
+
+    #[test]
+    fn a_hit_on_traffic_counts_as_a_collision_of_the_player() {
+        let (mut driver, _) = traffic_driver(160);
+        let mut hits = 0;
+        for _ in 0..12_000 {
+            driver.frame(DT, pedal(1.0)).unwrap();
+            driver.traffic().unwrap();
+            hits = ask(&mut driver, "get_traffic")["collisions_total"]
+                .as_u64()
+                .unwrap();
+            if hits > 0 {
+                break;
+            }
+        }
+        assert!(hits > 0, "full throttle on a crowded circuit hits a car");
+        let frame = driver.frame(DT, pedal(1.0)).unwrap();
+        assert!(frame.collisions >= hits, "{} < {hits}", frame.collisions);
     }
 
     #[test]
