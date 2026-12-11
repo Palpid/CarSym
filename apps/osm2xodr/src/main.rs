@@ -121,6 +121,26 @@ fn main() -> ExitCode {
         stats.segments_dropped,
         stats.movements_skipped
     );
+    match sim_map::LaneGraph::from_xodr(&converted.xodr) {
+        Ok(graph) => {
+            let c = graph.connectivity();
+            let percent = |part: usize| 100.0 * part as f64 / c.lanes.max(1) as f64;
+            eprintln!(
+                "lane graph: {} lanes, {:.2} km; largest strongly connected component {} lanes ({:.1} %, {:.2} km); {:.1} % of lanes can reach it, {:.1} % can be reached from it; {} dead-end lanes",
+                c.lanes,
+                c.length / 1000.0,
+                c.largest_lanes,
+                percent(c.largest_lanes),
+                c.largest_length / 1000.0,
+                percent(c.reaching_lanes),
+                percent(c.reachable_lanes),
+                c.dead_ends
+            );
+        }
+        Err(error) => {
+            eprintln!("osm2xodr: warning: the result does not load as a lane graph: {error}")
+        }
+    }
     if let Some(path) = &out
         && let Err(error) = std::fs::write(path, &converted.xodr)
     {

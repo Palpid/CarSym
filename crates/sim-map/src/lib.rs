@@ -18,7 +18,7 @@ mod surface;
 mod topology;
 
 pub use error::MapError;
-pub use graph::{LaneGraph, MAX_SAMPLES};
+pub use graph::{Connectivity, LaneGraph, MAX_SAMPLES};
 pub use model::{
     Connection, ContactPoint, DrivingDirection, GeoOffset, Header, Junction, Lane, LaneId,
     LaneSample, LaneType, Road, TrafficRule,

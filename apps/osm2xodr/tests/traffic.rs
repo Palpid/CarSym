@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::{FIXTURE, eixample_path, synthetic_eixample};
+use common::{FIXTURE, eixample_path, lattice, synthetic_eixample};
 use osm2xodr::{ImportOptions, convert};
 use sim_map::LaneGraph;
 use sim_traffic::{SignalConfig, Traffic, TrafficConfig};
@@ -153,5 +153,50 @@ fn real_eixample_extract_runs_if_present() {
         return;
     };
     let graph = graph_of(&xml);
+    let c = graph.connectivity();
+    eprintln!(
+        "eixample lane graph: {} lanes, largest component {} ({:.1} %), {:.1} % reach it, {:.1} % reachable from it, {} dead ends",
+        c.lanes,
+        c.largest_lanes,
+        100.0 * c.largest_lanes as f64 / c.lanes as f64,
+        100.0 * c.reaching_lanes as f64 / c.lanes as f64,
+        100.0 * c.reachable_lanes as f64 / c.lanes as f64,
+        c.dead_ends
+    );
     check("eixample", &run(&graph, 150, TICKS, true));
+}
+
+const RESIDENTIAL: &str = "<tag k=\"highway\" v=\"residential\"/>";
+
+/// Found with the OSM import of the Eixample (H2-10): where junctions are
+/// closer than a vehicle is long, the roads between them are shorter than one.
+/// A vehicle that stopped at the line of such a road could not get its rear out
+/// of the junction behind it, kept it, and the junctions around locked in a
+/// ring for good. Here a block of junctions 18 m apart sits in the middle of
+/// the lattice.
+#[test]
+fn junctions_closer_than_a_vehicle_is_long_do_not_lock() {
+    let core = 18.0;
+    let offsets = [
+        0.0,
+        150.0,
+        150.0 + core,
+        150.0 + 2.0 * core,
+        150.0 + 3.0 * core,
+        300.0 + 3.0 * core,
+    ];
+    let graph = graph_of(&lattice(&offsets, RESIDENTIAL, false));
+    check_with("tight block", &run(&graph, 40, TICKS, false), 60.0);
+}
+
+/// A lattice of two-way streets can be driven all around: its lane graph is
+/// one strongly connected component.
+#[test]
+fn a_two_way_lattice_is_one_connected_core() {
+    let offsets: Vec<f64> = (0..5).map(|i| 120.0 * f64::from(i)).collect();
+    let graph = graph_of(&lattice(&offsets, RESIDENTIAL, false));
+    let c = graph.connectivity();
+    assert_eq!(c.largest_lanes, c.lanes, "{c:?}");
+    assert_eq!(c.reaching_lanes, c.lanes);
+    assert_eq!(c.dead_ends, 0);
 }

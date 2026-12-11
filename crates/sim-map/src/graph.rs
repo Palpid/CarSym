@@ -279,3 +279,127 @@ fn normalize(angle: f64) -> f64 {
     let wrapped = angle.rem_euclid(TAU);
     if wrapped > PI { wrapped - TAU } else { wrapped }
 }
+
+/// How far traffic can get on a map: the lanes seen as a directed graph.
+///
+/// A vehicle follows lanes without changing lane, so a lane only counts as
+/// connected through the successors the map gives it. The largest strongly
+/// connected component is the part of the network where a vehicle can keep
+/// driving for ever, and where any lane can be reached from any other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Connectivity {
+    pub lanes: usize,
+    /// Total length of those lanes, in metres.
+    pub length: f64,
+    /// Strongly connected components, counting every lane that is in none as one.
+    pub components: usize,
+    /// Lanes of the largest component, and their length in metres.
+    pub largest_lanes: usize,
+    pub largest_length: f64,
+    /// Lanes from which the largest component can be reached (it included).
+    pub reaching_lanes: usize,
+    /// Lanes that can be reached from the largest component (it included).
+    pub reachable_lanes: usize,
+    /// Lanes with no successor: a vehicle that reaches the end is gone.
+    pub dead_ends: usize,
+}
+
+impl LaneGraph {
+    /// See [`Connectivity`]. Ties between components of equal size go to the
+    /// one that holds the lane with the smallest id, so the result is stable.
+    pub fn connectivity(&self) -> Connectivity {
+        let ids: Vec<&LaneId> = self.nodes.keys().collect();
+        let n = ids.len();
+        let index: BTreeMap<&LaneId, usize> =
+            ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let mut forward = vec![Vec::new(); n];
+        let mut backward = vec![Vec::new(); n];
+        for (i, id) in ids.iter().enumerate() {
+            for next in &self.nodes[*id].successors {
+                if let Some(&j) = index.get(next) {
+                    forward[i].push(j);
+                    backward[j].push(i);
+                }
+            }
+        }
+        let length_of = |i: usize| {
+            let lane = &self.nodes[ids[i]].lane;
+            lane.s_end - lane.s_start
+        };
+        // Kosaraju, without recursion: a map may chain thousands of lanes.
+        let mut seen = vec![false; n];
+        let mut finished = Vec::with_capacity(n);
+        for root in 0..n {
+            if seen[root] {
+                continue;
+            }
+            seen[root] = true;
+            let mut stack = vec![(root, 0usize)];
+            while let Some(&(node, next)) = stack.last() {
+                if let Some(&to) = forward[node].get(next) {
+                    stack.last_mut().expect("just peeked").1 += 1;
+                    if !seen[to] {
+                        seen[to] = true;
+                        stack.push((to, 0));
+                    }
+                } else {
+                    finished.push(node);
+                    stack.pop();
+                }
+            }
+        }
+        let mut component = vec![usize::MAX; n];
+        let mut sizes: Vec<usize> = Vec::new();
+        for &root in finished.iter().rev() {
+            if component[root] != usize::MAX {
+                continue;
+            }
+            let id = sizes.len();
+            component[root] = id;
+            let mut size = 0;
+            let mut stack = vec![root];
+            while let Some(node) = stack.pop() {
+                size += 1;
+                for &from in &backward[node] {
+                    if component[from] == usize::MAX {
+                        component[from] = id;
+                        stack.push(from);
+                    }
+                }
+            }
+            sizes.push(size);
+        }
+        // `max_by_key` keeps the last of equal sizes: look for the first instead.
+        let largest = (0..sizes.len()).fold(None, |best: Option<usize>, c| match best {
+            Some(b) if sizes[b] >= sizes[c] => Some(b),
+            _ => Some(c),
+        });
+        let spread = |edges: &Vec<Vec<usize>>, from: &[usize]| {
+            let mut reached = vec![false; n];
+            let mut stack = from.to_vec();
+            for &i in from {
+                reached[i] = true;
+            }
+            while let Some(node) = stack.pop() {
+                for &to in &edges[node] {
+                    if !reached[to] {
+                        reached[to] = true;
+                        stack.push(to);
+                    }
+                }
+            }
+            reached.into_iter().filter(|&r| r).count()
+        };
+        let core: Vec<usize> = (0..n).filter(|&i| Some(component[i]) == largest).collect();
+        Connectivity {
+            lanes: n,
+            length: (0..n).map(length_of).sum(),
+            components: sizes.len(),
+            largest_lanes: core.len(),
+            largest_length: core.iter().map(|&i| length_of(i)).sum(),
+            reaching_lanes: spread(&backward, &core),
+            reachable_lanes: spread(&forward, &core),
+            dead_ends: forward.iter().filter(|next| next.is_empty()).count(),
+        }
+    }
+}
