@@ -574,6 +574,7 @@ fn signal_heads(traffic: &sim_traffic::Traffic) -> Vec<SignalHeadState> {
         .map(|head| SignalHeadState {
             junction: head.junction,
             lane: head.lane,
+            stop_line: head.stop_line,
             phase: head.phase,
             state: match head.state {
                 sim_traffic::SignalState::Green => SignalColor::Green,

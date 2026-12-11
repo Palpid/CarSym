@@ -472,6 +472,9 @@ pub struct SignalHeadState {
     pub junction: String,
     /// The lane that stops here; its end is the stop line.
     pub lane: LaneId,
+    /// The stop line: the end of the lane centreline in the world frame (`z` is
+    /// the height of the road), with the heading of the traffic that stops.
+    pub stop_line: Pose,
     /// 0 or 1: lanes of one phase show the same colour.
     pub phase: u8,
     pub state: SignalColor,

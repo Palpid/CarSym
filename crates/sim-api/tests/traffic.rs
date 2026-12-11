@@ -177,7 +177,18 @@ fn signals_are_enabled_read_labelled_synthetic_and_repeatable() {
         assert!(["green", "amber", "red"].contains(&signal["state"].as_str().unwrap()));
         assert!(signal["seconds_to_change"].as_f64().unwrap() > 0.0);
         assert!(!signal["junction"].is_null() && !signal["lane"].is_null());
+        for axis in ["x", "y", "z", "yaw"] {
+            assert!(signal["stop_line"][axis].as_f64().unwrap().is_finite());
+        }
     }
+    let lines: std::collections::BTreeSet<String> = signals
+        .iter()
+        .map(|s| format!("{:.3},{:.3}", s["stop_line"]["x"], s["stop_line"]["y"]))
+        .collect();
+    assert!(
+        lines.len() > 1,
+        "every signal has its own stop line: {lines:?}"
+    );
     let (_, other_seed) = with_signals(2, Some(json!({"mode": "synthetic", "seed": 5})), 1_800);
     assert_ne!(first["state_hash"], other_seed["state_hash"]);
     let (_, without) = with_signals(2, None, 1_800);

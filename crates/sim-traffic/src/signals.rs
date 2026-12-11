@@ -10,7 +10,7 @@
 //! not read OpenDRIVE `<signal>` or `<controller>` elements, so every plan is
 //! [`PlanSource::Synthetic`] and is labelled as such wherever it is reported.
 
-use sim_core::SimRng;
+use sim_core::{Pose, SimRng};
 use sim_map::LaneId;
 
 use crate::TrafficError;
@@ -110,6 +110,9 @@ pub struct SignalHead {
     pub junction: String,
     /// The lane that stops at the signal; its end is the stop line.
     pub lane: LaneId,
+    /// Where that line is: the end of the lane centreline, with the heading of
+    /// the traffic that stops there.
+    pub stop_line: Pose,
     /// 0 or 1: the group of lanes that share a phase.
     pub phase: u8,
     pub state: SignalState,
@@ -318,6 +321,7 @@ impl Signals {
                 SignalHead {
                     junction: net.junctions[plan.junction].clone(),
                     lane: net.lanes[head.lane].id.clone(),
+                    stop_line: net.pose(head.lane, net.lanes[head.lane].length),
                     phase: head.group,
                     state: plan.state(head.group, tick),
                     seconds_to_change: plan.steps_to_change(head.group, tick) as f64 * self.dt,
