@@ -1,5 +1,7 @@
 //! The Rapier scene behind a [`crate::Simulation`].
 
+mod props;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rapier3d_f64::control::DynamicRayCastVehicleController;
@@ -12,7 +14,7 @@ use sim_core::{
 };
 
 use crate::vehicle::{apply_control, mounts, new_controller, pose, state};
-use crate::{GRAVITY, PhysicsError, Scene, VehicleSpec};
+use crate::{GRAVITY, PhysicsError, PropContact, Scene, VehicleSpec};
 
 /// A contact is a collision once the shapes are this close, in metres, or once
 /// the solver has pushed them apart. The other speculative contacts it holds
@@ -97,6 +99,17 @@ impl PhysicsHooks for Seams {
 /// Obstacles and the ground carry their identity in `Collider::user_data`.
 const GROUND_TAG: u128 = u128::MAX;
 const ACTOR_TAG: u128 = 1 << 64;
+/// A prop (see `crate::Prop`) carries its id in the low 64 bits.
+const PROP_TAG: u128 = 1 << 65;
+
+/// The ground tag has every bit set, so it must be told apart first.
+fn is_prop(user_data: u128) -> bool {
+    user_data != GROUND_TAG && user_data & PROP_TAG != 0
+}
+
+fn is_actor(user_data: u128) -> bool {
+    user_data != GROUND_TAG && user_data & ACTOR_TAG != 0
+}
 
 pub(crate) struct Engine {
     spec: VehicleSpec,
@@ -123,6 +136,10 @@ pub(crate) struct Engine {
     vehicles: BTreeMap<EntityId, DynamicRayCastVehicleController>,
     /// Contacts present after the previous step.
     touching: BTreeSet<Collision>,
+    /// Boxes moved from outside, by id.
+    props: BTreeMap<u64, props::PropBody>,
+    /// What vehicles and props did to each other in the last step.
+    prop_contacts: Vec<PropContact>,
 }
 
 impl Engine {
@@ -189,6 +206,8 @@ impl Engine {
             ccd: CCDSolver::new(),
             vehicles: BTreeMap::new(),
             touching: BTreeSet::new(),
+            props: BTreeMap::new(),
+            prop_contacts: Vec::new(),
         })
     }
 
@@ -443,7 +462,11 @@ impl Engine {
                 body.apply_impulse_at_point(-pull, point, true);
                 pull
             });
-            let filter = QueryFilter::default().exclude_rigid_body(vehicle.chassis);
+            // Wheels roll on the road and the fixed boxes, not on props.
+            let not_a_prop = |_: ColliderHandle, collider: &Collider| !is_prop(collider.user_data);
+            let filter = QueryFilter::default()
+                .exclude_rigid_body(vehicle.chassis)
+                .predicate(&not_a_prop);
             let queries = self.broad_phase.as_query_pipeline_mut(
                 self.narrow_phase.query_dispatcher(),
                 &mut self.bodies,
@@ -502,6 +525,11 @@ impl Engine {
                             .iter()
                             .flat_map(|manifold| &manifold.points)
                             .any(|point| point.dist <= TOUCH_DISTANCE))
+            })
+            .filter(|pair| {
+                [pair.collider1, pair.collider2]
+                    .iter()
+                    .all(|&handle| !is_prop(self.colliders[handle].user_data))
             })
             .filter_map(|pair| {
                 let target = |handle: ColliderHandle| target(self.colliders[handle].user_data);
@@ -614,6 +642,7 @@ impl Dynamics for Engine {
         let dt = timestep.seconds();
         self.sync(actors);
         self.drive(actors, dt);
+        self.pull_free_props(dt);
         // The vehicle impulses above are for the whole tick; only moving the
         // bodies and solving their contacts is subdivided.
         let substeps = self.substeps(dt);
@@ -622,6 +651,7 @@ impl Dynamics for Engine {
             ..IntegrationParameters::default()
         };
         let mut touching = BTreeSet::new();
+        let mut impulses = BTreeMap::new();
         for _ in 0..substeps {
             self.pipeline.step(
                 // Gravity is already applied, see `Engine::drive`.
@@ -641,7 +671,16 @@ impl Dynamics for Engine {
             );
             // A contact can begin and end within one tick.
             touching.append(&mut self.contacts());
+            self.collect_prop_contacts(&mut impulses);
         }
+        self.prop_contacts = impulses
+            .into_iter()
+            .map(|((prop_id, actor_id), impulse)| PropContact {
+                prop_id,
+                actor_id,
+                impulse,
+            })
+            .collect();
 
         let collisions = touching.difference(&self.touching).copied().collect();
         self.touching = touching;
