@@ -2428,6 +2428,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "osm2xodr"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "serde_json",
+ "sim-assets",
+ "sim-map",
+ "sim-traffic",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "p2p-demo"
 version = "0.1.0"
 dependencies = [
@@ -3221,6 +3233,7 @@ dependencies = [
 name = "sim-api"
 version = "0.1.0"
 dependencies = [
+ "osm2xodr",
  "schemars",
  "serde",
  "serde_json",
@@ -3230,6 +3243,7 @@ dependencies = [
  "sim-map",
  "sim-physics",
  "sim-replay",
+ "sim-traffic",
  "thiserror 2.0.21",
 ]
 
@@ -3305,6 +3319,16 @@ dependencies = [
  "sha2",
  "sim-core",
  "sim-physics",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sim-traffic"
+version = "0.1.0"
+dependencies = [
+ "sim-assets",
+ "sim-core",
+ "sim-map",
  "thiserror 2.0.21",
 ]
 

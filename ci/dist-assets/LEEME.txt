@@ -1,8 +1,7 @@
 CarSym @VERSION@ para Linux x86_64 (compilación @COMMIT@)
 
-Versión de desarrollo. El propietario aún no ha elegido licencia para el código
-ni el contenido de CarSym (LicenseRef-CarSym-Unreleased): no se concede licencia
-para redistribuir este paquete.
+Versión de desarrollo. El código y el contenido de CarSym se publican bajo la
+licencia MIT (MIT).
 
 REQUISITOS
 - Linux x86_64 con glibc @GLIBC@ o posterior.

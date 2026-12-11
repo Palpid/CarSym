@@ -6,10 +6,11 @@
 
 use serde_json::{Value, json};
 use sim_api::{
-    AdvanceSimulation, Api, ControlVehicle, DEFAULT_VEHICLE, EntityId, Event, FileAccess,
-    GetRoadSurface, Limits, MapSource, MapStore, NoArguments, ObstacleKind, ObstacleView,
-    PackageFile, RecordingSource, RecordingStore, ReplayRequest, ReplayState, Request, Response,
-    SaveRecording, SessionRef, SurfacePatch, VehicleSpec, WorldSnapshot, vehicle,
+    AdvanceSimulation, Api, ControlVehicle, DEFAULT_VEHICLE, EnableSignals, EnableTraffic,
+    EntityId, Event, FileAccess, GetRoadSurface, Limits, MapSource, MapStore, NoArguments,
+    ObstacleKind, ObstacleView, PackageFile, RecordingSource, RecordingStore, ReplayRequest,
+    ReplayState, Request, Response, SaveRecording, SessionRef, SignalColor, SignalMode,
+    SurfacePatch, VehicleSpec, WorldSnapshot, vehicle,
 };
 
 use crate::frame::sim_to_godot;
@@ -128,6 +129,55 @@ pub struct SavedRecording {
     pub truncated: bool,
 }
 
+/// The signals of a world as they stand, in the Godot frame. They do not move,
+/// so they are sent once, when traffic is enabled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnSignals {
+    pub junctions: Vec<String>,
+    /// Where each stop line is: the road height at the end of the lane.
+    pub positions: Vec<[f64; 3]>,
+    /// Rotation about +Y that turns a model facing +X to the traffic heading.
+    pub yaws: Vec<f64>,
+}
+
+/// What `enable_traffic` set up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrafficSetup {
+    pub vehicles: u32,
+    /// The most vehicles the core accepts.
+    pub max_vehicles: u32,
+    pub signals: DrawnSignals,
+    /// Where the signal plans come from, as the core reports it.
+    pub plan_source: String,
+}
+
+/// The traffic of one tick, as parallel arrays ordered by vehicle id.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TrafficFrame {
+    pub tick: u64,
+    pub ids: Vec<u64>,
+    /// Centre of the vehicle on the road, in the Godot frame.
+    pub positions: Vec<[f64; 3]>,
+    /// Rotation about +Y of a model facing +X (the heading).
+    pub yaws: Vec<f64>,
+    pub speeds: Vec<f64>,
+    pub lengths: Vec<f64>,
+    pub widths: Vec<f64>,
+    /// 0 green, 1 amber, 2 red, in the order of [`DrawnSignals`].
+    pub signal_states: Vec<u8>,
+    /// Vehicles that reached a dead end and were replaced.
+    pub despawned: u64,
+    /// Hour of the simulated day, in `[0, 24)`.
+    pub hour: f64,
+    /// Fraction of the peak demand wanted at `hour`.
+    pub demand_factor: f64,
+    /// Vehicles the demand asks for now.
+    pub target_vehicles: u32,
+    /// Where the demand curve comes from, as the core reports it: `estimate`
+    /// for the built-in generic curve.
+    pub profile_source: String,
+}
+
 type Scenery = (Vec<DrawnSurface>, f64, Vec<ObstacleView>);
 
 pub struct Driver {
@@ -151,6 +201,17 @@ struct World {
     collisions: u64,
     /// Set when a recording drives the world instead of the player.
     replay: Option<ReplayProgress>,
+    /// Set once traffic is enabled: how many signals it has and the last read.
+    traffic: Option<TrafficRead>,
+}
+
+struct TrafficRead {
+    signals: usize,
+    /// The world tick of `frame`.
+    tick: u64,
+    frame: Option<TrafficFrame>,
+    /// `collisions_total` of the traffic already added to the player's count.
+    hits_seen: u64,
 }
 
 impl Driver {
@@ -308,6 +369,14 @@ impl Driver {
             .as_object_mut()
             .and_then(|object| object.remove("spawn"))
             .ok_or("a world needs a `spawn` member")?;
+        // Traffic is not part of a recording, so a world that will have traffic
+        // is created with `"recording": false`.
+        let recording = arguments
+            .as_object_mut()
+            .and_then(|object| object.remove("recording"))
+            .map_or(Ok(true), |value| {
+                value.as_bool().ok_or("`recording` must be true or false")
+            })?;
         let Request::CreateWorld(mut create) = parse("create_world", arguments)? else {
             return Err(unexpected());
         };
@@ -315,7 +384,7 @@ impl Driver {
             .map_err(|error| error.to_string())?;
 
         // Every drive is recorded, so that it can be saved at any moment.
-        create.record = matches!(create.map, None | Some(MapSource::Package(_)));
+        create.record = recording && matches!(create.map, None | Some(MapSource::Package(_)));
 
         self.stop()?;
         let Response::CreateWorld(created) = self.execute(Request::CreateWorld(create))? else {
@@ -349,6 +418,7 @@ impl Driver {
                     current: snapshot,
                     collisions: 0,
                     replay,
+                    traffic: None,
                 });
                 Ok(stage(&spec, &obstacles, road, ground_height))
             }
@@ -367,6 +437,173 @@ impl Driver {
         let drawn = draw(&world);
         self.world = Some(world);
         outcome.map(|()| drawn)
+    }
+
+    /// Fills the lanes of the map with `vehicles` AI vehicles, and puts the
+    /// synthetic signals on its junctions when `signals` is set. Everything is
+    /// decided by the core, which refuses recorded and replayed worlds.
+    pub fn enable_traffic(
+        &mut self,
+        seed: u64,
+        vehicles: u32,
+        signals: bool,
+    ) -> Result<TrafficSetup, String> {
+        let session_id = self
+            .world
+            .as_ref()
+            .ok_or_else(not_started)?
+            .session_id
+            .clone();
+        let request = Request::EnableTraffic(EnableTraffic {
+            session_id: session_id.clone(),
+            seed,
+            vehicles,
+            near_radius: None,
+            far_radius: None,
+            wreck_seconds: None,
+            start_hour: None,
+            time_scale: None,
+            profile: None,
+            profile_path: None,
+        });
+        let Response::EnableTraffic(enabled) = self.execute(request)? else {
+            return Err(unexpected());
+        };
+        let mut setup = TrafficSetup {
+            vehicles: enabled.vehicles,
+            max_vehicles: u32::try_from(Limits::default().max_traffic_vehicles).unwrap_or(u32::MAX),
+            signals: DrawnSignals {
+                junctions: Vec::new(),
+                positions: Vec::new(),
+                yaws: Vec::new(),
+            },
+            plan_source: "none".into(),
+        };
+        if signals {
+            let request = Request::EnableSignals(EnableSignals {
+                session_id: session_id.clone(),
+                mode: SignalMode::Synthetic,
+                seed,
+                green_seconds: None,
+                amber_seconds: None,
+                all_red_seconds: None,
+                junctions: None,
+            });
+            let Response::EnableSignals(_) = self.execute(request)? else {
+                return Err(unexpected());
+            };
+            let heads = self.read_traffic(&session_id)?.signals;
+            setup.plan_source = "synthetic".into();
+            for head in &heads {
+                let line = &head.stop_line;
+                setup.signals.junctions.push(head.junction.clone());
+                setup
+                    .signals
+                    .positions
+                    .push(sim_to_godot([line.x, line.y, line.z]));
+                setup.signals.yaws.push(line.yaw);
+            }
+        }
+        let world = self.world.as_mut().ok_or_else(not_started)?;
+        world.traffic = Some(TrafficRead {
+            signals: setup.signals.positions.len(),
+            tick: 0,
+            frame: None,
+            hits_seen: 0,
+        });
+        Ok(setup)
+    }
+
+    /// The AI vehicles and the signal colours now, read once per tick.
+    pub fn traffic(&mut self) -> Result<TrafficFrame, String> {
+        let world = self.world.as_ref().ok_or_else(not_started)?;
+        let tick = world.current.tick;
+        let session_id = world.session_id.clone();
+        let Some(read) = &world.traffic else {
+            return Err("the world has no traffic; call enable_traffic first".into());
+        };
+        if let Some(frame) = read.frame.as_ref().filter(|_| read.tick == tick) {
+            return Ok(frame.clone());
+        }
+        let signals = read.signals;
+        let state = self.read_traffic(&session_id)?;
+        if state.signals.len() != signals {
+            return Err(format!(
+                "the core now reports {} signals, not {signals}",
+                state.signals.len()
+            ));
+        }
+        // Hits on traffic are not core events: count the player's here.
+        if let Some(world) = self.world.as_mut() {
+            let player = world.player.0;
+            if let Some(read) = world.traffic.as_mut() {
+                let new = state.collisions_total.saturating_sub(read.hits_seen);
+                read.hits_seen = state.collisions_total;
+                let skip = state
+                    .collisions
+                    .len()
+                    .saturating_sub(usize::try_from(new).unwrap_or(usize::MAX));
+                let mine = state
+                    .collisions
+                    .iter()
+                    .skip(skip)
+                    .filter(|hit| hit.actor_id.0 == player)
+                    .count() as u64;
+                world.collisions += mine;
+            }
+        }
+        let mut frame = TrafficFrame {
+            tick,
+            despawned: state.despawned,
+            ..TrafficFrame::default()
+        };
+        if let Some(demand) = &state.demand {
+            frame.hour = demand.hour;
+            frame.demand_factor = demand.demand_factor;
+            frame.target_vehicles = demand.target_vehicles;
+            frame.profile_source = demand.profile_source.clone();
+        }
+        for vehicle in &state.vehicles {
+            frame.ids.push(vehicle.id);
+            frame.positions.push(sim_to_godot([
+                vehicle.pose.x,
+                vehicle.pose.y,
+                vehicle.pose.z,
+            ]));
+            frame.yaws.push(vehicle.pose.yaw);
+            frame.speeds.push(vehicle.speed);
+            frame.lengths.push(vehicle.length);
+            frame.widths.push(vehicle.width);
+        }
+        frame.signal_states = state
+            .signals
+            .iter()
+            .map(|head| match head.state {
+                SignalColor::Green => 0,
+                SignalColor::Amber => 1,
+                SignalColor::Red => 2,
+            })
+            .collect();
+        if let Some(read) = self.world.as_mut().and_then(|w| w.traffic.as_mut()) {
+            read.tick = tick;
+            read.frame = Some(frame.clone());
+        }
+        Ok(frame)
+    }
+
+    fn read_traffic(&mut self, session_id: &str) -> Result<sim_api::TrafficState, String> {
+        let request = Request::GetTraffic(SessionRef {
+            session_id: session_id.to_string(),
+        });
+        match self.execute(request)? {
+            Response::GetTraffic(state) => Ok(*state),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Id of the running session, for requests of the application contract.
+    pub fn session_id(&self) -> Option<&str> {
+        self.world.as_ref().map(|world| world.session_id.as_str())
     }
 
     /// The latest authoritative snapshot.
@@ -942,5 +1179,152 @@ mod tests {
         assert!(driver.snapshot().is_err());
         assert!(driver.frame(DT, pedal(0.0)).is_err());
         std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    fn untracked(vehicle: &str) -> String {
+        let mut world: Value = serde_json::from_str(&circuit(vehicle)).unwrap();
+        world["recording"] = json!(false);
+        world.to_string()
+    }
+
+    fn traffic_driver(vehicles: u32) -> (Driver, TrafficSetup) {
+        let mut driver = drivable();
+        driver.start(&untracked("sedan")).unwrap();
+        let setup = driver.enable_traffic(3, vehicles, true).unwrap();
+        (driver, setup)
+    }
+
+    fn ask(driver: &mut Driver, operation: &str) -> Value {
+        let line = json!({"op": operation, "session_id": "s-1"}).to_string();
+        let reply: Value = serde_json::from_str(&driver.request(&line)).unwrap();
+        reply["result"].clone()
+    }
+
+    #[test]
+    fn traffic_arrives_as_the_core_reports_it_in_the_godot_frame() {
+        let (mut driver, setup) = traffic_driver(40);
+        assert_eq!(setup.vehicles, 40);
+        assert_eq!(setup.max_vehicles, 2_048);
+        assert_eq!(setup.plan_source, "synthetic");
+        for _ in 0..300 {
+            driver.frame(DT, pedal(0.0)).unwrap();
+        }
+        let frame = driver.traffic().unwrap();
+        let core = ask(&mut driver, "get_traffic");
+        let vehicles = core["vehicles"].as_array().unwrap();
+        assert_eq!(frame.tick, 300);
+        assert_eq!(frame.ids.len(), 40);
+        assert_eq!(core["tick"], 300);
+        // The time of day arrives as the core reports it, and says it is an estimate.
+        assert_eq!(frame.profile_source, "estimate");
+        assert_eq!(frame.hour, core["hour"].as_f64().unwrap());
+        assert!((frame.hour - (8.0 + 300.0 / 60.0 / 3600.0)).abs() < 1e-9);
+        assert_eq!(frame.demand_factor, core["demand_factor"].as_f64().unwrap());
+        assert_eq!(u64::from(frame.target_vehicles), core["target_vehicles"]);
+        for (i, vehicle) in vehicles.iter().enumerate() {
+            let pose = &vehicle["pose"];
+            let (x, y, z) = (
+                pose["x"].as_f64().unwrap(),
+                pose["y"].as_f64().unwrap(),
+                pose["z"].as_f64().unwrap(),
+            );
+            assert_eq!(frame.ids[i], vehicle["id"].as_u64().unwrap());
+            assert_eq!(frame.positions[i], [x, z, -y]);
+            assert_eq!(frame.yaws[i], pose["yaw"].as_f64().unwrap());
+            assert_eq!(frame.speeds[i], vehicle["speed"].as_f64().unwrap());
+            assert_eq!(frame.lengths[i], vehicle["length"].as_f64().unwrap());
+        }
+        assert!(frame.speeds.iter().any(|&speed| speed > 1.0), "{frame:?}");
+    }
+
+    #[test]
+    fn a_hit_on_traffic_counts_as_a_collision_of_the_player() {
+        let (mut driver, _) = traffic_driver(160);
+        let mut hits = 0;
+        for _ in 0..12_000 {
+            driver.frame(DT, pedal(1.0)).unwrap();
+            driver.traffic().unwrap();
+            hits = ask(&mut driver, "get_traffic")["collisions_total"]
+                .as_u64()
+                .unwrap();
+            if hits > 0 {
+                break;
+            }
+        }
+        assert!(hits > 0, "full throttle on a crowded circuit hits a car");
+        let frame = driver.frame(DT, pedal(1.0)).unwrap();
+        assert!(frame.collisions >= hits, "{} < {hits}", frame.collisions);
+    }
+
+    #[test]
+    fn signals_are_placed_at_the_stop_lines_and_show_the_core_colour() {
+        let (mut driver, setup) = traffic_driver(20);
+        let signals = ask(&mut driver, "get_signals");
+        let heads = signals["signals"].as_array().unwrap();
+        assert!(!heads.is_empty(), "the circuit has a junction");
+        assert_eq!(setup.signals.positions.len(), heads.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for tick in 0..2_000 {
+            driver.frame(DT, pedal(0.0)).unwrap();
+            if tick % 100 != 99 {
+                continue;
+            }
+            let frame = driver.traffic().unwrap();
+            let heads = ask(&mut driver, "get_signals")["signals"].clone();
+            for (head, &state) in heads.as_array().unwrap().iter().zip(&frame.signal_states) {
+                let name = ["green", "amber", "red"][usize::from(state)];
+                assert_eq!(head["state"], name);
+                seen.insert(state);
+            }
+        }
+        assert!(seen.len() >= 2, "colours change over 33 s: {seen:?}");
+        for (i, head) in heads.iter().enumerate() {
+            let line = &head["stop_line"];
+            let (x, y, z) = (
+                line["x"].as_f64().unwrap(),
+                line["y"].as_f64().unwrap(),
+                line["z"].as_f64().unwrap(),
+            );
+            assert_eq!(setup.signals.positions[i], [x, z, -y]);
+            assert_eq!(setup.signals.yaws[i], line["yaw"].as_f64().unwrap());
+            assert_eq!(
+                setup.signals.junctions[i],
+                head["junction"].as_str().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn a_recorded_world_gets_the_core_error_and_keeps_running() {
+        let mut driver = drivable();
+        driver.start(&circuit("sedan")).unwrap();
+        let error = driver.enable_traffic(1, 10, true).unwrap_err();
+        assert!(error.contains("recorded"), "{error}");
+        assert!(driver.traffic().is_err());
+        assert_eq!(driver.frame(DT, pedal(0.0)).unwrap().tick, 1);
+    }
+
+    #[test]
+    fn traffic_is_bounded_by_the_core_and_new_worlds_have_none() {
+        let (mut driver, _) = traffic_driver(10);
+        let error = driver.enable_traffic(1, 2_049, true).unwrap_err();
+        assert!(error.contains("2048"), "{error}");
+        driver.enable_traffic(1, 12, false).unwrap();
+        assert_eq!(driver.traffic().unwrap().ids.len(), 12);
+        assert!(driver.traffic().unwrap().signal_states.is_empty());
+        driver.start(&untracked("sedan")).unwrap();
+        assert!(driver.traffic().is_err(), "a new world has no traffic");
+    }
+
+    #[test]
+    fn the_same_seed_draws_the_same_traffic() {
+        let run = || {
+            let (mut driver, _) = traffic_driver(60);
+            for _ in 0..600 {
+                driver.frame(DT, pedal(0.0)).unwrap();
+            }
+            driver.traffic().unwrap()
+        };
+        assert_eq!(run(), run());
     }
 }

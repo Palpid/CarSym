@@ -3,3 +3,5 @@
 /dist/
 /apps/godot-project/.godot/
 /apps/godot-project/bin/
+# Raw OSM extracts (ODbL data, not committed; see docs/OSM_IMPORT.md)
+/data/raw/

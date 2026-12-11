@@ -3,7 +3,7 @@
 use godot::prelude::*;
 use sim_api::FileAccess;
 
-use crate::driver::{Catalog, Controls, Driver, Frame, Stage};
+use crate::driver::{Catalog, Controls, Driver, Frame, Stage, TrafficFrame, TrafficSetup};
 
 struct SimulationExtension;
 
@@ -114,6 +114,39 @@ impl SimBridge {
     fn install_map(&mut self, path: GString) -> VarDictionary {
         let installed = self.driver.install_map(&path.to_string());
         reply(installed.map(|id| vdict! { "id" => &GString::from(&id) }))
+    }
+
+    /// Puts `vehicles` AI vehicles on the map of the running world, with the
+    /// synthetic signals when `signals` is set. The core says no for recorded
+    /// and replayed worlds, and the answer is its message.
+    #[func]
+    fn enable_traffic(&mut self, seed: i64, vehicles: i64, signals: bool) -> VarDictionary {
+        let seed = u64::try_from(seed).unwrap_or(0);
+        let vehicles = u32::try_from(vehicles).unwrap_or(u32::MAX);
+        reply(
+            self.driver
+                .enable_traffic(seed, vehicles, signals)
+                .map(traffic_setup),
+        )
+    }
+
+    /// The session of the running world, or an empty string; for `request`.
+    #[func]
+    fn session_id(&self) -> GString {
+        GString::from(self.driver.session_id().unwrap_or_default())
+    }
+
+    /// The most traffic vehicles the core accepts.
+    #[func]
+    fn max_traffic_vehicles(&self) -> i64 {
+        i64::from(sim_api::Limits::default().max_traffic_vehicles as u32)
+    }
+
+    /// The AI vehicles and the signal colours of the last tick, as typed arrays
+    /// in one call.
+    #[func]
+    fn traffic(&mut self) -> VarDictionary {
+        reply(self.driver.traffic().map(traffic_frame))
     }
 
     /// Ends the running world.
@@ -240,4 +273,42 @@ fn frame(frame: Frame) -> VarDictionary {
         dictionary.set("replay", &progress);
     }
     dictionary
+}
+
+fn traffic_setup(setup: TrafficSetup) -> VarDictionary {
+    let junctions: PackedStringArray = setup.signals.junctions.iter().map(GString::from).collect();
+    let positions: PackedVector3Array =
+        setup.signals.positions.iter().map(|&v| vector(v)).collect();
+    let yaws: PackedFloat32Array = setup.signals.yaws.iter().map(|&v| v as f32).collect();
+    vdict! {
+        "vehicles" => i64::from(setup.vehicles),
+        "max_vehicles" => i64::from(setup.max_vehicles),
+        "plan_source" => &GString::from(&setup.plan_source),
+        "signal_junctions" => &junctions,
+        "signal_positions" => &positions,
+        "signal_yaws" => &yaws,
+    }
+}
+
+fn traffic_frame(frame: TrafficFrame) -> VarDictionary {
+    let ids: PackedInt64Array = frame.ids.iter().map(|&id| id as i64).collect();
+    let positions: PackedVector3Array = frame.positions.iter().map(|&v| vector(v)).collect();
+    let floats =
+        |values: &[f64]| -> PackedFloat32Array { values.iter().map(|&v| v as f32).collect() };
+    let states = PackedByteArray::from(frame.signal_states.as_slice());
+    vdict! {
+        "tick" => frame.tick as i64,
+        "ids" => &ids,
+        "positions" => &positions,
+        "yaws" => &floats(&frame.yaws),
+        "speeds" => &floats(&frame.speeds),
+        "lengths" => &floats(&frame.lengths),
+        "widths" => &floats(&frame.widths),
+        "signal_states" => &states,
+        "despawned" => frame.despawned as i64,
+        "hour" => frame.hour,
+        "demand_factor" => frame.demand_factor,
+        "target_vehicles" => i64::from(frame.target_vehicles),
+        "profile_source" => &GString::from(&frame.profile_source),
+    }
 }

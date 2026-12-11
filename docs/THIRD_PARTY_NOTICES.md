@@ -21,6 +21,10 @@ Dependencias directas de ejecución del producto actual (`sim-core`, `sim-map`, 
 
 `carsym-circuit`, el mapa incluido (`assets/maps/carsym-circuit/`), es obra propia y no deriva de CARLA ni de terceros. El propietario aún no ha elegido licencia para el código ni el contenido propios.
 
+## Datos de OpenStreetMap (mapa del Eixample)
+
+El importador `osm2xodr` (`apps/osm2xodr`, herramienta offline, no incluida en el juego) convierte extractos de OpenStreetMap. Un mapa generado con él es una base de datos derivada bajo **ODbL 1.0** ("© OpenStreetMap contributors", <https://opendatacommons.org/licenses/odbl/1-0/>); el share-alike afecta solo a ese mapa, no al código. Vive aparte en `assets/maps/eixample/` con su `ATTRIBUTION.md` y **no se incluye en el binario ni en el paquete de distribución**. Desde H2-10 el repositorio contiene un mapa derivado: `assets/maps/eixample/eixample.carsymmap` (ODbL 1.0, "© OpenStreetMap contributors", instantánea de Cataluña de Geofabrik del 2026-12-10 recortada a unas 4x4 manzanas del Eixample, solo carreteras; cambios y fuente en su `ATTRIBUTION.md`). El share-alike afecta a ese fichero y a las bases de datos derivadas de él, no al código MIT; si la distribución lo incluyera en el futuro, debe llevar el texto de la ODbL y esta atribución. El importador no añade dependencias nuevas (`roxmltree`, `serde_json`, `sim-assets`, `sim-map`, `thiserror`) y no entra en el inventario de distribución. Los fixtures de prueba son obra propia (MIT). Ver `docs/OSM_IMPORT.md` y `docs/DATA_LICENSES.md`.
+
 ## Interfaz gráfica
 
 - `godot` (gdext) es MPL-2.0, copyleft a nivel de fichero. Se usa sin modificar desde crates.io. La distribución incluye el texto de la MPL-2.0 e indica dónde obtener el código fuente de las versiones usadas; si se modifica algún fichero de gdext, esos ficheros deben publicarse bajo MPL-2.0.
@@ -77,6 +81,6 @@ Estado el 2026-12-08 (versión 0.1.0): 125 crates de terceros, 8 de ellas bajo M
 - `ring` combina `Apache-2.0 AND ISC` y su fichero de licencia cita además código derivado de BoringSSL/OpenSSL; no se ha revisado a fondo.
 - Es una comprobación automática de identificadores SPDX, no una revisión legal.
 
-## Pendiente de decisión del propietario
+## Licencia del proyecto
 
-La licencia del código y del contenido propios. Hasta entonces el paquete declara `LicenseRef-CarSym-Unreleased` y que no se concede licencia para redistribuirlo, como ya hacía el mapa incluido.
+El código y el contenido propios se publican bajo la licencia MIT (`MIT`, véase `LICENSE`), como ya declaraba el mapa incluido.

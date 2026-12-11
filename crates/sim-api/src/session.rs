@@ -11,8 +11,12 @@ use sim_core::{
     Timestep, WorldConfig, WorldSnapshot,
 };
 use sim_map::LaneGraph;
-use sim_physics::{BoxObstacle, Scene, Simulation, VehicleSpec};
+use sim_physics::{BoxObstacle, Prop, PropDrive, Scene, Simulation, VehicleSpec};
 use sim_replay::{Player, Recorder, Recording, RecordingLimits, Setup};
+use sim_traffic::{
+    BODY_MASS_KG, BodyContact, BodyDrive, BodyState, DemandConfig, ExternalActor, LodConfig,
+    SignalConfig, Traffic, TrafficBody, TrafficConfig,
+};
 
 use crate::map::{self, LoadedMap};
 use crate::{
@@ -53,6 +57,9 @@ pub(crate) struct Session {
     recorder: Option<Recorder>,
     /// Drives the world if it is a replay.
     player: Option<Player>,
+    /// The AI vehicles, once enabled. They are lane agents; only those near a
+    /// managed vehicle (an actor of the physics world) get a body there, as a prop.
+    traffic: Option<Traffic>,
     /// Every fixed box of the world, in the order of collision indices.
     boxes: Vec<ObstacleView>,
     /// The road surface of `map`, the same that physics collides with.
@@ -186,6 +193,7 @@ impl Session {
             spec,
             recorder: None,
             player: None,
+            traffic: None,
             boxes,
             surface,
             timestep,
@@ -206,6 +214,177 @@ impl Session {
                 .with_hint("create_world with record set to true")
         })?;
         Ok(recorder.finish(&self.snapshot())?)
+    }
+
+    /// Puts `vehicles` AI vehicles on the lanes of the map, replacing any
+    /// traffic the world had.
+    pub fn enable_traffic(
+        &mut self,
+        seed: u64,
+        vehicles: u32,
+        radii: (Option<f64>, Option<f64>, Option<f64>),
+        demand: DemandConfig,
+        limits: &Limits,
+    ) -> Result<(), ApiError> {
+        self.refuse_replay()?;
+        if self.recorder.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "traffic is not part of a recording, and the world is recorded",
+            )
+            .with_hint("create the world without record to use traffic"));
+        }
+        let graph = self.map.as_ref().ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::UnknownLane,
+                "the world has no map to put traffic on",
+            )
+            .with_hint("create the world with a map")
+        })?;
+        let wanted = vehicles as usize;
+        if wanted == 0 {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "vehicles must be at least 1",
+            ));
+        }
+        if wanted > limits.max_traffic_vehicles {
+            return Err(ApiError::limit(
+                "traffic vehicles",
+                limits.max_traffic_vehicles,
+            ));
+        }
+        let config = TrafficConfig {
+            seed,
+            vehicles: wanted,
+            timestep_seconds: self.timestep.seconds(),
+        };
+        let defaults = LodConfig::default();
+        let lod = LodConfig {
+            near: radii.0.unwrap_or(defaults.near),
+            far: radii.1.unwrap_or(defaults.far),
+            wreck_seconds: radii.2.unwrap_or(defaults.wreck_seconds),
+            max_bodies: limits.max_traffic_bodies,
+            max_history: limits.max_traffic_collisions,
+            ..defaults
+        };
+        let mut traffic = Traffic::with_demand(graph, config, demand)?;
+        traffic.enable_lod(lod)?;
+        self.traffic = Some(traffic);
+        // The bodies of earlier traffic are removed by the next step.
+        Ok(())
+    }
+
+    /// Puts signals on the junctions of the traffic, or takes them away with
+    /// `config` `None`. They live in the traffic, so that comes first.
+    pub fn enable_signals(&mut self, config: Option<&SignalConfig>) -> Result<(), ApiError> {
+        self.refuse_replay()?;
+        if self.recorder.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "signals are not part of a recording, and the world is recorded",
+            )
+            .with_hint("create the world without record to use signals"));
+        }
+        let traffic = self.traffic.as_mut().ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidArgument, "the world has no traffic")
+                .with_hint("enable_traffic first: signals act on its vehicles")
+        })?;
+        match config {
+            Some(config) => traffic.enable_signals(config)?,
+            None => traffic.disable_signals(),
+        }
+        Ok(())
+    }
+
+    pub fn traffic(&self) -> Result<&Traffic, ApiError> {
+        self.traffic.as_ref().ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidArgument, "the world has no traffic")
+                .with_hint("enable_traffic adds it")
+        })
+    }
+
+    /// The actors of the physics world, as the traffic sees them: managed
+    /// vehicles, whoever drives them.
+    fn managed_actors(&self) -> Vec<ExternalActor> {
+        let [half_length, half_width, _] = self.spec.chassis_half_extents;
+        self.simulation
+            .snapshot()
+            .entities
+            .iter()
+            .map(|entity| ExternalActor {
+                x: entity.pose.x,
+                y: entity.pose.y,
+                yaw: entity.pose.yaw,
+                speed: entity.velocity.linear[0].hypot(entity.velocity.linear[1]),
+                length: 2.0 * half_length,
+                width: 2.0 * half_width,
+            })
+            .collect()
+    }
+
+    /// Before a physics step: gives the traffic near managed vehicles its
+    /// bodies, each moving to where its agent will be at the end of the step.
+    fn place_traffic_bodies(&mut self) {
+        if self.traffic.as_ref().is_none_or(|t| t.lod().is_none()) {
+            return;
+        }
+        let managed = self.managed_actors();
+        let Some(traffic) = &mut self.traffic else {
+            return;
+        };
+        let props: Vec<Prop> = traffic.body_targets(&managed).iter().map(prop_of).collect();
+        // The counts, sizes and poses are valid by construction: the cap of the
+        // limits is held to the physics maximum when traffic is enabled.
+        let placed = self.simulation.set_props(&props);
+        debug_assert!(placed.is_ok(), "{placed:?}");
+    }
+
+    /// After a physics step: hands the traffic the contacts of managed vehicles
+    /// with its bodies and where the free ones now are.
+    fn take_traffic_contacts(&mut self) {
+        let Some(traffic) = &mut self.traffic else {
+            return;
+        };
+        if traffic.lod().is_none() {
+            return;
+        }
+        let contacts: Vec<BodyContact> = self
+            .simulation
+            .prop_contacts()
+            .iter()
+            .map(|c| BodyContact {
+                body_id: c.prop_id,
+                actor_id: c.actor_id.0,
+                impulse: c.impulse,
+            })
+            .collect();
+        let states: Vec<BodyState> = self
+            .simulation
+            .prop_states()
+            .iter()
+            .map(|s| BodyState {
+                id: s.id,
+                x: s.position[0],
+                y: s.position[1],
+                z: s.position[2],
+                yaw: s.yaw,
+                vx: s.velocity[0],
+                vy: s.velocity[1],
+            })
+            .collect();
+        traffic.apply_bodies(&contacts, &states);
+    }
+
+    /// Moves the AI vehicles one step, seeing the actors as they now are.
+    fn step_traffic(&mut self) {
+        if self.traffic.is_none() {
+            return;
+        }
+        let actors = self.managed_actors();
+        if let Some(traffic) = &mut self.traffic {
+            traffic.step(&actors);
+        }
     }
 
     /// Hands a new world over to a recording.
@@ -418,11 +597,17 @@ impl Session {
             }
             let events = match &mut self.player {
                 Some(player) => player.step(&mut self.simulation),
-                None => self.simulation.step(),
+                None => {
+                    self.place_traffic_bodies();
+                    let events = self.simulation.step();
+                    self.take_traffic_contacts();
+                    events
+                }
             };
             if let Some(recorder) = &mut self.recorder {
                 recorder.stepped(&self.simulation.snapshot());
             }
+            self.step_traffic();
             let skipped = log.skip.saturating_sub(log.total).min(events.len());
             log.total += events.len();
             let room = limits.max_events_per_response - log.events.len();
@@ -445,5 +630,22 @@ impl Session {
             *queued = queued.split_off(&now);
         }
         Advance { completed, stopped }
+    }
+}
+
+/// The prop that stands for the body of a traffic vehicle: a box on the road.
+fn prop_of(body: &TrafficBody) -> Prop {
+    let drive = match body.drive {
+        BodyDrive::Follow { x, y, z, yaw } => PropDrive::Kinematic {
+            position: [x, y, z],
+            yaw,
+        },
+        BodyDrive::Wreck => PropDrive::Free,
+    };
+    Prop {
+        id: body.id,
+        half_extents: body.half_extents,
+        mass_kg: BODY_MASS_KG,
+        drive,
     }
 }

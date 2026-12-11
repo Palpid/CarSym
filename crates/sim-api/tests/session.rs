@@ -43,6 +43,10 @@ fn capabilities_list_exactly_the_implemented_operations() {
         "replay_recording",
         "open_replay",
         "run_scenario",
+        "enable_traffic",
+        "get_traffic",
+        "enable_signals",
+        "get_signals",
     ];
     assert_eq!(listed, expected);
     assert_eq!(OPERATIONS.len(), expected.len());

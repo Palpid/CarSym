@@ -117,6 +117,176 @@ fn an_agent_can_create_drive_and_observe_a_world() {
 }
 
 #[test]
+fn an_agent_can_add_traffic_to_a_world_and_read_it() {
+    let mut mcp = Mcp::connected();
+    let tools = mcp.tools();
+    let tool = |mcp: &mut Mcp, name: &str, arguments: Value| {
+        let result = mcp.tool(name, arguments);
+        assert_matches_output_schema(&tools, name, &result);
+        result
+    };
+    let world = tool(
+        &mut mcp,
+        "create_world",
+        json!({"seed": 1, "map": {"package": "carsym-circuit"}}),
+    );
+    let session = world["session_id"].clone();
+    tool(
+        &mut mcp,
+        "enable_traffic",
+        json!({"session_id": session, "seed": 4, "vehicles": 15}),
+    );
+    tool(
+        &mut mcp,
+        "advance_simulation",
+        json!({"session_id": session, "ticks": 300}),
+    );
+    let state = tool(&mut mcp, "get_traffic", json!({"session_id": session}));
+    assert_eq!(state["tick"], 300);
+    assert_eq!(state["vehicles"].as_array().unwrap().len(), 15);
+    assert!(mcp.close());
+}
+
+#[test]
+fn an_agent_can_set_the_hour_and_read_the_demand_with_its_source() {
+    let mut mcp = Mcp::connected();
+    let tools = mcp.tools();
+    let tool = |mcp: &mut Mcp, name: &str, arguments: Value| {
+        let result = mcp.tool(name, arguments);
+        assert_matches_output_schema(&tools, name, &result);
+        result
+    };
+    let world = tool(
+        &mut mcp,
+        "create_world",
+        json!({"seed": 1, "map": {"package": "carsym-circuit"}}),
+    );
+    let session = world["session_id"].clone();
+    let enabled = tool(
+        &mut mcp,
+        "enable_traffic",
+        json!({"session_id": session, "seed": 4, "vehicles": 20, "start_hour": 18.0,
+               "time_scale": 60.0}),
+    );
+    assert_eq!(enabled["profile_source"], "estimate");
+    tool(
+        &mut mcp,
+        "advance_simulation",
+        json!({"session_id": session, "ticks": 3600}),
+    );
+    let state = tool(&mut mcp, "get_traffic", json!({"session_id": session}));
+    // A simulated minute at 60x is an hour: 19:00.
+    assert!((state["hour"].as_f64().unwrap() - 19.0).abs() < 1e-6);
+    assert_eq!(state["profile_source"], "estimate");
+    assert_eq!(state["segment_weights_source"], "estimate");
+    assert!(state["demand_factor"].as_f64().unwrap() < 1.0);
+    assert!(state["target_vehicles"].as_u64().unwrap() <= 20);
+    assert!(mcp.close());
+}
+
+/// One straight road of 600 m along +X with a driving lane on each side.
+fn straight_road() -> String {
+    "<?xml version=\"1.0\"?><OpenDRIVE><header revMajor=\"1\" revMinor=\"6\" name=\"t\"/>\
+     <road id=\"1\" length=\"600\" junction=\"-1\"><planView>\
+     <geometry s=\"0\" x=\"0\" y=\"0\" hdg=\"0\" length=\"600\"><line/></geometry>\
+     </planView><lanes><laneSection s=\"0\">\
+     <left><lane id=\"1\" type=\"driving\"><width sOffset=\"0\" a=\"3.5\" b=\"0\" c=\"0\" d=\"0\"/></lane></left>\
+     <center><lane id=\"0\" type=\"none\"/></center>\
+     <right><lane id=\"-1\" type=\"driving\"><width sOffset=\"0\" a=\"3.5\" b=\"0\" c=\"0\" d=\"0\"/></lane></right>\
+     </laneSection></lanes></road></OpenDRIVE>"
+        .to_string()
+}
+
+/// The same ram as the CLI and the API tests: the contact reaches an agent.
+#[test]
+fn an_agent_sees_the_player_hit_traffic_in_get_traffic() {
+    let mut mcp = Mcp::connected();
+    let tools = mcp.tools();
+    let tool = |mcp: &mut Mcp, name: &str, arguments: Value| {
+        let result = mcp.tool(name, arguments);
+        assert_matches_output_schema(&tools, name, &result);
+        result
+    };
+    let world = tool(
+        &mut mcp,
+        "create_world",
+        json!({"seed": 1, "map": {"xodr": straight_road()}}),
+    );
+    let session = world["session_id"].clone();
+    let actor = tool(
+        &mut mcp,
+        "spawn_actor",
+        json!({"session_id": session, "at": {"pose": {"x": -30.0, "y": -1.75, "yaw": 0.0}}}),
+    )["actor_id"]
+        .clone();
+    tool(
+        &mut mcp,
+        "enable_traffic",
+        json!({"session_id": session, "seed": 1, "vehicles": 1, "wreck_seconds": 10.0}),
+    );
+    tool(
+        &mut mcp,
+        "control_vehicle",
+        json!({"session_id": session, "actor_id": actor, "throttle": 1.0}),
+    );
+    tool(
+        &mut mcp,
+        "advance_simulation",
+        json!({"session_id": session, "ticks": 600}),
+    );
+    let state = tool(&mut mcp, "get_traffic", json!({"session_id": session}));
+    assert_eq!(state["collisions_total"], 1);
+    assert_eq!(state["collisions"][0]["actor_id"], actor);
+    assert_eq!(state["collisions"][0]["traffic_id"], 1);
+    assert_eq!(state["vehicles"][0]["status"], "wrecked");
+    assert!(mcp.close());
+}
+
+#[test]
+fn an_agent_can_add_signals_to_traffic_and_read_them() {
+    let mut mcp = Mcp::connected();
+    let tools = mcp.tools();
+    let tool = |mcp: &mut Mcp, name: &str, arguments: Value| {
+        let result = mcp.tool(name, arguments);
+        assert_matches_output_schema(&tools, name, &result);
+        result
+    };
+    let world = tool(
+        &mut mcp,
+        "create_world",
+        json!({"seed": 1, "map": {"package": "carsym-circuit"}}),
+    );
+    let session = world["session_id"].clone();
+    tool(
+        &mut mcp,
+        "enable_traffic",
+        json!({"session_id": session, "seed": 4, "vehicles": 15}),
+    );
+    let enabled = tool(
+        &mut mcp,
+        "enable_signals",
+        json!({"session_id": session, "mode": "synthetic", "seed": 6}),
+    );
+    assert_eq!(enabled["timings"]["plan_source"], "synthetic");
+    tool(
+        &mut mcp,
+        "advance_simulation",
+        json!({"session_id": session, "ticks": 300}),
+    );
+    let state = tool(&mut mcp, "get_signals", json!({"session_id": session}));
+    assert_eq!(state["tick"], 300);
+    assert!(!state["signals"].as_array().unwrap().is_empty());
+    assert_eq!(
+        mcp.call(
+            "enable_signals",
+            json!({"session_id": session, "mode": "synthetic", "amber_seconds": 0.1})
+        ),
+        Err("invalid_argument".into())
+    );
+    assert!(mcp.close());
+}
+
+#[test]
 fn invalid_calls_are_answered_and_the_server_stays_up() {
     let mut mcp = Mcp::connected();
     let unknown_session = mcp.call("list_actors", json!({"session_id": "s-99"}));

@@ -32,7 +32,7 @@ PERMISSIVE = ["Apache-2.0", "MIT", "Zlib", "Unlicense", "Unicode-3.0"]
 NETWORK_PACKAGES = {"sim-net", "p2p-demo", "iroh", "iroh-relay", "noq", "noq-proto", "rustls"}
 # File-level copyleft, accepted for the crates of godot-rust only.
 WEAK_COPYLEFT = "MPL-2.0"
-PROJECT_LICENCE = "LicenseRef-CarSym-Unreleased"
+PROJECT_LICENCE = "MIT"
 LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)", re.I)
 
 
@@ -214,7 +214,7 @@ def main():
         "# Avisos de terceros",
         "",
         f"CarSym {arguments.version}. Generado por `ci/package-linux.sh`.",
-        "El código y el contenido propios no tienen licencia elegida "
+        "El código y el contenido propios se publican bajo la licencia MIT "
         f"(`{PROJECT_LICENCE}`).",
         "",
         "## Godot Engine",

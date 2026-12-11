@@ -5,6 +5,7 @@ use sim_core::SimError;
 use sim_map::MapError;
 use sim_physics::PhysicsError;
 use sim_replay::ReplayError;
+use sim_traffic::TrafficError;
 
 /// Machine-readable reason for a refusal. The serialized names are part of the
 /// contract and do not change within an API version.
@@ -133,7 +134,12 @@ impl From<PhysicsError> for ApiError {
             .with_hint("use a shorter timestep_seconds; the default is 1/60"),
             PhysicsError::InvalidSpec { .. }
             | PhysicsError::InvalidObstacle { .. }
-            | PhysicsError::InvalidSurface { .. } => api,
+            | PhysicsError::InvalidSurface { .. }
+            | PhysicsError::InvalidProp { .. } => api,
+            PhysicsError::TooManyProps { .. } => Self {
+                code: ErrorCode::LimitExceeded,
+                ..api
+            },
         }
     }
 }
@@ -184,5 +190,25 @@ impl From<AssetError> for ApiError {
             ErrorCode::UnknownMap => api.with_hint("list_maps lists the maps"),
             _ => api,
         }
+    }
+}
+
+impl From<TrafficError> for ApiError {
+    fn from(error: TrafficError) -> Self {
+        let code = match &error {
+            TrafficError::Map(map) => return map.clone().into(),
+            TrafficError::TooMany { .. } => ErrorCode::LimitExceeded,
+            TrafficError::UnknownLane(_) => ErrorCode::UnknownLane,
+            TrafficError::InvalidTimestep
+            | TrafficError::NoRoads
+            | TrafficError::NoRoom { .. }
+            | TrafficError::InvalidParameter(_)
+            | TrafficError::InvalidPosition
+            | TrafficError::Overlap
+            | TrafficError::UnknownJunction(_)
+            | TrafficError::NoJunctions
+            | TrafficError::InvalidDemand(_) => ErrorCode::InvalidArgument,
+        };
+        Self::new(code, error.to_string())
     }
 }

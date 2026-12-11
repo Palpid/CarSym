@@ -52,9 +52,12 @@ func _run() -> bool:
 	_check_cameras(main)
 	_check_devices(main)
 	_check_failure_can_be_reset(main)
+	await _check_traffic(main)
 	_check_back_to_menu(main)
 	_check_installing(main)
 	await _check_recording(main)
+	await _check_traffic_refused_in_replay(main)
+	await _check_traffic_on_the_grid(main)
 
 	var physics := main.find_children("*", "CollisionObject3D", true, false)
 	check(physics.is_empty(), "no Godot physics on simulated actors: %s" % [physics])
@@ -332,6 +335,180 @@ func _check_recording(main: Node3D) -> void:
 	# While driving the car is drawn between the last two ticks, so up to one
 	# tick of travel behind where the finished replay shows it.
 	check(main.car().position.distance_to(end) < 0.3, "drawn there: %s" % main.car().position)
+
+## Traffic and signals on the circuit: what is drawn is what the core reports.
+func _check_traffic(main: Node3D) -> void:
+	main.reset()
+	check(not main.traffic_on() and main.traffic_view() == null, "no traffic at first")
+	check(main.hud_text().contains("Tráfico: desactivado"), "HUD: " + main.hud_text())
+	main.drive(DT, 1.0, 0.0, 0.0)
+	await _tap(main, KEY_T)
+	check(main.traffic_on(), "T switches traffic on")
+	var view = main.traffic_view()
+	check(view != null and view.vehicle_count() >= 37, "the default 40 vehicles")
+	check(view.signal_count() >= 3, "signals at the T junction: %d" % view.signal_count())
+	check(view.plan_source() == "synthetic", "the plans say they are synthetic")
+	for i in 300:
+		main.drive(DT, 0.0, 0.0, 0.0)
+	_compare_with_core(main, 40)
+	var hud: String = main.hud_text()
+	check(hud.contains("Tráfico: %d coches" % view.vehicle_count()), "HUD count: " + hud)
+	check(hud.contains("modo synthetic"), "HUD signal mode: " + hud)
+	check(hud.contains("SINTÉTICOS"), "HUD says the plans are synthetic: " + hud)
+	check(hud.contains("Hora 08:"), "HUD shows the time of day: " + hud)
+	check(hud.contains("demanda 100 %"), "HUD shows the demand factor: " + hud)
+	check(hud.contains("perfil: estimate"), "HUD says the profile is an estimate: " + hud)
+
+	await _tap(main, KEY_BRACKETRIGHT)
+	check(main.traffic_count() == 50 and main.traffic_view().vehicle_count() >= 47, "] adds ten")
+	for i in 120:
+		main.drive(DT, 0.0, 0.0, 0.0)
+	_compare_with_core(main, 50)
+	await _tap(main, KEY_BRACKETLEFT)
+	await _tap(main, KEY_BRACKETLEFT)
+	check(main.traffic_view().vehicle_count() >= 27, "[ removes ten: %d" % main.traffic_view().vehicle_count())
+	# More than the circuit holds: the core says no, the old traffic stays.
+	main.change_traffic(100000)
+	check(main.traffic_count() == 30 and main.traffic_view().vehicle_count() >= 27, "refused: kept")
+	print("REFUSAL SHOWN: ", main.hud_text().split("\n")[-1])
+	check(main.hud_text().split("\n")[-1].length() > 20, "the core's reason shows")
+	main.change_traffic(-100000)
+	check(main.traffic_count() == 1, "never below one vehicle: %d" % main.traffic_count())
+	main.change_traffic(29)
+
+	# R starts the same world again, with its traffic.
+	await _tap(main, KEY_R)
+	check(main.traffic_on() and main.traffic_view().vehicle_count() >= 27, "R keeps the traffic")
+	# Recording is not possible while there is traffic, and says so.
+	await _tap(main, KEY_G)
+	check(main.hud_text().contains("No se pudo guardar"), "G with traffic: " + main.hud_text())
+
+	await _tap(main, KEY_T)
+	check(not main.traffic_on() and main.traffic_view() == null, "T switches traffic off")
+	var gone: Dictionary = JSON.parse_string(main.bridge.request(JSON.stringify(
+		{"op": "get_traffic", "session_id": main.bridge.session_id()}
+	)))
+	check(not gone.ok, "the new world has no traffic")
+	var saved: Dictionary = JSON.parse_string(main.bridge.request(JSON.stringify(
+		{"op": "save_recording", "session_id": main.bridge.session_id()}
+	)))
+	check(saved.ok, "recording works again without traffic: %s" % [saved])
+
+	# A new map clears traffic.
+	await _tap(main, KEY_T)
+	check(main.traffic_on(), "on again")
+	main.open_menu()
+	check(main.traffic_view() == null and not main.traffic_on(), "the menu clears the traffic")
+	main.menu.drive_button.pressed.emit()
+	check(main.traffic_view() == null and not main.traffic_on(), "a new drive starts without it")
+	await _tap(main, KEY_T)
+	await _tap(main, KEY_R)
+	await _tap(main, KEY_T)
+	check(main.traffic_view() == null, "off again")
+
+
+## The drawn vehicles and signal lamps match `get_traffic` of the core.
+func _compare_with_core(main: Node3D, count: int) -> void:
+	var view = main.traffic_view()
+	var reply: Dictionary = JSON.parse_string(main.bridge.request(JSON.stringify(
+		{"op": "get_traffic", "session_id": main.bridge.session_id()}
+	)))
+	check(reply.ok, "get_traffic: %s" % [reply])
+	var core: Dictionary = reply.result
+	# A vehicle that reaches a dead end is replaced a step later, so the core may
+	# briefly hold a few fewer than asked for; what is drawn is what it holds.
+	# On a crowded map (1000 or more on this grid) replacements find room less
+	# often, so the shortfall grows: up to a tenth is accepted and reported.
+	var slack := maxi(3, count / 10)
+	check(core.vehicles.size() <= count and core.vehicles.size() >= count - slack,
+		"the core has about %d vehicles: %d" % [count, core.vehicles.size()])
+	check(view.vehicle_count() == core.vehicles.size(), "drawn %d, core %d" % [
+		view.vehicle_count(), core.vehicles.size()
+	])
+	check(view.signal_count() == core.signals.size(), "signals drawn %d, core %d" % [
+		view.signal_count(), core.signals.size()
+	])
+	var moving := 0
+	var worst := 0.0
+	for i in mini(view.vehicle_count(), core.vehicles.size()):
+		var vehicle: Dictionary = core.vehicles[i]
+		var pose := view.vehicle_pose(i) as Transform3D
+		var want := Vector3(vehicle.pose.x, vehicle.pose.z, -vehicle.pose.y)
+		worst = maxf(worst, pose.origin.distance_to(want))
+		var nose := pose.basis.x.normalized()
+		var heading := Vector3(cos(vehicle.pose.yaw), 0.0, -sin(vehicle.pose.yaw))
+		worst = maxf(worst, nose.distance_to(heading))
+		if vehicle.speed > 0.5:
+			moving += 1
+	check(worst < 0.01, "positions and headings follow the core, worst %f" % worst)
+	check(moving > 0, "some vehicles move: %s" % [core.vehicles.slice(0, 3).map(func(v): return v.speed)])
+	var wanted := {"green": 0, "amber": 1, "red": 2}
+	var states: PackedByteArray = view.signal_states()
+	for i in core.signals.size():
+		var state: int = wanted[core.signals[i].state]
+		check(states[i] == state, "signal %d shows %d, core %s" % [i, states[i], core.signals[i].state])
+		check(view.lit_lamp(i) == state, "lamp %d lit %d, core %s" % [i, view.lit_lamp(i), core.signals[i].state])
+		check(core.signals[i].plan_source == "synthetic", "plan_source synthetic")
+
+
+## Traffic is not part of a recording: the core refuses and the HUD says why.
+func _check_traffic_refused_in_replay(main: Node3D) -> void:
+	check(main.hud_text().contains("Reproducción"), "still watching the replay")
+	await _tap(main, KEY_T)
+	check(main.traffic_view() == null and not main.traffic_on(), "no traffic in a replay")
+	var hud: String = main.hud_text()
+	check(hud.contains("replay") or hud.contains("recording") or hud.contains("reproduc"),
+		"the core's message is shown: " + hud)
+	check(main.is_inside_tree() and not main._failed, "and nothing broke")
+
+
+## Up to 1500 vehicles (the most the grid holds) and the signals of 25 junctions
+## on the 4x4 block grid, with the
+## time one frame takes in this headless run (it prints it; it asserts nothing).
+func _check_traffic_on_the_grid(main: Node3D) -> void:
+	var package := OS.get_environment("SMOKE_GRID")
+	check(not package.is_empty(), "SMOKE_GRID is set")
+	main.open_menu()
+	check(main.install_map(package), "the grid installs")
+	check(main.menu.map_id() == "synthetic-grid", "and is selected: " + main.menu.map_id())
+	main.menu.drive_button.pressed.emit()
+	check(not main.menu.visible, "drives on the grid")
+	var baseline := Time.get_ticks_usec()
+	for i in 600:
+		main.drive(DT, 0.0, 0.0, 0.0)
+	print("PERF grid, no traffic: %.3f ms per 60 Hz frame (headless)" % [
+		float(Time.get_ticks_usec() - baseline) / 600.0 / 1000.0
+	])
+	await _tap(main, KEY_T)
+	check(main.traffic_view() != null, "traffic on the grid: " + main.hud_text())
+	for count in [100, 200, 1000, 1500]:
+		main.change_traffic(count - main.traffic_count())
+		var view = main.traffic_view()
+		check(view != null and view.vehicle_count() >= count - maxi(3, count / 10), "%d vehicles" % count)
+		for i in 60:
+			main.drive(DT, 0.0, 0.0, 0.0)
+		var start := Time.get_ticks_usec()
+		var frames := 600
+		for i in frames:
+			main.drive(DT, 0.0, 0.0, 0.0)
+		var average := float(Time.get_ticks_usec() - start) / frames / 1000.0
+		print("PERF grid, %d vehicles, %d signals: %.3f ms per 60 Hz frame (headless)" % [
+			count, view.signal_count(), average
+		])
+		_compare_with_core(main, count)
+	check(main.traffic_view().signal_count() >= 20, "signals at the junctions of the grid")
+	var seen := {}
+	for i in 1500:
+		main.drive(DT, 0.0, 0.0, 0.0)
+		for state in main.traffic_view().signal_states():
+			seen[state] = true
+	check(seen.size() >= 2, "signals change colour: %s" % [seen])
+
+
+## A key press in a frame of its own: `is_action_just_pressed` counts frames.
+func _tap(main: Node3D, key: Key) -> void:
+	await process_frame
+	_press_key(main, key)
 
 
 func _press_key(main: Node3D, key: Key) -> void:

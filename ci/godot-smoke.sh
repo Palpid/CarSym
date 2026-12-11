@@ -28,6 +28,9 @@ run() {
 export CARSYM_DATA_DIR=$scratch/data
 export SMOKE_PACKAGE=$scratch/hill.carsymmap
 cargo run --quiet --locked -p simctl -- map pack tests/fixtures/packages/hill "$SMOKE_PACKAGE"
+# The 4x4 block grid, for traffic on a bigger map than the circuit.
+export SMOKE_GRID=$scratch/synthetic-grid.carsymmap
+ci/make-synthetic-grid.sh "$SMOKE_GRID" >/dev/null
 
 # A fresh checkout has no .godot/, which is where extensions are registered.
 run --import

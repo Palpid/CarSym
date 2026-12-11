@@ -400,6 +400,308 @@ pub struct RoadSurfacePage {
     pub patches: Vec<SurfacePatch>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnableTraffic {
+    pub session_id: String,
+    /// Seeds the choice of lanes, routes and driver parameters. Traffic with the
+    /// same map, seed and count drives identically.
+    pub seed: u64,
+    /// Vehicles kept on the road, from 1 to `max_traffic_vehicles`. One that
+    /// reaches a dead end is replaced at the start of another lane.
+    pub vehicles: u32,
+    /// A traffic vehicle gets a physical body when it is this near (metres, on
+    /// the ground) a managed vehicle: 5 to 200, default 40.
+    #[serde(default)]
+    pub near_radius: Option<f64>,
+    /// It loses the body when it is farther than this from every managed
+    /// vehicle: at least `near_radius` + 1, up to 400, default 60.
+    #[serde(default)]
+    pub far_radius: Option<f64>,
+    /// How long a traffic vehicle that a managed vehicle has hit stays as a
+    /// wreck before it is removed, in seconds: 1 to 120, default 10.
+    #[serde(default)]
+    pub wreck_seconds: Option<f64>,
+    /// Hour of the simulated day at the start, in `[0, 24)`. Default 8. The
+    /// number of vehicles follows a demand profile through the day: `vehicles`
+    /// is the count at the peak (factor 1).
+    #[serde(default)]
+    pub start_hour: Option<f64>,
+    /// Simulated seconds of the day per simulated second of the world, 0 to
+    /// 3600. Default 1 (real time); 60 makes an hour pass in a minute; 0 stops
+    /// the clock.
+    #[serde(default)]
+    pub time_scale: Option<f64>,
+    /// A demand profile given inline. Without `profile` and `profile_path` the
+    /// built-in generic estimate is used, with `profile_source: "estimate"`.
+    #[serde(default)]
+    pub profile: Option<DemandProfileSpec>,
+    /// Path of a JSON file with the same shape as `profile`, read through the
+    /// file access of the server. Not together with `profile`.
+    #[serde(default)]
+    pub profile_path: Option<String>,
+}
+
+/// A demand profile supplied by the caller, so that real data can be plugged in.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DemandProfileSpec {
+    /// What the numbers are: `estimate` for assumptions, or a short name for
+    /// the kind of data (for example `"measured"`). It is repeated in every
+    /// output and in the HUD, so it must not overstate the data.
+    pub source: String,
+    /// Who made the data: dataset, publisher and licence. Required unless
+    /// `source` is `estimate`.
+    #[serde(default)]
+    pub attribution: Option<String>,
+    /// Exactly 24 factors, from 0 to 1, the fraction of the peak at the start
+    /// of hours 0 to 23. The curve between hours is linear and wraps at
+    /// midnight.
+    pub hourly: Vec<f64>,
+    /// Multiplier from 0 to 100 of how likely a road, by OpenDRIVE road id, is
+    /// to receive a new vehicle, relative to its number of lanes. Absent roads
+    /// count as 1.
+    #[serde(default)]
+    pub segment_weights: Option<std::collections::BTreeMap<String, f64>>,
+}
+
+/// What the time-of-day demand of a world's traffic is doing.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TrafficDemandState {
+    /// Hour of the simulated day, in `[0, 24)`.
+    pub hour: f64,
+    /// Fraction of the peak that is wanted at `hour`.
+    pub demand_factor: f64,
+    /// Vehicles wanted now: `round(vehicles * demand_factor)`, wrecks included.
+    /// The count on the road follows it at a few vehicles per second.
+    pub target_vehicles: u32,
+    /// Where the hourly curve comes from: `estimate` (generic, made up, not
+    /// measured) or the `source` of a supplied profile.
+    pub profile_source: String,
+    /// Who the supplied profile is attributed to; absent for the estimate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_attribution: Option<String>,
+    /// Where the per-road weights come from: `estimate` (proportional to the
+    /// number of lanes) or the profile's `source` when it carries weights.
+    pub segment_weights_source: String,
+    pub time_scale: f64,
+    /// Vehicles taken off the road because demand fell, since traffic was
+    /// enabled.
+    pub removed_by_demand: u64,
+}
+
+/// How the signals of a world are planned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalMode {
+    /// No signals; removes them if there were any.
+    Off,
+    /// Fixed-time two-phase plans generated from the seed. No real cycle data
+    /// exists, so these are assumptions, reported with `plan_source: synthetic`.
+    Synthetic,
+}
+
+/// Where a signal plan comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanSource {
+    /// Generated, not real.
+    Synthetic,
+    /// Read from the map's own signals and controllers. No operation produces
+    /// it yet: `sim-map` does not read them.
+    Map,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnableSignals {
+    pub session_id: String,
+    pub mode: SignalMode,
+    /// Seeds the offset of each junction's cycle. Ignored by `off`.
+    #[serde(default)]
+    pub seed: u64,
+    /// Green time of each phase, 5 to 120 s. Default 20.
+    #[serde(default)]
+    pub green_seconds: Option<f64>,
+    /// Amber time of each phase, 1 to 10 s. Default 3.
+    #[serde(default)]
+    pub amber_seconds: Option<f64>,
+    /// Both directions red between phases, 0 to 10 s. Default 2.
+    #[serde(default)]
+    pub all_red_seconds: Option<f64>,
+    /// Junction ids to signal, at most 256; every junction with at least two
+    /// incoming lanes when absent.
+    #[serde(default)]
+    pub junctions: Option<Vec<String>>,
+}
+
+/// What a signal shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SignalColor {
+    Green,
+    Amber,
+    Red,
+}
+
+/// The signal at the stop line at the end of one incoming lane.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct SignalHeadState {
+    pub junction: String,
+    /// The lane that stops here; its end is the stop line.
+    pub lane: LaneId,
+    /// The stop line: the end of the lane centreline in the world frame (`z` is
+    /// the height of the road), with the heading of the traffic that stops.
+    pub stop_line: Pose,
+    /// 0 or 1: lanes of one phase show the same colour.
+    pub phase: u8,
+    pub state: SignalColor,
+    /// Seconds of simulated time until `state` changes.
+    pub seconds_to_change: f64,
+    pub plan_source: PlanSource,
+}
+
+/// The timings of the signals of a world.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct SignalTimings {
+    pub seed: u64,
+    pub green_seconds: f64,
+    pub amber_seconds: f64,
+    pub all_red_seconds: f64,
+    /// Both phases together.
+    pub cycle_seconds: f64,
+    pub plan_source: PlanSource,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SignalsEnabled {
+    pub session_id: String,
+    pub mode: SignalMode,
+    /// Absent when the mode is `off`.
+    pub timings: Option<SignalTimings>,
+    /// Signal heads now in force.
+    pub signals: u32,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SignalsState {
+    pub session_id: String,
+    /// Steps the traffic, and so the signals, have taken.
+    pub tick: u64,
+    /// Absent when the world has no signals.
+    pub timings: Option<SignalTimings>,
+    /// Ordered by lane.
+    pub signals: Vec<SignalHeadState>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TrafficEnabled {
+    pub session_id: String,
+    pub seed: u64,
+    pub vehicles: u32,
+    /// The radii, wreck time and body cap in force.
+    pub physics: TrafficPhysics,
+    /// The demand at the start hour.
+    #[serde(flatten)]
+    pub demand: Option<TrafficDemandState>,
+}
+
+/// When the traffic of a world has physical bodies and what a hit does.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct TrafficPhysics {
+    pub near_radius: f64,
+    pub far_radius: f64,
+    pub wreck_seconds: f64,
+    /// Most bodies at once, wrecks included (`max_traffic_bodies`).
+    pub max_bodies: u32,
+    /// Smallest contact impulse, in newton seconds, that counts as a hit.
+    pub impulse_threshold: f64,
+}
+
+/// What a traffic vehicle is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficVehicleStatus {
+    /// An agent on its lane.
+    Driving,
+    /// Hit by a managed vehicle: off its lane, moved by physics, an obstacle
+    /// until its time is up.
+    Wrecked,
+}
+
+/// A hit of a managed vehicle on a traffic vehicle.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct TrafficCollisionState {
+    /// Steps the traffic had taken (`tick` of get_traffic) when it was found.
+    pub tick: u64,
+    pub traffic_id: u64,
+    /// The managed actor.
+    pub actor_id: EntityId,
+    /// Impulse of the contact in newton seconds.
+    pub impulse: f64,
+}
+
+/// A vehicle of the traffic of a world.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TrafficVehicleState {
+    /// Never reused within one world.
+    pub id: u64,
+    pub lane: LaneId,
+    /// The junction whose connecting lane the vehicle is on, if any.
+    pub junction: Option<String>,
+    /// Distance travelled along the lane, in metres, to the vehicle's centre.
+    pub distance: f64,
+    /// Centre of the vehicle on the lane centreline, in the world frame; `z` is
+    /// the height of the road, not of the chassis.
+    pub pose: Pose,
+    /// Along the lane, in m/s.
+    pub speed: f64,
+    pub acceleration: f64,
+    pub length: f64,
+    pub width: f64,
+    pub desired_speed: f64,
+    /// `wrecked` after a hit: then `pose` is where physics left the vehicle (`z`
+    /// is still the height of the road under it), `speed` is its ground speed
+    /// and `lane` and `distance` are where it left its lane.
+    pub status: TrafficVehicleStatus,
+    /// Whether the vehicle has a physical body now: near a managed vehicle, or
+    /// wrecked.
+    pub physical: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TrafficState {
+    pub session_id: String,
+    /// Steps the traffic has taken.
+    pub tick: u64,
+    pub seed: u64,
+    /// Ordered by id.
+    pub vehicles: Vec<TrafficVehicleState>,
+    /// Vehicles that reached a dead end since traffic was enabled.
+    pub despawned: u64,
+    /// The signals of the world, in the same form as `get_signals`; empty when
+    /// there are none. They are part of `state_hash`.
+    pub signals: Vec<SignalHeadState>,
+    /// The radii, wreck time and body cap in force.
+    pub physics: TrafficPhysics,
+    /// Vehicles that have a body now, wrecks included.
+    pub bodies: u32,
+    /// Vehicles that are wrecks now.
+    pub wrecks: u32,
+    /// The most recent hits of managed vehicles on traffic, oldest first; at
+    /// most `max_traffic_collisions` (256).
+    pub collisions: Vec<TrafficCollisionState>,
+    /// Hits since traffic was enabled, those dropped from `collisions` included.
+    pub collisions_total: u64,
+    /// Time of day, demand factor, target count and where the profile comes
+    /// from.
+    #[serde(flatten)]
+    pub demand: Option<TrafficDemandState>,
+    /// 64-bit FNV-1a digest of the whole traffic state as 16 hex digits, for
+    /// comparing runs. Not cryptographic.
+    pub state_hash: String,
+}
+
 /// Where a fixed box of a world comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

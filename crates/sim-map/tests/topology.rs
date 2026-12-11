@@ -93,3 +93,21 @@ fn junction_lane_links_alone_connect_the_incoming_road() {
         .replacen(back_link, "", 2);
     assert_eq!(edges(&load(&xml)), edges(&load(JUNCTION)));
 }
+
+#[test]
+fn connectivity_finds_the_lanes_traffic_can_keep_driving_on() {
+    use sim_map::LaneGraph;
+    // A tee: road 1 enters the junction and leaves by road 2 (straight on) or by
+    // road 3 (left); road 2's other lane comes back west. Nothing leads back
+    // into road 1 or out of road 3, so no lane lies on a cycle.
+    let graph = LaneGraph::from_xodr(include_str!(
+        "../../../tests/fixtures/opendrive/junction.xodr"
+    ))
+    .unwrap();
+    let c = graph.connectivity();
+    assert_eq!(c.lanes, graph.lanes().count());
+    assert_eq!(c.largest_lanes, 1, "no lane is on a cycle: {c:?}");
+    assert_eq!(c.components, c.lanes);
+    assert!(c.dead_ends >= 1, "{c:?}");
+    assert!(c.reaching_lanes >= 1 && c.reachable_lanes >= 1);
+}
