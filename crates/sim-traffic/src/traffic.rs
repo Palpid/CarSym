@@ -1,5 +1,12 @@
 use std::collections::{BTreeSet, VecDeque};
 
+mod bodies;
+
+pub use bodies::{
+    BODY_HALF_HEIGHT, BODY_MASS_KG, BodyContact, BodyDrive, BodyState, LodConfig, MAX_BODIES,
+    MAX_COLLISION_HISTORY, TrafficBody, TrafficCollision,
+};
+
 use sim_core::{Pose, SimRng};
 use sim_map::{LaneGraph, LaneId, MapError};
 
@@ -104,6 +111,19 @@ pub struct TrafficVehicle {
     pub length: f64,
     pub width: f64,
     pub desired_speed: f64,
+    pub status: VehicleStatus,
+    /// Whether it has a physical body now (see [`LodConfig`]).
+    pub body: bool,
+}
+
+/// What a vehicle is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VehicleStatus {
+    /// An agent on its lane.
+    Driving,
+    /// Hit by a managed vehicle: off its lane, moved by physics, an obstacle
+    /// for a while.
+    Wrecked,
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +160,7 @@ pub struct Traffic {
     agents: Vec<Agent>,
     junctions: Vec<JunctionState>,
     signals: Option<Signals>,
+    bodies: bodies::Bodies,
     spawnable: Vec<usize>,
     rng: SimRng,
     seed: u64,
@@ -198,6 +219,7 @@ impl Traffic {
         Ok(Self {
             junctions: vec![JunctionState::default(); net.junctions.len()],
             signals: None,
+            bodies: bodies::Bodies::default(),
             by_lane: vec![Vec::new(); net.lanes.len()],
             net,
             agents: Vec::new(),
@@ -383,7 +405,10 @@ impl Traffic {
     /// random lane where there is room.
     fn respawn(&mut self) {
         let mut budget = RESPAWNS_PER_TICK;
-        while self.agents.len() < self.target && budget > 0 && !self.spawnable.is_empty() {
+        while self.agents.len() + self.bodies.wrecks.len() < self.target
+            && budget > 0
+            && !self.spawnable.is_empty()
+        {
             budget -= 1;
             for _ in 0..RESPAWN_ATTEMPTS {
                 let params = IdmParams::sample(&mut self.rng);
@@ -644,6 +669,13 @@ impl Traffic {
             consider(self.to_line(agent), 0.0);
         }
 
+        if !self.bodies.wrecks.is_empty() {
+            let me = self.net.pose(agent.lane, agent.u);
+            if let Some((gap, speed)) = self.wreck_leader(&me, &agent.params) {
+                consider(gap, speed);
+            }
+        }
+
         if !actors.is_empty() {
             let me = self.net.pose(agent.lane, agent.u);
             let (sin, cos) = me.yaw.sin_cos();
@@ -730,7 +762,8 @@ impl Traffic {
 
     /// The vehicles, ordered by id.
     pub fn vehicles(&self) -> Vec<TrafficVehicle> {
-        self.agents
+        let mut all: Vec<TrafficVehicle> = self
+            .agents
             .iter()
             .map(|agent| {
                 let lane = &self.net.lanes[agent.lane];
@@ -745,9 +778,35 @@ impl Traffic {
                     length: agent.params.length,
                     width: agent.params.width,
                     desired_speed: agent.params.desired_speed,
+                    status: VehicleStatus::Driving,
+                    body: self.bodies.with_body.contains(&agent.id),
                 }
             })
-            .collect()
+            .collect();
+        all.extend(self.bodies.wrecks.iter().map(|w| {
+            let lane = &self.net.lanes[w.lane];
+            TrafficVehicle {
+                id: w.id,
+                lane: self.wreck_lane(w),
+                junction: lane.junction.map(|j| self.net.junctions[j].clone()),
+                distance: w.distance,
+                pose: Pose {
+                    x: w.x,
+                    y: w.y,
+                    z: w.z,
+                    yaw: w.yaw,
+                },
+                speed: w.speed(),
+                acceleration: 0.0,
+                length: w.params.length,
+                width: w.params.width,
+                desired_speed: w.params.desired_speed,
+                status: VehicleStatus::Wrecked,
+                body: true,
+            }
+        }));
+        all.sort_by_key(|v| v.id);
+        all
     }
 
     /// A 64-bit FNV-1a digest of the whole state, for comparing runs. It is not
@@ -774,6 +833,28 @@ impl Traffic {
         if let Some(signals) = &self.signals {
             feed(1);
             signals.digest(&mut feed);
+        }
+        if let Some(config) = &self.bodies.config {
+            feed(2);
+            for value in [
+                config.near,
+                config.far,
+                config.wreck_seconds,
+                config.impulse_threshold,
+            ] {
+                feed(value.to_bits());
+            }
+            feed(self.bodies.collisions_total);
+            for &id in &self.bodies.with_body {
+                feed(id);
+            }
+            for w in &self.bodies.wrecks {
+                feed(w.id);
+                feed(w.ticks_left);
+                for value in [w.x, w.y, w.z, w.yaw, w.vx, w.vy] {
+                    feed(value.to_bits());
+                }
+            }
         }
         for junction in &self.junctions {
             feed(junction.owner.map_or(u64::MAX, |l| l as u64));

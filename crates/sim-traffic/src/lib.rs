@@ -1,6 +1,8 @@
 //! Deterministic, headless traffic on the lanes of an OpenDRIVE map.
 //!
-//! Traffic vehicles are kinematic agents on lane centrelines, not rigid bodies:
+//! Traffic vehicles are kinematic agents on lane centrelines, not rigid bodies
+//! (only those near a managed vehicle get a body, and only on request, see
+//! [`LodConfig`]):
 //! they know a lane and a distance along it, and publish a pose in the world
 //! frame of `sim-core` (metres, Z up, yaw counter-clockwise from +X). They follow
 //! each other with the Intelligent Driver Model, take turns through junctions
@@ -23,5 +25,7 @@ pub use signals::{
     SignalHead, SignalSettings, SignalState,
 };
 pub use traffic::{
-    ExternalActor, MAX_VEHICLES, Traffic, TrafficConfig, TrafficError, TrafficVehicle,
+    BODY_HALF_HEIGHT, BODY_MASS_KG, BodyContact, BodyDrive, BodyState, ExternalActor, LodConfig,
+    MAX_BODIES, MAX_COLLISION_HISTORY, MAX_VEHICLES, Traffic, TrafficBody, TrafficCollision,
+    TrafficConfig, TrafficError, TrafficVehicle, VehicleStatus,
 };
