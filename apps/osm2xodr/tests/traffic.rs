@@ -66,7 +66,11 @@ fn run(graph: &LaneGraph, vehicles: usize, ticks: u64, signals: bool) -> Outcome
 }
 
 fn graph_of(xml: &str) -> LaneGraph {
-    let converted = convert(xml, "t", "test", &ImportOptions::default()).unwrap();
+    graph_with(xml, &ImportOptions::default())
+}
+
+fn graph_with(xml: &str, options: &ImportOptions) -> LaneGraph {
+    let converted = convert(xml, "t", "test", options).unwrap();
     let graph = LaneGraph::from_xodr(&converted.xodr).unwrap();
     graph.validate().unwrap();
     graph
@@ -152,7 +156,12 @@ fn real_eixample_extract_runs_if_present() {
         );
         return;
     };
-    let graph = graph_of(&xml);
+    // The same box the packaged map was cut with (`assets/maps/eixample`).
+    let options = ImportOptions {
+        clip: Some([41.3895, 2.1625, 41.3945, 2.1695]),
+        ..ImportOptions::default()
+    };
+    let graph = graph_with(&xml, &options);
     let c = graph.connectivity();
     eprintln!(
         "eixample lane graph: {} lanes, largest component {} ({:.1} %), {:.1} % reach it, {:.1} % reachable from it, {} dead ends",

@@ -68,7 +68,7 @@ Fuentes: <https://omc.cat/en/about-us>, <https://omc.cat/w/capacity-plan>.
 
 ## 4. Aplicación (H2-4)
 
-El importador `osm2xodr` y el directorio `assets/maps/eixample/` aplican la sección 1: el mapa derivado de OSM se mantiene como artefacto separado, con su atribución y la ODbL, y fuera del binario y del paquete de distribución. Ver `docs/OSM_IMPORT.md`. El primer intento de descargar el extracto (2026-12-11) falló; no hay datos de OSM en el repositorio.
+El importador `osm2xodr` y el directorio `assets/maps/eixample/` aplican la sección 1: el mapa derivado de OSM se mantiene como artefacto separado, con su atribución y la ODbL, y fuera del binario y del paquete de distribución. Ver `docs/OSM_IMPORT.md`. Overpass falló el 2026-12-11 (502, sin reintentos); el extracto salió de la instantánea de Cataluña de Geofabrik del 2026-12-10, recortada con `osmium` a una caja de unas 4x4 manzanas y solo `highway`. **Desde H2-10 hay datos de OSM en el repositorio**: `assets/maps/eixample/eixample.carsymmap` (265 kB, id `eixample`, versión `1.0.0`, `ODbL-1.0`, atribución "(c) OpenStreetMap contributors", extraído el 2026-12-10), la base de datos derivada, como artefacto separado del código MIT. Su `ATTRIBUTION.md` y el `LICENSES` del paquete dicen qué es, de dónde viene y qué se cambió (recorte, solo `highway`, conversión a OpenDRIVE con carriles y cruces generados); el share-alike afecta a ese fichero, no al código; el extracto crudo (`data/raw/`) sigue fuera de git. Si algún día se redistribuye el juego con este mapa dentro, hay que acompañarlo del texto de la ODbL y de la atribución (sección 1, y `docs/THIRD_PARTY_NOTICES.md`).
 
 ## 5. Aplicación (H2-5)
 

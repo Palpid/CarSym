@@ -28,8 +28,11 @@ pub fn osm_licenses(bbox: &str, extracted: &str) -> String {
          Licence: Open Database License (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/\n\
          Source: OpenStreetMap, https://www.openstreetmap.org/copyright\n\
          Extract: bounding box {bbox} (south,west,north,east), extracted on {extracted}.\n\
-         Changes: roads were filtered, projected to a local metric plane and converted to\n\
-         OpenDRIVE by osm2xodr (lanes, junctions and connecting roads are generated).\n\
+         Changes: the data was cropped to that box and reduced to the roads that vehicles use\n\
+         (highway primary, secondary, tertiary, residential and service; footways, steps,\n\
+         cycleways, pedestrian and living streets and parking aisles were left out), projected\n\
+         to a local metric plane and converted to OpenDRIVE by osm2xodr (lanes, junctions and\n\
+         connecting roads are generated, not taken from OpenStreetMap).\n\
          \n\
          This map is a Derivative Database under the ODbL. Share-alike (ODbL 4.4) applies to\n\
          this map data only, not to the CarSym code or any other part of the game.\n"
