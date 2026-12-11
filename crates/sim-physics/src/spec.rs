@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sim_core::VehicleClass;
 
 use crate::PhysicsError;
 
@@ -13,6 +14,26 @@ pub enum DriveLayout {
     Front,
     Rear,
     All,
+}
+
+/// Share of the static pitch limit that a force along the car may use: at the
+/// limit itself, short cars pitch by more than 50 degrees.
+const PITCH_MARGIN: f64 = 0.8;
+/// Largest ratio of tyre friction times centre height to half the track: swerves
+/// at speed already roll the car at 6, so 3 is the most accepted.
+const MAX_SIDE_FACTOR: f64 = 3.0;
+
+/// The measured body of a four-wheeled vehicle: what a catalogue says about it.
+///
+/// Lengths are in metres. The box is the bounding box of the whole body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyShape {
+    pub class: VehicleClass,
+    pub length: f64,
+    pub width: f64,
+    pub height: f64,
+    pub wheelbase: f64,
+    pub mass_kg: f64,
 }
 
 /// Parameters of a four-wheeled vehicle.
@@ -129,6 +150,75 @@ impl VehicleSpec {
         [("sedan", sedan), ("compact", compact), ("van", van)]
     }
 
+    /// The vehicle with the body of `body`, whose size, wheelbase and mass are
+    /// kept exactly. Everything else is derived from the class and the body, and
+    /// is as much a placeholder as the other vehicles: the tracks are 0.8 of the
+    /// width (the box includes the mirrors), the wheels, springs and engine come
+    /// from a table per class, the tyre grip and the forces are lowered where
+    /// the body is so tall or short that the full values would roll or pitch it.
+    ///
+    /// Refuses a body with two wheels, or numbers that no road vehicle has.
+    pub fn from_body(body: &BodyShape) -> Result<Self, PhysicsError> {
+        if body.class.wheels() != 4 {
+            return Err(invalid("class", "needs four wheels"));
+        }
+        let ranges = [
+            ("length", body.length, 0.5, 30.0),
+            ("width", body.width, 0.3, 5.0),
+            ("height", body.height, 0.4, 8.0),
+            ("wheelbase", body.wheelbase, 0.2, 30.0),
+            ("mass_kg", body.mass_kg, 1.0, 1.0e5),
+        ];
+        if let Some(&(field, ..)) = ranges
+            .iter()
+            .find(|&&(_, value, min, max)| !(min..=max).contains(&value))
+        {
+            return Err(invalid(field, "is out of range"));
+        }
+        if body.wheelbase >= body.length {
+            return Err(invalid("wheelbase", "must be shorter than the length"));
+        }
+        // (wheel radius, engine N/kg, brake N/kg, top speed, stiffer springs)
+        let (wheel_radius, engine, brake, max_speed, heavy): (f64, f64, f64, f64, bool) =
+            match body.class {
+                VehicleClass::Van => (0.36, 3.2, 6.8, 40.0, true),
+                VehicleClass::Truck => (0.5, 2.5, 6.0, 30.0, true),
+                VehicleClass::Suv | VehicleClass::Pickup => (0.38, 3.6, 7.5, 45.0, false),
+                _ => (0.33, 4.0, 8.0, 50.0, false),
+            };
+        let half_z = body.height / 2.0;
+        let mut spec = Self {
+            mass_kg: body.mass_kg,
+            chassis_half_extents: [body.length / 2.0, body.width / 2.0, half_z],
+            wheelbase: body.wheelbase,
+            track: 0.8 * body.width,
+            wheel_radius,
+            mount_height: -(half_z - 0.2).max(0.0),
+            suspension_stiffness: if heavy { 35.0 } else { 30.0 },
+            damping_compression: if heavy { 3.5 } else { 3.0 },
+            damping_relaxation: if heavy { 4.5 } else { 4.0 },
+            max_suspension_force: 13.6 * body.mass_kg,
+            max_speed,
+            ..Self::default()
+        };
+        let height = spec.rest_height();
+        spec.tyre_friction = spec
+            .tyre_friction
+            .min(0.95 * MAX_SIDE_FACTOR * spec.track / 2.0 / height);
+        let lifting = 0.95 * spec.lifting_acceleration();
+        spec.max_engine_force = engine.min(lifting) * body.mass_kg;
+        spec.max_reverse_force = spec.max_engine_force / 2.0;
+        spec.max_brake_force = brake.min(lifting) * body.mass_kg;
+        spec.validate()?;
+        Ok(spec)
+    }
+
+    /// Acceleration along the car, in m/s², above which a force at the ground
+    /// lifts an axle: the controller keeps forces below this.
+    fn lifting_acceleration(&self) -> f64 {
+        PITCH_MARGIN * GRAVITY * self.wheelbase / 2.0 / self.rest_height()
+    }
+
     /// Height of the chassis centre above flat ground when settled, which is the
     /// natural `z` to spawn at.
     pub fn rest_height(&self) -> f64 {
@@ -238,11 +328,6 @@ impl VehicleSpec {
     /// would put the static limit at `friction * h = 10 * track / 2`; swerves at
     /// speed already roll the car at 6, so 3 is the most accepted.
     fn validate_rollover(&self) -> Result<(), PhysicsError> {
-        const MAX_SIDE_FACTOR: f64 = 3.0;
-        /// Share of the static limit along the car: at the limit itself, short
-        /// cars pitch by more than 50 degrees.
-        const PITCH_MARGIN: f64 = 0.8;
-
         let height = self.rest_height();
         if self.tyre_friction * height > MAX_SIDE_FACTOR * self.track / 2.0 {
             return Err(invalid(
@@ -251,7 +336,7 @@ impl VehicleSpec {
             ));
         }
         let grip = 2.0 * self.tyre_friction * GRAVITY;
-        let lifting = PITCH_MARGIN * GRAVITY * self.wheelbase / 2.0 / height;
+        let lifting = self.lifting_acceleration();
         for (field, force) in [
             ("max_engine_force", self.max_engine_force),
             ("max_reverse_force", self.max_reverse_force),

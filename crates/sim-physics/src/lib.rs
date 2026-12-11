@@ -17,4 +17,4 @@ pub use props::{MAX_PROPS, Prop, PropContact, PropDrive, PropState};
 pub use scene::Scene;
 pub use sim_core::BoxObstacle;
 pub use simulation::Simulation;
-pub use spec::{DriveLayout, GRAVITY, VehicleSpec};
+pub use spec::{BodyShape, DriveLayout, GRAVITY, VehicleSpec};
