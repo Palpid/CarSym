@@ -1,6 +1,11 @@
 //! Deterministic OpenDRIVE minifier: the same document always gives the same
 //! bytes, and what the importer reads from it does not change (see
 //! `tests/minify.rs`).
+//!
+//! It also drops authoring data that no reader of this project uses and that can
+//! name game assets or third-party products: every `userData` element, and the
+//! `name` and `text` of signals, objects and controllers. Roads, lanes, junctions, geometry
+//! and the position, type and links of signals and objects stay.
 
 use crate::ConvertError;
 
@@ -43,7 +48,11 @@ fn write_element(node: roxmltree::Node, digits: Option<u32>, out: &mut String) {
     let name = node.tag_name().name();
     out.push('<');
     out.push_str(name);
+    let authored = matches!(name, "signal" | "object" | "controller");
     for attribute in node.attributes() {
+        if authored && matches!(attribute.name(), "name" | "text") {
+            continue;
+        }
         out.push(' ');
         out.push_str(attribute.name());
         out.push_str("=\"");
@@ -55,7 +64,10 @@ fn write_element(node: roxmltree::Node, digits: Option<u32>, out: &mut String) {
     }
     let mut children = node
         .children()
-        .filter(|c| c.is_element() || (c.is_text() && !is_blank(c.text().unwrap_or(""))))
+        .filter(|c| {
+            (c.is_element() && c.tag_name().name() != "userData")
+                || (c.is_text() && !is_blank(c.text().unwrap_or("")))
+        })
         .peekable();
     if children.peek().is_none() {
         out.push_str("/>");

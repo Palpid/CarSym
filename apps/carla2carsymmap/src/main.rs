@@ -13,6 +13,7 @@ usage: carla2carsymmap <map.xodr> --pack <file.carsymmap> --id <id> [options]
   --out <file.xodr>        also write the minified OpenDRIVE
   --digits <n|none>        significant digits kept in numeric attributes (default 10)
   --spawns <n>             spawn points in the package (default 16, at most 64)
+  --no-objects             leave the signals and objects of the map out of the package
 The tool reads files only; it never uses the network.";
 
 fn fail(message: &str) -> ExitCode {
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
     let mut version = "1.0.0".to_string();
     let mut digits = Some(10);
     let mut spawns = 16usize;
+    let mut objects = true;
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
         let result: Result<(), String> = (|| {
@@ -41,6 +43,7 @@ fn main() -> ExitCode {
                         n => Some(n.parse().map_err(|_| "bad --digits")?),
                     };
                 }
+                "--no-objects" => objects = false,
                 "--spawns" => spawns = value("--spawns")?.parse().map_err(|_| "bad --spawns")?,
                 "-h" | "--help" => return Err(String::new()),
                 other if other.starts_with('-') => return Err(format!("unknown option {other}")),
@@ -77,6 +80,7 @@ fn main() -> ExitCode {
     let mut options = ConvertOptions::new(&id, &version, &sha);
     options.digits = digits;
     options.spawn_points = spawns;
+    options.objects = objects;
     let converted = match convert(&text, &options) {
         Ok(converted) => converted,
         Err(error) => {

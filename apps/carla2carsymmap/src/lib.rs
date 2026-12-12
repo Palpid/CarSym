@@ -10,8 +10,9 @@
 pub mod minify;
 pub mod spawn;
 
-use osm2xodr::pack::{PackOptions, pack_with_spawns};
-use sim_map::LaneGraph;
+use osm2xodr::pack::PackOptions;
+use sim_assets::{Package, PackageLimits};
+use sim_map::{ImportLimits, LaneGraph, MapObjects, ObjectLimits, read_objects};
 
 pub use minify::minify;
 pub use spawn::spawn_points;
@@ -40,6 +41,9 @@ pub struct ConvertOptions {
     pub spawn_points: usize,
     /// SHA-256 of the input file, recorded in the package as provenance.
     pub input_sha256: String,
+    /// Carry the signals, controllers and objects of the map as the optional
+    /// `map.objects.json` (names and `userData` are dropped).
+    pub objects: bool,
 }
 
 impl ConvertOptions {
@@ -50,6 +54,7 @@ impl ConvertOptions {
             digits: Some(10),
             spawn_points: 16,
             input_sha256: input_sha256.to_string(),
+            objects: true,
         }
     }
 }
@@ -71,7 +76,9 @@ pub fn carla_licenses(id: &str, input_sha256: &str, digits: Option<u32>) -> Stri
          docs/CARLA_IMPORT.md in the CarSym repository).\n\
          Changes: this is a conversion, package id `{id}`. Whitespace between elements, comments\n\
          and processing instructions were removed ({rounding}), and spawn points were added.\n\
-         Roads, lanes, junctions and geometry are CARLA's.\n"
+         Roads, lanes, junctions and geometry are CARLA's. Signals and road objects are also\n\
+         CARLA's; map.objects.json (when present) keeps only their positions, sizes, kinds and\n\
+         signal grouping, without their names or authoring data.\n"
     )
 }
 
@@ -100,10 +107,36 @@ pub fn convert(xodr: &str, options: &ConvertOptions) -> Result<Converted, Conver
         licenses: carla_licenses(&options.id, sha, options.digits),
         spawn_points: options.spawn_points,
     };
-    let package = pack_with_spawns(&spawns, minified.clone(), &pack)
+    let objects = if options.objects {
+        // From the original: the minifier drops the `userData` that holds the
+        // turn relation of a signal reference.
+        read_objects(xodr, ImportLimits::default(), &ObjectLimits::default())
+            .map_err(|e| ConvertError::Map(e.to_string()))?
+    } else {
+        MapObjects::default()
+    };
+    let manifest = serde_json::json!({
+        "id": pack.id,
+        "version": pack.version,
+        "schema_version": 2,
+        "source_commit": pack.source,
+        "license": pack.license,
+        "attribution": pack.attribution,
+        "min_app_version": "0.1.0",
+        "spawn_points": spawns,
+    });
+    let manifest = serde_json::to_string_pretty(&manifest)
         .map_err(|e| ConvertError::Package(e.to_string()))?;
+    let package = Package::build_with_objects(
+        &manifest,
+        minified.clone(),
+        pack.licenses.clone(),
+        Some(&objects),
+        &PackageLimits::default(),
+    )
+    .map_err(|e| ConvertError::Package(e.to_string()))?;
     Ok(Converted {
         xodr: minified,
-        package,
+        package: package.to_bytes(),
     })
 }

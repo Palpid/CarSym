@@ -88,3 +88,25 @@ fn real_town05_rounds_to_an_equivalent_lane_graph_if_present() {
         "six digits are equivalent after all: the default could shrink"
     );
 }
+
+#[test]
+fn authoring_data_is_dropped_and_the_map_does_not_change() {
+    let xml = common::HILL.replace(
+        "</road>",
+        r#"<signals><signal name="Brand_Light" id="1" s="1" t="1" text="x" type="1000001" subtype="-1" country="OpenDRIVE" dynamic="yes"><userData><vectorSignal signalId="{g}"/></userData></signal></signals><objects><object name="Mesh_01" id="2" s="1" t="1" length="1" width="1"/></objects></road>"#,
+    );
+    let min = minify(&xml, None).unwrap();
+    for gone in [
+        "Brand_Light",
+        "Mesh_01",
+        "userData",
+        "vectorSignal",
+        "text=",
+    ] {
+        assert!(!min.contains(gone), "{gone} survived");
+    }
+    for kept in ["<signal id=\"1\"", "<object id=\"2\"", "type=\"1000001\""] {
+        assert!(min.contains(kept), "{kept} was lost: {min}");
+    }
+    equivalent(&shape(&xml).unwrap(), &shape(&min).unwrap()).unwrap();
+}
