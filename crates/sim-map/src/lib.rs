@@ -5,13 +5,16 @@
 //! (see [`LaneType`]) enter the graph. Anything that would change where those
 //! lanes are and is not implemented is rejected with [`MapError::Unsupported`],
 //! `poly3` and `paramPoly3` geometry included. Signals, objects, road types and
-//! priorities are not read.
+//! priorities are not read by [`LaneGraph::from_xodr`]; [`read_objects`] reads
+//! signals, signal references, controllers and objects as neutral data, and
+//! [`LaneGraph::with_objects`] attaches them to a map.
 
 mod check;
 mod error;
 mod geometry;
 mod graph;
 mod model;
+mod objects;
 mod parse;
 mod prescan;
 mod surface;
@@ -22,6 +25,10 @@ pub use graph::{Connectivity, LaneGraph, MAX_SAMPLES};
 pub use model::{
     Connection, ContactPoint, DrivingDirection, GeoOffset, Header, Junction, Lane, LaneId,
     LaneSample, LaneType, Road, TrafficRule,
+};
+pub use objects::{
+    Facing, MapObjects, MapSignal, OBJECTS_FORMAT, ObjectKind, ObjectLimits, RoadObject,
+    SignalController, SignalKind, SignalReference, TurnRelation, read_objects,
 };
 pub use surface::{RoadSurface, SurfaceLimits};
 

@@ -8,7 +8,8 @@ use crate::geometry::{active, evaluate};
 use crate::parse::{self, ParsedMap};
 use crate::topology;
 use crate::{
-    DrivingDirection, Header, ImportLimits, Junction, Lane, LaneId, LaneSample, MapError, Road,
+    DrivingDirection, Header, ImportLimits, Junction, Lane, LaneId, LaneSample, MapError,
+    MapObjects, ObjectLimits, Road,
 };
 
 /// Most samples one centerline query may return.
@@ -30,6 +31,7 @@ struct Node {
 pub struct LaneGraph {
     map: ParsedMap,
     nodes: BTreeMap<LaneId, Node>,
+    objects: Option<MapObjects>,
 }
 
 impl std::fmt::Debug for LaneGraph {
@@ -85,7 +87,31 @@ impl LaneGraph {
                 node.predecessors.push(from);
             }
         }
-        Ok(Self { map, nodes })
+        Ok(Self {
+            map,
+            nodes,
+            objects: None,
+        })
+    }
+
+    /// Attaches the signals and objects of this map after checking them against
+    /// its roads. `from_xodr` never reads them; see [`crate::read_objects`].
+    pub fn with_objects(
+        mut self,
+        objects: MapObjects,
+        limits: &ObjectLimits,
+    ) -> Result<Self, MapError> {
+        objects.validate(
+            |road| self.map.roads.get(road).map(|r| r.road.length),
+            limits,
+        )?;
+        self.objects = Some(objects);
+        Ok(self)
+    }
+
+    /// The signals and objects attached with [`LaneGraph::with_objects`].
+    pub fn map_objects(&self) -> Option<&MapObjects> {
+        self.objects.as_ref()
     }
 
     pub(crate) fn parsed(&self) -> &ParsedMap {

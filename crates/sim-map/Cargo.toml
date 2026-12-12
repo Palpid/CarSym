@@ -15,3 +15,6 @@ schemars = { workspace = true, optional = true }
 serde.workspace = true
 sim-core.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -68,7 +68,8 @@ pub(crate) struct LaneData {
     pub successors: Vec<i32>,
 }
 
-pub(crate) fn parse(xml: &str, limits: ImportLimits) -> Result<ParsedMap, MapError> {
+/// The size-checked, DTD-free document tree of an untrusted map.
+pub(crate) fn open(xml: &str, limits: ImportLimits) -> Result<Document<'_>, MapError> {
     if xml.len() > limits.max_bytes {
         return Err(MapError::TooLarge {
             what: "byte",
@@ -81,13 +82,17 @@ pub(crate) fn parse(xml: &str, limits: ImportLimits) -> Result<ParsedMap, MapErr
         nodes_limit: limits.max_nodes,
         ..ParsingOptions::default()
     };
-    let document = Document::parse_with_options(xml, options).map_err(|error| match error {
+    Document::parse_with_options(xml, options).map_err(|error| match error {
         roxmltree::Error::NodesLimitReached => MapError::TooLarge {
             what: "XML node",
             limit: limits.max_nodes as usize,
         },
         other => MapError::Xml(other.to_string()),
-    })?;
+    })
+}
+
+pub(crate) fn parse(xml: &str, limits: ImportLimits) -> Result<ParsedMap, MapError> {
+    let document = open(xml, limits)?;
     let root = document.root_element();
     if root.tag_name().name() != "OpenDRIVE" {
         return Err(MapError::NotOpenDrive);
@@ -482,18 +487,18 @@ fn junction(node: Node) -> Result<Junction, MapError> {
 }
 
 // Elements are matched by local name: some exporters declare a namespace.
-fn is(node: &Node, tag: &str) -> bool {
+pub(crate) fn is(node: &Node, tag: &str) -> bool {
     node.is_element() && node.tag_name().name() == tag
 }
 
-fn children<'a, 'input>(
+pub(crate) fn children<'a, 'input>(
     node: Node<'a, 'input>,
     tag: &str,
 ) -> impl Iterator<Item = Node<'a, 'input>> {
     node.children().filter(move |n| is(n, tag))
 }
 
-fn child<'a, 'input>(node: Node<'a, 'input>, tag: &str) -> Option<Node<'a, 'input>> {
+pub(crate) fn child<'a, 'input>(node: Node<'a, 'input>, tag: &str) -> Option<Node<'a, 'input>> {
     node.children().find(|n| is(n, tag))
 }
 
@@ -512,14 +517,14 @@ fn only<'a, 'input>(
     }
 }
 
-fn text<'a>(node: Node<'a, '_>, name: &str, context: &str) -> Result<&'a str, MapError> {
+pub(crate) fn text<'a>(node: Node<'a, '_>, name: &str, context: &str) -> Result<&'a str, MapError> {
     node.attribute(name).ok_or_else(|| {
         let element = node.tag_name().name();
         invalid(context, &format!("<{element}> lacks `{name}`"))
     })
 }
 
-fn identifier(node: Node, context: &str) -> Result<String, MapError> {
+pub(crate) fn identifier(node: Node, context: &str) -> Result<String, MapError> {
     let id = text(node, "id", context)?;
     if id.len() > MAX_ID_BYTES {
         return Err(invalid(context, "id is too long"));
@@ -527,7 +532,7 @@ fn identifier(node: Node, context: &str) -> Result<String, MapError> {
     Ok(id.to_string())
 }
 
-fn number(node: Node, name: &str, context: &str) -> Result<f64, MapError> {
+pub(crate) fn number(node: Node, name: &str, context: &str) -> Result<f64, MapError> {
     let raw = text(node, name, context)?;
     raw.trim()
         .parse()
@@ -536,14 +541,18 @@ fn number(node: Node, name: &str, context: &str) -> Result<f64, MapError> {
         .ok_or_else(|| invalid(context, &format!("`{name}` is not a usable number")))
 }
 
-fn integer<T: std::str::FromStr>(node: Node, name: &str, context: &str) -> Result<T, MapError> {
+pub(crate) fn integer<T: std::str::FromStr>(
+    node: Node,
+    name: &str,
+    context: &str,
+) -> Result<T, MapError> {
     text(node, name, context)?
         .trim()
         .parse()
         .map_err(|_| invalid(context, &format!("`{name}` is not a valid integer")))
 }
 
-fn invalid(context: &str, reason: &str) -> MapError {
+pub(crate) fn invalid(context: &str, reason: &str) -> MapError {
     MapError::Invalid {
         context: context.to_string(),
         reason: reason.to_string(),

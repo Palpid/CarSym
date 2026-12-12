@@ -3301,6 +3301,7 @@ dependencies = [
  "roxmltree",
  "schemars",
  "serde",
+ "serde_json",
  "sim-core",
  "thiserror 2.0.21",
 ]
