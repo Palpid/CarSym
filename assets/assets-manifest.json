@@ -2,6 +2,21 @@
   "schema_version": 1,
   "assets": [
     {
+      "asset_id": "carla-content-inventory",
+      "kind": "content_inventory",
+      "source": "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz (21562285126 bytes), streamed by carla-inventory; the tarball and the per-file list stay in data/raw/ and are not versioned; this record covers only the counts-and-sizes summary, not any file of the tarball",
+      "source_sha256": "9287d628547d4e925d25de72b97b61dc0f9173725286bf018449edb3eeecba8b",
+      "derived_file": "docs/CARLA_CONTENT_INVENTORY.md",
+      "derived_sha256": "2f7ef8919dfbd923b290ab7db0d2c51eb315ccc760a796c09e1909000070e492",
+      "licence": "MIT AND CC-BY-4.0",
+      "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
+      "third_party_content": "unknown",
+      "redistribution": "pending_verification",
+      "evidence": "written authorization from the CARLA team, three replies; kept outside the repository; no inventory of asset origins exists; every item extracted from the tarball stays pending_verification until reviewed",
+      "status": "open",
+      "ships_in_distribution": false
+    },
+    {
       "asset_id": "carla-vehicles",
       "kind": "vehicle_data",
       "source": "CARLA 0.9.16 PythonAPI/examples/nvidia/nurec/blueprint_sizes_vehicle.json at commit 294096eb1c38eabf246e4f3a9cdab704e33a7f4c; data only, embedded in the binary",
