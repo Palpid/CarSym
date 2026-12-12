@@ -18,6 +18,10 @@ Convert a complete, authorised CARLA map (first target: Town05) into an installa
 - [x] H3-5 Vehicle catalogue: data-only manifest (dimensions, mass, class, blueprint id), generic names.
 - [ ] H3-6 Install and verify: docs, install/remove, end-to-end simctl check, owner check in Godot.
 
+- [ ] H3-7 CARLA content inventory: list every file of the pinned content tarball (path, size, sha256, type) without redistributing anything; classify by category; feed the assets manifest as pending_verification; study which open tools read the Unreal formats (.uasset/.umap/.uexp) and their licences; report before building extractors.
+- [ ] H3-8 Data extractor: signals and objects from the .xodr (Town05 has 211 signals, 87 objects) into the map package, replacing synthetic signals where real ones exist.
+- [ ] H3-9 Art extractor (owner accepted the residual risk after three written CARLA replies): meshes and textures of buildings, vegetation and street furniture first; vehicles last; brand names and logos stay out; everything lands as pending_verification in assets/assets-manifest.json and out of public distributions until reviewed.
+
 ## Known risks
 Large Maps exceed the 4 MiB limit; signals/objects are ignored by the importer (synthetic signals remain); highways with banking are rejected.
 
