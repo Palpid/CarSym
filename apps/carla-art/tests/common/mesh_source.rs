@@ -85,11 +85,27 @@ pub fn tetra_polygons(per_polygon: usize) -> Vec<u8> {
     tetra_full(&[0, 1, 2, 3], 4, 6, per_polygon)
 }
 
+/// The same solid with holes among the vertex ids whose position array is
+/// indexed by id (free slots hold garbage), as some real meshes store it.
+pub fn tetra_by_id(vertex_ids: &[usize; 4], vertex_size: usize) -> Vec<u8> {
+    tetra_build(vertex_ids, vertex_size, 6, 1, true)
+}
+
 fn tetra_full(
     vertex_ids: &[usize; 4],
     vertex_size: usize,
     edge_size: usize,
     per_polygon: usize,
+) -> Vec<u8> {
+    tetra_build(vertex_ids, vertex_size, edge_size, per_polygon, false)
+}
+
+fn tetra_build(
+    vertex_ids: &[usize; 4],
+    vertex_size: usize,
+    edge_size: usize,
+    per_polygon: usize,
+    by_id: bool,
 ) -> Vec<u8> {
     let polygons = 4 / per_polygon;
     let positions: [[f32; 3]; 4] = [
@@ -120,9 +136,20 @@ fn tetra_full(
     }
     b.container(2);
     // vertex set
-    b.i32(4);
-    b.i32(1);
-    b.attribute("Position ", 1, 12, 4, &Builder::bytes(&positions.concat()));
+    if by_id {
+        let last = vertex_ids.iter().max().unwrap() + 1;
+        let mut by_id = vec![[7777.0f32; 3]; last];
+        for (v, id) in vertex_ids.iter().enumerate() {
+            by_id[*id] = positions[v];
+        }
+        b.i32(last as i32);
+        b.i32(1);
+        b.attribute("Position ", 1, 12, last, &Builder::bytes(&by_id.concat()));
+    } else {
+        b.i32(4);
+        b.i32(1);
+        b.attribute("Position ", 1, 12, 4, &Builder::bytes(&positions.concat()));
+    }
     // instance set
     b.i32(12);
     b.i32(2);

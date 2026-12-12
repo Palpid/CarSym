@@ -279,16 +279,37 @@ fn floats<const N: usize>(bytes: &[u8], count: usize) -> Vec<[f32; N]> {
         .collect()
 }
 
+/// The values of the allocated indices: `v` is either already compact or
+/// indexed by element id (free slots included), as `ids` says.
+fn pick<T: Clone>(v: Vec<T>, ids: Option<&[u32]>) -> Vec<T> {
+    match ids {
+        None => v,
+        Some(ids) => ids.iter().map(|&i| v[i as usize].clone()).collect(),
+    }
+}
+
 fn read_set(
     cur: &mut Cursor,
     kind: SetKind,
-    expected: usize,
+    container: &Container,
     out: &mut Wanted,
 ) -> Result<(), MeshError> {
     let n = cur.count("attribute set")?;
-    if n != expected {
+    // The attribute arrays hold one value per allocated element, or one per
+    // index up to the last allocated one (free slots in between included).
+    let compact = n == container.present.len();
+    let by_id = container
+        .present
+        .last()
+        .is_some_and(|&last| n == last as usize + 1);
+    if !compact && !by_id {
         return Err(MeshError::Inconsistent("attribute set size"));
     }
+    let ids = if compact {
+        None
+    } else {
+        Some(container.present.as_slice())
+    };
     let attributes = cur.count("attributes")?;
     if attributes > MAX_ATTRIBUTES {
         return Err(MeshError::Limit("attributes"));
@@ -322,7 +343,7 @@ fn read_set(
             cur.string()?; // default value
             cur.i32()?; // flags
             if kind == SetKind::Group && name == "ImportedMaterialSlotName" {
-                out.group_names = first;
+                out.group_names = first.map(|names| pick(names, ids));
             }
             continue;
         }
@@ -341,11 +362,18 @@ fn read_set(
         cur.take(if type_index == 5 { 4 } else { size })?;
         cur.i32()?; // flags
         match (kind, name, type_index) {
-            (SetKind::Vertex, "Position", 1) => out.positions = Some(floats::<3>(blocks[0], n)),
-            (SetKind::Instance, "TextureCoordinate", 2) => {
-                out.uv_sets = blocks.iter().map(|b| floats::<2>(b, n)).collect();
+            (SetKind::Vertex, "Position", 1) => {
+                out.positions = Some(pick(floats::<3>(blocks[0], n), ids));
             }
-            (SetKind::Instance, "Normal", 1) => out.normals = Some(floats::<3>(blocks[0], n)),
+            (SetKind::Instance, "TextureCoordinate", 2) => {
+                out.uv_sets = blocks
+                    .iter()
+                    .map(|b| pick(floats::<2>(b, n), ids))
+                    .collect();
+            }
+            (SetKind::Instance, "Normal", 1) => {
+                out.normals = Some(pick(floats::<3>(blocks[0], n), ids));
+            }
             _ => {}
         }
     }
@@ -385,7 +413,7 @@ impl MeshLod {
             (SetKind::Polygon, &polygons),
             (SetKind::Group, &groups),
         ] {
-            read_set(&mut cur, kind, container.present.len(), &mut wanted)?;
+            read_set(&mut cur, kind, container, &mut wanted)?;
         }
         // Either the editor kept a triangle container (then it follows, and its
         // own, empty, attribute set which is not read) or it kept only the
@@ -917,6 +945,23 @@ mod tests {
         let holes = MeshLod::parse(&tetra_sparse(&[0, 2, 3, 6], 7, 6)).unwrap();
         assert_eq!(trailing, dense);
         assert_eq!(holes, dense);
+    }
+
+    #[test]
+    fn attributes_indexed_by_id_skip_the_free_slots() {
+        let dense = MeshLod::parse(&tetra()).unwrap();
+        let holes = MeshLod::parse(&fixture::tetra_by_id(&[0, 2, 3, 6], 9)).unwrap();
+        assert_eq!(holes, dense);
+        // A count that is neither compact nor up to the last id is refused.
+        let mut bad = fixture::tetra_by_id(&[0, 2, 3, 6], 9);
+        let at = bad.windows(9).position(|w| w == b"Position\x20").unwrap();
+        let set = at - 4 - 4 - 4; // size field of the set, `attributes`, string length
+        assert_eq!(i32::from_le_bytes(bad[set..set + 4].try_into().unwrap()), 7);
+        bad[set..set + 4].copy_from_slice(&5i32.to_le_bytes());
+        assert!(matches!(
+            MeshLod::parse(&bad),
+            Err(MeshError::Inconsistent(_))
+        ));
     }
 
     #[test]
