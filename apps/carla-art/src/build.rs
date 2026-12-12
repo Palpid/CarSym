@@ -1,6 +1,6 @@
 //! From what the pass collected to an art package: choose the closure of the
-//! map (levels and map-named assets, their meshes' materials, parent chains and
-//! textures), give everything generated names, check the deny-list over every
+//! map (levels and map-named assets, their meshes and their materials, parent
+//! chains and textures), give everything generated names, check the deny-list over every
 //! generated name and text, and write the package and the local mapping.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,9 +15,13 @@ use sha2::{Digest, Sha256};
 use crate::container::{self, Source, WriteError};
 use crate::deny::denied_word;
 use crate::material::{MaterialRecord, Slot};
+use crate::meshpack::PackedMesh;
 use crate::pass::PassData;
 
-pub const SCHEMA_VERSION: u32 = 1;
+/// Format version of the art package. 1 was stage 1 (textures and materials
+/// only); 2 adds the meshes (`meshes.json`, `meshes/*.msh`). A schema 1 package
+/// is refused by [`crate::verify`] with a typed error (the format is unpublished).
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
@@ -60,6 +64,18 @@ pub struct SelectionStats {
     pub texture_assets_without_png: usize,
     pub unique_pngs: usize,
     pub other_slot_bindings_dropped: usize,
+    /// Seed meshes whose geometry was packed.
+    pub meshes_packed: usize,
+    /// Seed meshes whose geometry was read but could not be packed, by reason.
+    pub mesh_skips: BTreeMap<&'static str, usize>,
+    /// Seed meshes the levels place that are denied by the deny-list.
+    pub meshes_denied: usize,
+    /// Seed meshes the levels place that are not in the tarball or did not parse.
+    pub meshes_missing: usize,
+    /// Packed meshes that have more than one level of detail (level 0 is used).
+    pub meshes_multi_lod: usize,
+    /// Packed meshes whose source has polygons with more than three sides.
+    pub meshes_with_ngons: usize,
 }
 
 #[derive(Debug, Default)]
@@ -68,6 +84,8 @@ pub struct Selection {
     pub materials: BTreeMap<String, Effective>,
     /// Texture package of every kept texture.
     pub textures: BTreeSet<String>,
+    /// Package of every seed mesh that has packed geometry.
+    pub meshes: BTreeSet<String>,
     pub stats: SelectionStats,
 }
 
@@ -122,12 +140,30 @@ pub fn select(data: &PassData) -> Selection {
         .chain(data.level_meshes.iter())
         .collect();
     stats.seed_packages = seeds.len();
+    for placed in &data.level_meshes {
+        if data.meshes.contains_key(placed) {
+            continue;
+        }
+        if data.denied_packages.contains(placed) {
+            stats.meshes_denied += 1;
+        } else {
+            stats.meshes_missing += 1;
+        }
+    }
     let mut material_seeds: BTreeSet<String> = BTreeSet::new();
     let mut texture_seeds: BTreeSet<String> = BTreeSet::new();
     for seed in &seeds {
         if let Some(materials) = data.meshes.get(*seed) {
             stats.seed_meshes += 1;
             material_seeds.extend(materials.iter().cloned());
+            if let Some(record) = data.mesh_blobs.get(*seed) {
+                stats.meshes_packed += 1;
+                stats.meshes_multi_lod += usize::from(record.multi_lod);
+                stats.meshes_with_ngons += usize::from(record.has_ngons);
+                selection.meshes.insert((*seed).clone());
+            } else if let Some(reason) = data.mesh_skipped.get(*seed) {
+                *stats.mesh_skips.entry(reason).or_default() += 1;
+            }
         }
         if data.materials.contains_key(*seed) {
             material_seeds.insert((*seed).clone());
@@ -206,6 +242,27 @@ struct MaterialsFile<'a> {
 }
 
 #[derive(Serialize)]
+struct MeshOut {
+    id: String,
+    file: String,
+    vertices: usize,
+    triangles: usize,
+    bytes: u64,
+    sha256: String,
+    bbox_min: [f32; 3],
+    bbox_max: [f32; 3],
+    /// The material id of each slot of the mesh, `null` when the material was
+    /// not extracted (denied, missing or outside the content).
+    slots: Vec<Option<String>>,
+}
+
+#[derive(Serialize)]
+struct MeshesFile {
+    schema_version: u32,
+    meshes: Vec<MeshOut>,
+}
+
+#[derive(Serialize)]
 struct FileEntry {
     path: String,
     bytes: u64,
@@ -217,6 +274,10 @@ struct Counts {
     materials: usize,
     textures: usize,
     texture_bytes: u64,
+    meshes: usize,
+    vertices: u64,
+    triangles: u64,
+    mesh_bytes: u64,
 }
 
 #[derive(Serialize)]
@@ -251,7 +312,7 @@ fn neutral_blend(mode: Option<&str>) -> &'static str {
     }
 }
 
-const GENERIC_LICENCE: &str = "Textures and materials extracted from the CARLA content tarball.\n\
+const GENERIC_LICENCE: &str = "Textures, materials and meshes extracted from the CARLA content tarball.\n\
 Declared licence of the content: Creative Commons Attribution 4.0 International.\n\
 Attribution: CARLA Simulator, CVC/UAB, https://carla.org\n\
 Third-party content inside the tarball keeps its own licence and has not been verified.\n\
@@ -262,6 +323,15 @@ This package is pending verification and must not be redistributed until it has 
 struct Mapping<'a> {
     textures: Vec<MappingTexture<'a>>,
     materials: Vec<MappingMaterial<'a>>,
+    meshes: Vec<MappingMesh<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct MappingMesh<'a> {
+    id: String,
+    package: &'a str,
+    tar_path: &'a str,
+    slot_material_packages: &'a [Option<String>],
 }
 
 #[derive(Debug, Serialize)]
@@ -286,6 +356,15 @@ pub struct Summary {
     pub texture_bytes: u64,
     pub package_bytes: u64,
     pub package_sha256: String,
+    pub meshes: usize,
+    pub vertices: u64,
+    pub triangles: u64,
+    pub mesh_bytes: u64,
+    /// Meshes dropped by the sanity gate while writing, by reason.
+    pub meshes_rejected: BTreeMap<&'static str, usize>,
+    pub slots: usize,
+    /// Slots whose material was not extracted.
+    pub slots_unresolved: usize,
 }
 
 fn check_text(what: &str, text: &str) -> Result<(), BuildError> {
@@ -397,6 +476,76 @@ pub fn write_package(
         });
         mapping_materials.push(MappingMaterial { id, package });
     }
+    // Meshes: the sanity gate over every blob, ids in package order, slots
+    // pointing to the generated material ids.
+    let material_ids: BTreeMap<&str, &str> = mapping_materials
+        .iter()
+        .map(|m| (m.package, m.id.as_str()))
+        .collect();
+    let mut mesh_out: Vec<MeshOut> = Vec::new();
+    let mut mapping_meshes: Vec<MappingMesh> = Vec::new();
+    let mut meshes_rejected: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let (mut vertices, mut triangles, mut mesh_bytes) = (0u64, 0u64, 0u64);
+    let (mut slots_total, mut slots_unresolved) = (0usize, 0usize);
+    for package in &selection.meshes {
+        let record = &data.mesh_blobs[package];
+        let bytes = fs::read(&record.cache_file)?;
+        if sha256_hex(Sha256::digest(&bytes)) != record.sha256 {
+            return Err(BuildError::Io(std::io::Error::other(
+                "a cached mesh changed on disk",
+            )));
+        }
+        let verdict = PackedMesh::decode(&bytes)
+            .map_err(|_| "undecodable")
+            .and_then(|mesh| mesh.sanity(record.slots.len()));
+        if let Err(reason) = verdict {
+            *meshes_rejected.entry(reason).or_default() += 1;
+            continue;
+        }
+        let id = format!("g{:04}", mesh_out.len() + 1);
+        let name = format!("meshes/{id}.msh");
+        let slots: Vec<Option<String>> = record
+            .slots
+            .iter()
+            .map(|slot| {
+                slot.as_deref()
+                    .and_then(|p| material_ids.get(p))
+                    .map(|id| (*id).to_string())
+            })
+            .collect();
+        slots_total += slots.len();
+        slots_unresolved += slots.iter().filter(|s| s.is_none()).count();
+        vertices += record.vertices as u64;
+        triangles += record.triangles as u64;
+        mesh_bytes += bytes.len() as u64;
+        entries.push(FileEntry {
+            path: name.clone(),
+            bytes: bytes.len() as u64,
+            sha256: record.sha256.clone(),
+        });
+        mesh_out.push(MeshOut {
+            id: id.clone(),
+            file: name.clone(),
+            vertices: record.vertices,
+            triangles: record.triangles,
+            bytes: bytes.len() as u64,
+            sha256: record.sha256.clone(),
+            bbox_min: record.bbox_min,
+            bbox_max: record.bbox_max,
+            slots,
+        });
+        mapping_meshes.push(MappingMesh {
+            id,
+            package,
+            tar_path: &record.tar_path,
+            slot_material_packages: &record.slots,
+        });
+        files.insert(name, Source::Bytes(bytes));
+    }
+    let meshes_json = serde_json::to_vec_pretty(&MeshesFile {
+        schema_version: SCHEMA_VERSION,
+        meshes: mesh_out,
+    })?;
     let materials_json = serde_json::to_vec_pretty(&MaterialsFile {
         schema_version: SCHEMA_VERSION,
         materials: material_out,
@@ -419,6 +568,7 @@ pub fn write_package(
         .unwrap_or_else(|| GENERIC_LICENCE.to_string());
     for (name, bytes) in [
         ("materials.json", materials_json.as_slice()),
+        ("meshes.json", meshes_json.as_slice()),
         ("LICENSES", licences.as_bytes()),
     ] {
         entries.push(FileEntry {
@@ -432,7 +582,7 @@ pub fn write_package(
     let manifest = ManifestOut {
         schema_version: SCHEMA_VERSION,
         format: "carsymart",
-        stage: "textures_materials",
+        stage: "textures_materials_meshes",
         map,
         source: SourceOut {
             description: "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz",
@@ -446,6 +596,10 @@ pub fn write_package(
             materials: selection.materials.len(),
             textures: unique.len(),
             texture_bytes,
+            meshes: mapping_meshes.len(),
+            vertices,
+            triangles,
+            mesh_bytes,
         },
         files: entries,
     };
@@ -461,6 +615,10 @@ pub fn write_package(
     check_text(
         "materials.json",
         std::str::from_utf8(&materials_json).unwrap_or(""),
+    )?;
+    check_text(
+        "meshes.json",
+        std::str::from_utf8(&meshes_json).unwrap_or(""),
     )?;
     check_text("LICENSES", &licences)?;
 
@@ -482,6 +640,7 @@ pub fn write_package(
             })
             .collect(),
         materials: mapping_materials,
+        meshes: mapping_meshes,
     };
     let temporary = mapping_out.with_extension("json.tmp");
     fs::write(&temporary, serde_json::to_vec_pretty(&mapping)?)?;
@@ -492,5 +651,12 @@ pub fn write_package(
         texture_bytes,
         package_bytes: fs::metadata(out)?.len(),
         package_sha256: hash_file(out)?,
+        meshes: mapping.meshes.len(),
+        vertices,
+        triangles,
+        mesh_bytes,
+        meshes_rejected,
+        slots: slots_total,
+        slots_unresolved,
     })
 }

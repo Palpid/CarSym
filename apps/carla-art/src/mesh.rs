@@ -1,4 +1,5 @@
-//! The editor source of a static mesh (spike, not yet part of the art package).
+//! The editor source of a static mesh (read by the stage 2 extraction; the
+//! compact form that goes into the package is in `meshpack.rs`).
 //!
 //! An uncooked `StaticMesh` of the CARLA content keeps its geometry as source
 //! models: one chunked zlib block per level of detail in the bulk data after the
@@ -169,6 +170,10 @@ pub struct MeshLod {
     pub triangles: Vec<[u32; 3]>,
     /// The polygon group (material slot) of each triangle.
     pub triangle_group: Vec<u32>,
+    /// Number of polygons of the source. It equals the number of triangles when
+    /// every polygon is a triangle; fewer polygons than triangles means quads or
+    /// larger polygons that the editor already triangulated.
+    pub polygon_count: usize,
     /// `ImportedMaterialSlotName` of each polygon group.
     pub group_names: Vec<String>,
     /// UV sets: one `[u, v]` per vertex instance, origin at the top left.
@@ -371,6 +376,7 @@ impl MeshLod {
             instance_vertex,
             triangles,
             triangle_group,
+            polygon_count: polygons.present.len(),
             group_names,
             uv_sets: wanted.uv_sets,
             normals: wanted.normals,
@@ -602,10 +608,34 @@ pub fn source_models(package: &Package, data: &[u8]) -> Result<Vec<MeshLod>, Mes
     Ok(models)
 }
 
+/// The first source model (level of detail 0) of a mesh package and whether
+/// the package holds more levels of detail (which are not parsed).
+pub fn first_source_model(package: &Package, data: &[u8]) -> Result<(MeshLod, bool), MeshError> {
+    if !package
+        .exports
+        .iter()
+        .any(|e| package.export_class(e) == Some("StaticMesh"))
+    {
+        return Err(MeshError::NotAMesh);
+    }
+    let region = data
+        .get(package.exports_end()..)
+        .ok_or(PackageError::Table("bulk data"))?;
+    let tag = PACKAGE_TAG.to_le_bytes();
+    if !(region.starts_with(&tag) && region.get(4..8) == Some(&[0, 0, 0, 0])) {
+        return Err(MeshError::NoSource);
+    }
+    let (inflated, used) = unchunk_prefix(region, MAX_SOURCE_BYTES)?;
+    let lod = MeshLod::parse(&inflated)?;
+    let rest = region.get(used..).ok_or(MeshError::Truncated)?;
+    let more = rest.starts_with(&tag) && rest.get(4..8) == Some(&[0, 0, 0, 0]);
+    Ok((lod, more))
+}
+
 // The fixture builder is shared with the integration tests.
 #[cfg(test)]
 #[path = "../tests/common/mesh_source.rs"]
-mod fixture;
+pub(crate) mod fixture;
 
 #[cfg(test)]
 mod tests {

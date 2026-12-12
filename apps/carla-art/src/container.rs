@@ -5,7 +5,7 @@
 //! Deterministic: entries sorted by name, `MANIFEST.json` last, fixed mode,
 //! owner and time, no extra headers. Nothing is compressed, so nothing expands,
 //! and a name is never used as a path: the reader accepts only names made of
-//! `[a-z0-9._-]` with at most one `textures/` prefix.
+//! `[a-z0-9._-]` with at most one `textures/` or `meshes/` prefix.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -41,10 +41,13 @@ impl Default for ReadLimits {
     }
 }
 
-/// A valid entry name: one optional `textures/` prefix, then `[a-z0-9._-]`
-/// not starting with a dot, at most 99 bytes.
+/// A valid entry name: one optional `textures/` or `meshes/` prefix, then
+/// `[A-Za-z0-9._-]` not starting with a dot, at most 99 bytes.
 pub fn valid_name(name: &str) -> bool {
-    let leaf = name.strip_prefix("textures/").unwrap_or(name);
+    let leaf = name
+        .strip_prefix("textures/")
+        .or_else(|| name.strip_prefix("meshes/"))
+        .unwrap_or(name);
     !leaf.is_empty()
         && name.len() < 100
         && !leaf.starts_with('.')

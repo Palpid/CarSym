@@ -1,7 +1,10 @@
 //! The single streaming pass over the tarball. For every package it reads the
 //! header, decides what it is and keeps only what the later steps need:
 //!
-//! * static meshes: the packages of their materials (the mesh is not kept);
+//! * static meshes: the packages of their materials and, for the meshes the map
+//!   places (its levels come before the meshes in the tarball; see
+//!   [`Options::all_meshes`]), the geometry of level of detail 0 in the compact
+//!   blob of `meshpack.rs`, spilled to the cache like a texture;
 //! * levels of the chosen map: the static meshes they place;
 //! * materials and material instances: a [`MaterialRecord`];
 //! * textures: the source PNG, spilled to a cache directory (the closure of the
@@ -19,6 +22,8 @@ use sha2::{Digest, Sha256};
 
 use crate::deny::deny_reason;
 use crate::material::{MaterialClass, MaterialRecord, read_material};
+use crate::mesh::{MeshError, first_source_model, material_slots};
+use crate::meshpack::{self, PackError};
 use crate::texture::{TextureError, source_png};
 use crate::uasset::{Package, PackageError, Summary};
 
@@ -30,6 +35,13 @@ pub enum PassError {
     Cache(#[from] std::io::Error),
     #[error("the texture cache would exceed {0} bytes")]
     CacheFull(u64),
+    #[error("the mesh cache would exceed {0} bytes")]
+    MeshCacheFull(u64),
+    #[error(
+        "{0} meshes placed by a level of the map were seen before that level and not read; \
+         run again with --all-meshes"
+    )]
+    LevelAfterMesh(usize),
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +56,10 @@ pub struct Limits {
     pub max_png: usize,
     /// Total bytes of source PNGs spilled to the cache.
     pub max_cache: u64,
+    /// Largest mesh package read whole.
+    pub max_mesh_file: usize,
+    /// Total bytes of mesh blobs spilled to the cache.
+    pub max_mesh_cache: u64,
 }
 
 impl Default for Limits {
@@ -54,6 +70,8 @@ impl Default for Limits {
             max_texture_file: 512 << 20,
             max_png: 256 << 20,
             max_cache: 24 << 30,
+            max_mesh_file: 256 << 20,
+            max_mesh_cache: 8 << 30,
         }
     }
 }
@@ -65,6 +83,12 @@ pub struct Options {
     /// Directory for the spilled source PNGs; created if missing.
     pub cache_dir: PathBuf,
     pub limits: Limits,
+    /// Read the geometry of every non-denied static mesh, not only of the ones
+    /// the map places. The default (`false`) reads a mesh only when its path
+    /// names the map or a level of the map already listed it, which holds when
+    /// the levels come first in the tarball (they do in the pinned one); a mesh
+    /// that a later level places is then a typed error, never a silent loss.
+    pub all_meshes: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -75,6 +99,27 @@ pub struct TextureRecord {
     pub png_sha256: String,
     pub png_size: u64,
     pub cache_file: PathBuf,
+}
+
+/// A mesh whose geometry was read and packed; the blob is in `cache_file`.
+#[derive(Debug, Clone)]
+pub struct MeshRecord {
+    pub tar_path: String,
+    pub cache_file: PathBuf,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub bytes: u64,
+    pub sha256: String,
+    pub bbox_min: [f32; 3],
+    pub bbox_max: [f32; 3],
+    /// The material package of each slot (polygon group) when it could be
+    /// resolved.
+    pub slots: Vec<Option<String>>,
+    /// The package holds more than one level of detail; only level 0 is read.
+    pub multi_lod: bool,
+    /// The source has polygons with more than three sides (already
+    /// triangulated by the editor).
+    pub has_ngons: bool,
 }
 
 /// Counts of everything the pass saw; the report prints them.
@@ -92,6 +137,13 @@ pub struct Counts {
     pub too_large: u64,
     pub denied: BTreeMap<&'static str, u64>,
     pub cache_bytes: u64,
+    /// Static meshes whose geometry was read and packed.
+    pub meshes_packed: u64,
+    /// Static meshes not read because no level of the map placed them.
+    pub meshes_deferred: u64,
+    /// Static meshes that could not be packed, by reason (typed, never silent).
+    pub mesh_skips: BTreeMap<&'static str, u64>,
+    pub mesh_cache_bytes: u64,
 }
 
 /// Everything collected by the pass.
@@ -112,6 +164,12 @@ pub struct PassData {
     pub meshes: BTreeMap<String, Vec<String>>,
     pub materials: BTreeMap<String, MaterialRecord>,
     pub textures: BTreeMap<String, TextureRecord>,
+    /// Packed geometry of the static meshes that were read.
+    pub mesh_blobs: BTreeMap<String, MeshRecord>,
+    /// Why a read mesh could not be packed.
+    pub mesh_skipped: BTreeMap<String, &'static str>,
+    /// Static meshes not read (not placed by any level seen so far).
+    pub mesh_deferred: BTreeSet<String>,
 }
 
 /// `Static/Foo/Bar.uasset` is the package `/Game/Carla/Static/Foo/Bar`.
@@ -132,6 +190,29 @@ fn read_exact_data<R: Read>(reader: &mut TarReader<R>, count: usize) -> Result<V
         out.extend_from_slice(&buffer[..n]);
     }
     Ok(out)
+}
+
+/// The typed reason a mesh could not be read.
+fn mesh_reason(error: MeshError) -> &'static str {
+    match error {
+        MeshError::NoSource => "no_source",
+        MeshError::Unsupported(_) => "unsupported_layout",
+        MeshError::Limit(_) => "limit",
+        MeshError::NotAMesh => "not_a_mesh",
+        MeshError::Truncated
+        | MeshError::Inconsistent(_)
+        | MeshError::Text
+        | MeshError::Bulk(_)
+        | MeshError::Package(_)
+        | MeshError::Inflate(_) => "damaged_source",
+    }
+}
+
+fn pack_reason(error: PackError) -> &'static str {
+    match error {
+        PackError::Limit(_) => "limit",
+        PackError::Encode(_) | PackError::Damaged(_) => "unencodable",
+    }
 }
 
 fn bump(map: &mut BTreeMap<&'static str, u64>, key: &'static str) {
@@ -252,7 +333,16 @@ impl Pass<'_> {
                     imported_packages(&package, &["Material", "MaterialInstanceConstant"]);
                 self.data
                     .meshes
-                    .insert(package_name, materials.into_iter().collect());
+                    .insert(package_name.clone(), materials.into_iter().collect());
+                let wanted = self.options.all_meshes
+                    || in_map
+                    || self.data.level_meshes.contains(&package_name);
+                if wanted {
+                    self.mesh(reader, entry, &package, bytes, package_name, size)?;
+                } else {
+                    self.data.counts.meshes_deferred += 1;
+                    self.data.mesh_deferred.insert(package_name);
+                }
             }
             Kind::Material | Kind::Instance => {
                 let (class, limit) = if kind_of(&package) == Kind::Material {
@@ -280,6 +370,84 @@ impl Pass<'_> {
             Kind::Texture => self.texture(reader, entry, package, bytes, package_name, size)?,
             Kind::Other => {}
         }
+        Ok(())
+    }
+
+    fn skip_mesh(&mut self, package_name: String, reason: &'static str) {
+        bump(&mut self.data.counts.mesh_skips, reason);
+        self.data.mesh_skipped.insert(package_name, reason);
+    }
+
+    /// Reads level of detail 0 of a static mesh, packs it and spills the blob.
+    fn mesh<R: Read>(
+        &mut self,
+        reader: &mut TarReader<R>,
+        entry: &TarEntry,
+        package: &Package,
+        mut bytes: Vec<u8>,
+        package_name: String,
+        size: usize,
+    ) -> Result<(), PassError> {
+        if size > self.options.limits.max_mesh_file {
+            self.skip_mesh(package_name, "too_large");
+            return Ok(());
+        }
+        bytes.extend(read_exact_data(reader, size - bytes.len())?);
+        let packed = (|| -> Result<_, &'static str> {
+            let (lod, multi_lod) = first_source_model(package, &bytes).map_err(mesh_reason)?;
+            let slots = material_slots(package, &bytes).map_err(mesh_reason)?;
+            let has_ngons = lod.polygon_count != lod.triangles.len();
+            // A slot is the material of the group of the same imported name.
+            let resolved: Vec<Option<String>> = lod
+                .group_names
+                .iter()
+                .map(|name| {
+                    slots
+                        .iter()
+                        .find(|s| s.imported_slot_name == *name)
+                        .and_then(|s| s.material.as_deref())
+                        .and_then(|m| m.rsplit_once('.').map(|(package, _)| package))
+                        .filter(|p| p.starts_with("/Game/"))
+                        .map(str::to_string)
+                })
+                .collect();
+            let encoded = meshpack::encode(&lod).map_err(pack_reason)?;
+            Ok((encoded, resolved, multi_lod, has_ngons))
+        })();
+        let (encoded, slots, multi_lod, has_ngons) = match packed {
+            Ok(done) => done,
+            Err(reason) => {
+                self.skip_mesh(package_name, reason);
+                return Ok(());
+            }
+        };
+        let blob = encoded.bytes.len() as u64;
+        if self.data.counts.mesh_cache_bytes + blob > self.options.limits.max_mesh_cache {
+            return Err(PassError::MeshCacheFull(self.options.limits.max_mesh_cache));
+        }
+        let cache_file = self
+            .options
+            .cache_dir
+            .join(format!("{:06}.msh", self.data.mesh_blobs.len()));
+        fs::write(&cache_file, &encoded.bytes)?;
+        self.data.counts.mesh_cache_bytes += blob;
+        self.data.counts.meshes_packed += 1;
+        self.data.mesh_blobs.insert(
+            package_name,
+            MeshRecord {
+                tar_path: entry.path.clone(),
+                cache_file,
+                vertices: encoded.vertices,
+                triangles: encoded.triangles,
+                bytes: blob,
+                sha256: sha256_hex(Sha256::digest(&encoded.bytes)),
+                bbox_min: encoded.bbox_min,
+                bbox_max: encoded.bbox_max,
+                slots,
+                multi_lod,
+                has_ngons,
+            },
+        );
         Ok(())
     }
 
@@ -349,14 +517,23 @@ pub fn run<R: Read>(reader: &mut TarReader<R>, options: &Options) -> Result<Pass
     while let Some(entry) = reader.next_entry()? {
         pass.entry(reader, &entry)?;
     }
+    // A level that came after the meshes it places: those meshes were not read.
+    let late = pass
+        .data
+        .mesh_deferred
+        .intersection(&pass.data.level_meshes)
+        .count();
+    if late > 0 {
+        return Err(PassError::LevelAfterMesh(late));
+    }
     Ok(pass.data)
 }
 
-/// Removes the spilled PNGs (and nothing else) from `dir`.
+/// Removes the spilled PNGs and mesh blobs (and nothing else) from `dir`.
 pub fn clear_cache(dir: &Path) -> std::io::Result<()> {
     for item in fs::read_dir(dir)? {
         let path = item?.path();
-        if path.extension().is_some_and(|e| e == "png") && path.is_file() {
+        if path.extension().is_some_and(|e| e == "png" || e == "msh") && path.is_file() {
             fs::remove_file(path)?;
         }
     }

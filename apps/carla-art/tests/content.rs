@@ -228,6 +228,29 @@ fn the_container_round_trips_and_is_deterministic() {
 }
 
 #[test]
+fn only_the_two_known_prefixes_are_valid_names() {
+    for good in [
+        "meshes/g0001.msh",
+        "textures/t0001.png",
+        "meshes.json",
+        "LICENSES",
+    ] {
+        assert!(container::valid_name(good), "{good}");
+    }
+    for bad in [
+        "meshes/meshes/g.msh",
+        "meshes/textures/t.png",
+        "other/x",
+        "meshes/",
+        "meshes/.hidden",
+        "meshes/../x",
+        "/meshes/x",
+    ] {
+        assert!(!container::valid_name(bad), "{bad}");
+    }
+}
+
+#[test]
 fn the_container_refuses_bad_names_damage_and_limits() {
     let mut bad = entries();
     bad.insert("../escape".to_string(), vec![1]);

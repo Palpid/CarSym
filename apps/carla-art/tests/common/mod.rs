@@ -384,6 +384,55 @@ pub fn mesh_package(materials: &[&str]) -> Vec<u8> {
     b.build()
 }
 
+/// A chunked zlib block (the container of texture sources and mesh sources).
+pub fn chunked_block(raw: &[u8]) -> Vec<u8> {
+    let compressed = zlib_stored(raw);
+    let mut t = TAG.to_le_bytes().to_vec();
+    t.extend_from_slice(&0u32.to_le_bytes());
+    t.extend_from_slice(&131_072i64.to_le_bytes());
+    t.extend_from_slice(&(compressed.len() as i64).to_le_bytes());
+    t.extend_from_slice(&(raw.len() as i64).to_le_bytes());
+    t.extend_from_slice(&(compressed.len() as i64).to_le_bytes());
+    t.extend_from_slice(&(raw.len() as i64).to_le_bytes());
+    t.extend(compressed);
+    t
+}
+
+/// A static mesh package with real geometry: it imports the given material
+/// packages, has one slot per `(slot name, index into materials)` entry (`None`
+/// = no material) and one source block per description.
+pub fn mesh_package_with_source(
+    materials: &[&str],
+    slots: &[(&str, Option<usize>)],
+    descriptions: &[Vec<u8>],
+) -> Vec<u8> {
+    let mut b = PackageBuilder::new();
+    let class = b.import("/Script/CoreUObject", "Class", 0, "StaticMesh");
+    let imports: Vec<i32> = materials
+        .iter()
+        .map(|m| b.import_object("MaterialInstanceConstant", m, m.rsplit('/').next().unwrap()))
+        .collect();
+    let slot_structs: Vec<Vec<u8>> = slots
+        .iter()
+        .map(|(name, material)| {
+            terminated(&mut b, |p| {
+                let p = match material {
+                    Some(i) => p.object("MaterialInterface", imports[*i]),
+                    None => p,
+                };
+                p.name_value("MaterialSlotName", name)
+                    .name_value("ImportedMaterialSlotName", name)
+            })
+        })
+        .collect();
+    let data = terminated(&mut b, |p| {
+        p.struct_array("StaticMaterials", "StaticMaterial", slot_structs)
+    });
+    b.export(class, "Mesh", data);
+    b.tail = descriptions.iter().flat_map(|d| chunked_block(d)).collect();
+    b.build()
+}
+
 /// A level package that places the given static meshes.
 pub fn level_package(meshes: &[&str]) -> Vec<u8> {
     let mut b = PackageBuilder::new();

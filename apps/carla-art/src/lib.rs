@@ -1,9 +1,12 @@
-//! Offline art extractor, stage 1 (textures and materials only).
+//! Offline art extractor: stage 1 (textures and materials) and stage 2 (static
+//! meshes).
 //!
 //! Streams the CARLA content tarball once (system `gzip -dc`, through the
 //! reader of `carla-inventory`) and writes an optional, separate art package
 //! (`.carsymart`, see `docs/ART_PACKAGE.md`) with the source PNGs of the
-//! textures of one map and a neutral JSON of its materials. Vehicles and
+//! textures of one map, a neutral JSON of its materials, and the geometry of
+//! the static meshes the map places (level of detail 0, compact blobs, a slot
+//! table per mesh pointing to the materials). Vehicles and
 //! anything the deny-list names never enter. No game code uses this crate and
 //! the simulation never needs its output.
 //!
@@ -16,6 +19,7 @@ pub mod deny;
 pub mod inflate;
 pub mod material;
 pub mod mesh;
+pub mod meshpack;
 pub mod pass;
 pub mod png;
 pub mod texture;
@@ -30,6 +34,7 @@ use carla_inventory::{InventoryError, with_tar_gz};
 
 pub use build::{BuildError, Selection, Summary, select, write_package};
 pub use pass::{Limits, Options, PassData, PassError};
+pub use verify::{ReadMesh, read_meshes};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArtError {

@@ -1,4 +1,5 @@
-//! `carla-art extract|verify|probe|probe-mesh`; see `docs/ART_PACKAGE.md`.
+//! `carla-art extract|verify|export-mesh|probe|probe-mesh`; see
+//! `docs/ART_PACKAGE.md`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -10,13 +11,17 @@ use carla_art::{ExtractJob, extract, verify_file};
 const USAGE: &str = "\
 usage:
   carla-art extract <content.tar.gz> --out <map.carsymart> --mapping <mapping.json>
-                    [--cache <dir>] [--map Town05] [--max-texture-mib 4096]
+                    [--cache <dir>] [--map Town05] [--max-texture-mib 4096] [--all-meshes]
   carla-art verify <map.carsymart>
+  carla-art export-mesh <map.carsymart> --out-dir <dir> [--id g0001]... [--first N]
   carla-art probe <package.uasset>
   carla-art probe-mesh <mesh.uasset> [--obj <out.obj>]
-extract streams the tarball once and writes the art package (textures and materials of
-the map) and a local mapping of generated ids to original paths, which must never be
-committed. verify checks a package. probe prints what is read from one package.
+extract streams the tarball once and writes the art package (textures, materials and static
+meshes of the map; --all-meshes reads the geometry of every non-denied mesh, needed only if a
+level could come after the meshes it places) and a local mapping of generated ids to original paths, which must never be
+committed. verify checks a package, including the sanity gate of every mesh. export-mesh
+reads meshes BACK from a package and writes Wavefront OBJ files (dev helper for a visual
+check; use a directory outside the repository, for example target/tmp). probe prints what is read from one package.
 probe-mesh recovers the geometry of one static mesh package (spike, stage 2) and prints
 its numbers; --obj writes a Wavefront OBJ of the first level of detail (metres, Z up,
 right-handed) for a quick look, to a path outside the repository (for example target/tmp).";
@@ -31,6 +36,7 @@ fn main() -> ExitCode {
     match args.next().as_deref() {
         Some("extract") => run_extract(args.collect()),
         Some("verify") => run_verify(args.collect()),
+        Some("export-mesh") => run_export_mesh(args.collect()),
         Some("probe") => run_probe(args.collect()),
         Some("probe-mesh") => run_probe_mesh(args.collect()),
         _ => fail("a subcommand is required"),
@@ -42,11 +48,13 @@ fn run_extract(args: Vec<String>) -> ExitCode {
     let (mut tarball, mut out, mut mapping, mut cache) = (None, None, None, None);
     let mut map = "Town05".to_string();
     let mut max_mib = 4096u64;
+    let mut all_meshes = false;
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--out" => out = it.next(),
             "--mapping" => mapping = it.next(),
             "--cache" => cache = it.next(),
+            "--all-meshes" => all_meshes = true,
             "--map" => map = it.next().unwrap_or_default(),
             "--max-texture-mib" => {
                 max_mib = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -75,6 +83,7 @@ fn run_extract(args: Vec<String>) -> ExitCode {
             map,
             cache_dir: cache,
             limits: Limits::default(),
+            all_meshes,
         },
         max_texture_bytes: max_mib << 20,
     };
@@ -101,8 +110,31 @@ fn run_extract(args: Vec<String>) -> ExitCode {
             println!("textures without a PNG: {:?}", c.textures_without_png);
             println!("selection: {s:?}");
             println!(
+                "meshes: {} packed in the pass, {} deferred (not placed by the map), skipped by reason (all read): {:?}",
+                c.meshes_packed, c.meshes_deferred, c.mesh_skips
+            );
+            println!(
+                "closure meshes: {} packed, skipped {:?}, denied {}, missing {}, multi-LOD {} (LOD0 used), with polygons over 3 sides {}",
+                s.meshes_packed,
+                s.mesh_skips,
+                s.meshes_denied,
+                s.meshes_missing,
+                s.meshes_multi_lod,
+                s.meshes_with_ngons
+            );
+            println!(
                 "package: {} materials, {} textures, {} texture bytes, {} bytes, SHA-256 {}",
                 p.materials, p.textures, p.texture_bytes, p.package_bytes, p.package_sha256
+            );
+            println!(
+                "mesh section: {} meshes, {} vertices, {} triangles, {} bytes, rejected by the sanity gate {:?}, slots {} (unresolved {})",
+                p.meshes,
+                p.vertices,
+                p.triangles,
+                p.mesh_bytes,
+                p.meshes_rejected,
+                p.slots,
+                p.slots_unresolved
             );
             ExitCode::SUCCESS
         }
@@ -120,8 +152,15 @@ fn run_verify(args: Vec<String>) -> ExitCode {
     match verify_file(path.as_ref()) {
         Ok(v) => {
             println!(
-                "ok: {} files, {} textures, {} materials, source SHA-256 {}",
-                v.files, v.textures, v.materials, v.tarball_sha256
+                "ok: {} files, {} textures, {} materials, {} meshes ({} vertices, {} triangles, {} bytes), source SHA-256 {}",
+                v.files,
+                v.textures,
+                v.materials,
+                v.meshes,
+                v.vertices,
+                v.triangles,
+                v.mesh_bytes,
+                v.tarball_sha256
             );
             ExitCode::SUCCESS
         }
@@ -130,6 +169,62 @@ fn run_verify(args: Vec<String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_export_mesh(args: Vec<String>) -> ExitCode {
+    let mut it = args.into_iter();
+    let (mut path, mut dir, mut first) = (None, None, None);
+    let mut ids: Vec<String> = Vec::new();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--out-dir" => dir = it.next(),
+            "--id" => ids.extend(it.next()),
+            "--first" => first = it.next().and_then(|v| v.parse::<usize>().ok()),
+            other if other.starts_with('-') => return fail(&format!("unknown option {other}")),
+            other => {
+                if path.replace(other.to_string()).is_some() {
+                    return fail("only one input file");
+                }
+            }
+        }
+    }
+    let (Some(path), Some(dir)) = (path, dir) else {
+        return fail("export-mesh needs a package and --out-dir");
+    };
+    let result = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            carla_art::verify::check_package(&bytes).map_err(|e| e.to_string())?;
+            carla_art::read_meshes(&bytes, &ids).map_err(|e| e.to_string())
+        });
+    let meshes = match result {
+        Ok(meshes) => meshes,
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        eprintln!("carla-art: {error}");
+        return ExitCode::FAILURE;
+    }
+    for read in meshes.iter().take(first.unwrap_or(usize::MAX)) {
+        // File names are generated ids, never taken from the input path.
+        let out = std::path::Path::new(&dir).join(format!("{}.obj", read.info.id));
+        if let Err(error) = std::fs::write(&out, read.mesh.to_obj(&read.info.slots)) {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+        println!(
+            "{}: {} vertices, {} triangles, {} slots -> {}",
+            read.info.id,
+            read.info.vertices,
+            read.info.triangles,
+            read.info.slots.len(),
+            out.display()
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 fn run_probe(args: Vec<String>) -> ExitCode {

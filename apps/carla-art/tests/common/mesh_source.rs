@@ -75,6 +75,23 @@ pub fn tetra() -> Vec<u8> {
 /// The same solid with its vertices at the given ids of a container of
 /// `vertex_size` slots and an edge container of `edge_size` slots.
 pub fn tetra_sparse(vertex_ids: &[usize; 4], vertex_size: usize, edge_size: usize) -> Vec<u8> {
+    tetra_full(vertex_ids, vertex_size, edge_size, 1)
+}
+
+/// The same solid with `per_polygon` triangles in every polygon (1, 2 or 4):
+/// two triangles per polygon make quads, four make one polygon with 4 sides
+/// worth of triangles. The slot of a polygon is 0 for the first half, else 1.
+pub fn tetra_polygons(per_polygon: usize) -> Vec<u8> {
+    tetra_full(&[0, 1, 2, 3], 4, 6, per_polygon)
+}
+
+fn tetra_full(
+    vertex_ids: &[usize; 4],
+    vertex_size: usize,
+    edge_size: usize,
+    per_polygon: usize,
+) -> Vec<u8> {
+    let polygons = 4 / per_polygon;
     let positions: [[f32; 3]; 4] = [
         [0.0, 0.0, 0.0],
         [100.0, 0.0, 0.0],
@@ -96,10 +113,10 @@ pub fn tetra_sparse(vertex_ids: &[usize; 4], vertex_size: usize, edge_size: usiz
         b.i32(0);
         b.i32(1);
     }
-    b.container(4);
-    for p in 0..4 {
+    b.container(polygons);
+    for p in 0..polygons {
         b.i32(0);
-        b.i32(i32::from(p >= 2));
+        b.i32(i32::from(p * per_polygon >= 2));
     }
     b.container(2);
     // vertex set
@@ -117,7 +134,7 @@ pub fn tetra_sparse(vertex_ids: &[usize; 4], vertex_size: usize, edge_size: usiz
     b.i32(6);
     b.i32(1);
     b.attribute("IsHard", 5, 1, 6, &[1; 6]);
-    b.i32(4);
+    b.i32(polygons as i32);
     b.i32(0);
     // group set
     b.i32(2);
@@ -137,7 +154,7 @@ pub fn tetra_sparse(vertex_ids: &[usize; 4], vertex_size: usize, edge_size: usiz
         b.i32(3 * t);
         b.i32(3 * t + 1);
         b.i32(3 * t + 2);
-        b.i32(t);
+        b.i32(t / per_polygon as i32);
     }
     b.i32(4);
     b.i32(0);
