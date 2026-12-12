@@ -172,7 +172,7 @@ All 303 PNG files decode with Pillow, and their sizes equal the ones in `materia
 
 **Deviations from the design.** Textures are not resized or converted to KTX2 or WebP: no image library is allowed and writing an encoder was out of scope, so the package is 421 MB, not under 100 MB. The Town05 set is the closure of its levels, not "a few hundred meshes": materials are not shared per mesh but per package, so the 160 materials cover 1 640 meshes. Vehicles are excluded entirely (stage 3 of the order of work), as are textures of any package whose path carries a maker, model, logo or plate word; the list over-excludes on purpose.
 
-**Open points.** The `micro` and `c3` exclusions are brand words used as plain words (a skin texture, a building code); a reviewer may want them back. 16 materials have no texture (constants only). The deny-list is on names: a texture whose pixels show a logo under a harmless name is not detectable here and is why the package stays `pending_verification`. Stage 2 (meshes) is not started; see the recommendation in `odd/tasks/h3-carla-maps.md`.
+**Open points.** The `micro` and `c3` exclusions are brand words used as plain words (a skin texture, a building code); a reviewer may want them back. 16 materials have no texture (constants only). The deny-list is on names: a texture whose pixels show a logo under a harmless name is not detectable here and is why the package stays `pending_verification`. Stage 2 (meshes) is built, see the next sections.
 
 ## Art extractor, stage 2 spike: static mesh geometry (H3-9, spike done)
 
@@ -195,3 +195,33 @@ All 303 PNG files decode with Pillow, and their sizes equal the ones in `materia
 **Cost of the full extraction** (not started): about 3-4 days. The reader exists; what is left is a mesh section in the `.carsymart` format (positions, indices, UV sets and normals per mesh and one slot table per mesh pointing to the stage 1 material ids; quantisation to keep 1 640 meshes small), the closure of the map reusing the stage 1 pass (meshes are spilled like textures, they are small: 100-200 kB each), the run over the tarball (one pass, 20-40 min) and a verification that checks every mesh. Meshes under `Static/Building/00_Opt/Bridge/SM_MERGED_*` are 768-782 bytes and carry no source (typed `NoSource`); they and other geometry that is not a static mesh (HLOD, instanced foliage) will be counted in the report.
 
 **Risks.** (1) Five samples is little: a mesh with polygons of more than three sides, an attribute type not seen, or a source model of another editor version is untested and would be a typed error, not a silent loss. (2) Meshes with several source models are read (LODs) but only the first is meant for the package. (3) Some meshes (leaf cards, foliage) are open surfaces, so volume is not a general check; the checks above are per-index validity and bounding boxes. (4) The editor geometry is the source before the engine's own processing (no lightmap UVs, no tangents are carried): enough for a presentation layer, which computes them. (5) The deny-list works on package names; a mesh whose shape is a logo under a harmless name is not detectable, as for textures.
+
+## Art extractor, stage 2: static meshes (H3-9, built)
+
+`carla-art extract` now also packs the geometry of every static mesh of the Town05 closure into the same `.carsymart` (format version 2: `meshes.json` with a slot table per mesh, `meshes/gNNNN.msh` blobs; layout and rules in `docs/ART_PACKAGE.md`, "Meshes" and "Mesh blobs"). The reader of the spike (`mesh.rs`) is the source; `meshpack.rs` encodes level of detail 0 (positions, normals as snorm16, UV0, indices grouped by slot) in the project frame and decodes it strictly. The pass is still **one** pass over the tarball: the 11 levels of Town05 come before the meshes in the tarball, so a mesh is read only when its path names the map or a level already listed it (1 640 of 32 760), and `--all-meshes` reads every non-denied mesh if that ever stops being true (a level after the mesh it places is a typed error, never a silent loss).
+
+**Findings from the first full run** (the five spike samples were not enough, as the spike warned): the first run packed only 627 of 1 640 meshes. Two source layouts that no sample had were found on real data and are now read, with hand-built fixtures:
+
+1. Road and lane-marking meshes store, per polygon, its **perimeter contour** (a side count and vertex-instance indices) and **no triangle container**. The triangles are derived (a contour of 3 is one triangle; larger ones are ear-clipped). The winding was checked against the stored normals of the whole package: 384 261 of 384 289 triangles (99.993 %) have a geometric normal that agrees with the stored one after the frame conversion, so the order of the contour is the same clockwise-in-the-editor order of the stored triangles.
+2. Some meshes (25 lane-marking nodes) store the attribute arrays **indexed by element id up to the last allocated id**, free slots included, instead of one value per allocated element; both forms are read.
+
+**Result on the pinned tarball** (two full extractions, run at once on the same disk, 27.7 min wall and 13.4 min CPU each):
+
+| | |
+|---|---|
+| Seed meshes of the Town05 closure | 1 640 read, **1 640 packed**, 0 skipped (no `no_source`, no unsupported layout, no damaged source); 23 more meshes placed by the levels are excluded by the deny-list (vehicles, signage words); 0 placed meshes missing from the tarball |
+| Other non-denied meshes | 31 120 not read (not placed by the map) |
+| Level of detail | 13 meshes have more than one level; level 0 is packed |
+| Polygons over 3 sides | 0 meshes with a contour above 3 sides or fewer polygons than triangles (all contours are triangles) |
+| Geometry | 426 088 render vertices, 385 705 triangles; median mesh 2 536 bytes, largest 1 131 608 bytes (33 486 triangles) |
+| Mesh section | 13 483 958 bytes (3.1 % of the package) |
+| Slots | 2 040 in 1 640 meshes (1 439 meshes with one slot, 166 with two, 25 with three, 4 with four); 1 819 point to one of the 160 materials, 221 (10.8 %) have no extracted material (engine material, a material the deny-list drops, one not in the tarball) |
+| Package | 436 812 288 bytes (texture PNGs 420 730 119), SHA-256 `5f3d1342...1f1f2`; 1 946 files |
+| Determinism | the two extractions are byte-identical (same SHA-256, `cmp`; the mapping file is identical too) |
+| Sanity gate | 0 meshes rejected while writing; `carla-art verify`: `ok: 1946 files, 303 textures, 160 materials, 1640 meshes (426088 vertices, 385705 triangles, 13483958 bytes)` |
+
+**Visual check.** Three meshes were read back **from the package** with `carla-art export-mesh` (not from the source) and drawn with matplotlib from the OBJ: an eight-storey block 8.4 x 8.6 x 17.4 m with its floors, windows and a flat roof; a 12-sided tower 18 x 18 x 41 m; and a curved road piece of 127 x 156 m with its lane panels. All three are recognisable and have the right proportions in metres, Z up.
+
+**Placements.** Not extracted (the package holds each mesh once). How they are stored and what it takes is in `docs/ART_PACKAGE.md`, "Placements (design note)": actors and components of the sublevels with `RelativeLocation/Rotation/Scale3D` structs, an `AttachParent` chain, Blueprint actors whose meshes live in the Blueprint class, and instanced and foliage components with per-instance arrays; about 4 to 7 days, Blueprint templates being the risk.
+
+**Open points.** The textures stay unresized (436 MB package). Only UV0 and level of detail 0 are carried. 221 slots have no material (they render with a default). The 23 level-placed meshes excluded by the deny-list leave holes in the map (not extracted, so a presentation layer must tolerate absent meshes). Whether a mesh is CARLA-made is not decidable here; the package stays `pending_verification`. Vehicles are a separate decision (H3-10).

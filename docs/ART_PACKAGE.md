@@ -1,13 +1,13 @@
 # Art package (`.carsymart`)
 
-An optional package, separate from the map package (`.carsymmap`), that carries the art of one map: stage 1 holds the **textures and materials**; meshes (stage 2) are not built yet. The simulation, the server, the CLI and the MCP server never need it; only a presentation layer reads it, and a map works without it. It is made offline by `apps/carla-art` from the CARLA content tarball and is never committed: every package is `pending_verification` and `ships_in_distribution: false` until a person has reviewed it (`assets/assets-manifest.json`, record `carla-art-package-format`).
+An optional package, separate from the map package (`.carsymmap`), that carries the art of one map: the **textures and materials** (stage 1) and the **static meshes** (stage 2, format version 2). Vehicles are not included (H3-10). The simulation, the server, the CLI and the MCP server never need it; only a presentation layer reads it, and a map works without it. It is made offline by `apps/carla-art` from the CARLA content tarball and is never committed: every package is `pending_verification` and `ships_in_distribution: false` until a person has reviewed it (`assets/assets-manifest.json`, record `carla-art-package-format`).
 
 ## Container
 
 An uncompressed POSIX ustar archive, the same family as `.carsymmap` (`crates/sim-assets/src/archive.rs`). That reader accepts only the five fixed names of a map package, so the art package has its own reader and writer in `apps/carla-art/src/container.rs`. Rules:
 
 - Regular files only, mode `0644`, owner and time zero, no pax or GNU headers, no directory entries.
-- Names are `[A-Za-z0-9._-]`, not starting with a dot, with at most one `textures/` prefix; less than 100 bytes. A name is never used as a file-system path by the reader.
+- Names are `[A-Za-z0-9._-]`, not starting with a dot, with at most one `textures/` or `meshes/` prefix; less than 100 bytes. A name is never used as a file-system path by the reader.
 - Entries are sorted by name and `MANIFEST.json` is **last**, so the manifest can list the hash of everything before it. Two runs over the same tarball give the same bytes.
 - No compression, so nothing expands. The reader refuses unknown names, duplicates, bad checksums, trailing data, and entries or totals above its limits (128 MiB per entry, 2 GiB in total, 20 000 entries).
 
@@ -17,8 +17,10 @@ An uncompressed POSIX ustar archive, the same family as `.carsymmap` (`crates/si
 |---|---|
 | `LICENSES` | Attribution ("CARLA Simulator, CVC/UAB, <https://carla.org>"), the declared licence (CC-BY-4.0), the statement that third-party content is not verified, and the licence file of the source tarball verbatim when it has one. No text of any authorization letter. |
 | `materials.json` | `schema_version`, `materials[]` and `textures[]` (below). |
+| `meshes.json` | `schema_version` and `meshes[]`: the slot table of every mesh (see "Meshes"). |
+| `meshes/gNNNN.msh` | One compact blob per mesh (see "Mesh blobs"). |
 | `textures/tNNNN.png` | The source PNG of each texture, byte for byte as stored in the content package (not re-encoded, not resized). Identical images are stored once. |
-| `MANIFEST.json` | `schema_version`, `format: "carsymart"`, `stage`, `map`, `source` (tarball name, SHA-256 and size), `licence`, `redistribution: "pending_verification"`, `ships_in_distribution: false`, `counts`, and `files[]` with `path`, `bytes` and `sha256` for every other entry. |
+| `MANIFEST.json` | `schema_version` (2), `format: "carsymart"`, `stage` (`textures_materials_meshes`), `map`, `source` (tarball name, SHA-256 and size), `licence`, `redistribution: "pending_verification"`, `ships_in_distribution: false`, `counts` (materials, textures, texture bytes, meshes, vertices, triangles, mesh bytes), and `files[]` with `path`, `bytes` and `sha256` for every other entry. |
 
 `materials.json`:
 
@@ -47,6 +49,69 @@ An uncompressed POSIX ustar archive, the same family as `.carsymmap` (`crates/si
 - `base_color_factor`, `roughness` and `metallic` are `null` when the material does not set them. Roughness and metallic are read only from parameters that are the factor itself; correction, contrast and intensity parameters are not carried.
 - The expression graph is **not** evaluated. A CARLA material is almost always an instance of a few master materials, and its look is its texture, scalar and vector parameters over the master's defaults. The converter flattens an instance with its parent chain (the instance wins, depth at most 16) and maps parameter names to the fixed slots above by their words. A master's default emissive texture is not inherited by an instance.
 
+## Meshes
+
+**Format version.** `schema_version` is 2 in `MANIFEST.json`, `materials.json` and `meshes.json`. Version 1 was the stage 1 package (textures and materials only). The format is unpublished, so `carla-art verify` does not read version 1: it stops with the typed error `package format version 1 is not supported (this tool reads version 2); extract the package again`.
+
+`meshes.json`:
+
+```json
+{
+  "schema_version": 2,
+  "meshes": [
+    {
+      "id": "g0001",
+      "file": "meshes/g0001.msh",
+      "vertices": 523,
+      "triangles": 972,
+      "bytes": 21877,
+      "sha256": "...",
+      "bbox_min": [-9.12, -6.89, -0.07],
+      "bbox_max": [8.09, 9.03, 8.78],
+      "slots": ["m0003", "m0002", null, "m0003"]
+    }
+  ]
+}
+```
+
+- `id`s are generated in the order of the source package paths; the mapping to the original package and tarball path is written next to the package by the converter (`--mapping`, `meshes[]`, with the original material package of every slot) and is never committed or packaged.
+- **Slot table.** `slots[i]` is the id (`materials.json`) of the material of slot `i`, the polygon group `i` of the source. It is `null` when the slot has no extracted material: the material is denied by the deny-list, is not in the tarball, is an engine material, or the slot has no material at all. The number of unresolved slots is in the extraction report. A slot is tied to its material by the imported slot name, as the editor does (`StaticMaterials`, see "Mesh source layout").
+- Only **level of detail 0** is stored. A package with more levels is counted (`meshes_multi_lod`) and the other levels are not parsed.
+- Only **UV0** is stored. UV1 and UV2 (lightmap and detail sets) are not carried; tangents, vertex colours and edge flags are not either. A presentation layer computes tangents.
+
+### Mesh blobs
+
+`meshes/gNNNN.msh`, format `CSM1`, little-endian, no padding except where stated. The frame is the project frame: **metres, Z up, right-handed, counter-clockwise front faces** (the conversion from the editor's frame is in "Frame and units" below). Render vertices are unique `(position, normal, UV0)` tuples, so the flat-shaded source corners merge wherever they are identical; the triangles keep the winding of the source and their relative order but are **grouped by slot** (stable), so a slot is one contiguous index range.
+
+| Offset | Field |
+|---|---|
+| 0 | magic `CSM1` |
+| 4 | `u32` vertex count |
+| 8 | `u32` index count (a multiple of 3) |
+| 12 | `u8` index width: 2 when the vertex count is at most 65 536, else 4 |
+| 13 | `u8` flags: bit 0 normals present, bit 1 UV0 present, no other bit |
+| 14 | `u16` range count |
+| 16 | `f32` x 3 bounding box minimum, then `f32` x 3 maximum (metres) |
+| 40 | ranges: per range `u32` slot, `u32` first index, `u32` index count. Ranges are in index order, contiguous, and cover all indices |
+| | positions: `f32` x 3 per vertex |
+| | UV0 (if flagged): `f32` x 2 per vertex, origin at the top left as in the editor (tiling beyond 0..1 is kept) |
+| | normals (if flagged): `i16` x 3 per vertex, snorm (`value / 32767`), already in the project frame; zero for a degenerate triangle. Zero padding to a multiple of 4 bytes follows |
+| | indices: `u16` or `u32` per index, as the index width says |
+
+The blob ends exactly after the indices (no trailing data). The size is about 26 bytes per vertex plus 2 or 4 bytes per index.
+
+**Sanity gate** (`verify`, also run on every blob while the package is written): the blob decodes with its exact length; every index is below the vertex count; every slot of a range is below the slot count of the mesh; positions, normals and UVs are finite; the bounding box in the header equals the one of the positions; no axis spans or lies beyond 100 000 m; the numbers in `meshes.json` and in `MANIFEST.json` agree with the blob; every slot names a material of `materials.json` or is `null`. While extracting, a mesh that fails is dropped and counted by reason; `verify` reports all failing meshes with a summary by reason (it does not stop at the first).
+
+**Typed skips.** A mesh is never lost silently. The extraction counts the meshes it could not read, by reason, and the local mapping lists each skipped mesh of the closure with its reason and the error text (`skipped_meshes`): `no_source` (a package with no source model, for example merged HLOD stubs or meshes that carry render data instead), `unsupported_layout` (an attribute type or layout the reader does not know, a polygon above 512 sides), `truncated_source`, `inconsistent_source` (an index or size that does not fit), `bad_bulk_data` (bad zlib or chunk container), `bad_package`, `bad_text`, `limit` (a count above the reader's limits), `too_large` (package above 256 MiB), `unencodable` (no triangles, a slot that does not exist, a non-finite UV or normal), `not_a_mesh`. Meshes the levels place that the deny-list excludes, or that are not in the tarball, are counted separately. Polygons with more than three sides are not an error: the editor either stores the triangulation or only the perimeter contour of each polygon, which is triangulated by ear clipping (winding kept; up to 512 sides); the number of meshes with such polygons is reported (`meshes_with_ngons`).
+
+**Placements are not stored.** The package holds each mesh once, at its own origin. The position of each instance in the map is not extracted yet; see "Placements (design note)".
+
+## Placements (design note)
+
+Not built. Where the placements are, from `T05_Buildings.umap` and `T05_Props.umap` (the sublevels of Town05, probed with the existing reader, not stored): a sublevel lists its actors as exports. `StaticMeshActor` (194 in the buildings level, 372 in the props level) owns a `StaticMeshComponent` export whose tagged properties give the mesh (`StaticMesh`, an import of the mesh package, the one already used for the closure), `RelativeLocation`, `RelativeRotation` and `RelativeScale3D` (struct properties with a binary form that the property reader currently skips by size), and `AttachParent` (an export index) when it hangs from another component. Besides those: Blueprint actors (`BP_Block05_1_C`, `BP_TerracedHouse_1_C`, `BP_Lights_C`, ...; hundreds), whose meshes are components defined in the Blueprint class package (a different `.uasset` under `Blueprints/` or `Static/`) and only overridden in the level; `InstancedStaticMeshComponent` (48 and 23) with per-instance transforms in the export's bulk data; `FoliageInstancedStaticMeshComponent` (the foliage actor); and `SplineComponent`/`BP_RepSpline_C` actors that repeat a mesh along a spline. The big `Town05.umap` (43 MB) and `T05_Layout.umap` (35 MB) hold the road and terrain pieces.
+
+What it would take: (1) decode `FVector`, `FRotator` and `FQuat` structs in the property reader and compose the `AttachParent` chain into one world matrix per component (about a day, plain actors cover most of the buildings and props); (2) convert Unreal's cm/Z-up/left-handed transform to the project frame (rotation as pitch, yaw, roll about Y, Z, X; the same Y negation as the geometry; the mirrored scale needs a determinant check); (3) read Blueprint class templates for the `_C` actors and merge the instance overrides (2-3 days, the largest part); (4) read the per-instance arrays of the instanced and foliage components (1-2 days); (5) write `placements.json` (mesh id, translation, rotation quaternion, scale) as a new entry, and cross-check against the OpenDRIVE objects and the road geometry (a building must not sit on a lane). Estimated 4-7 days, with the Blueprint templates the main risk. The alternative that costs nothing is to place props from the `.xodr` objects, which only covers road furniture.
+
 ## Names and provenance
 
 Everything inside the package has a **generated name** (`m0001`, `t0001`): no original asset name, authoring path, source file name or GUID, and no parameter name. The mapping from generated ids to original package paths and tarball paths is written next to the package by the converter (`--mapping`), under `data/raw/` (git-ignored), and is never committed or packaged. A reviewer works from that mapping and from the tarball inventory.
@@ -65,9 +130,9 @@ The list errs on the side of excluding too much (for example `micro` also remove
 
 The converter takes the closure of the map, not a folder:
 
-1. every `.umap` whose path names the map (the sublevels of `Town05_Opt`) contributes the static meshes it places (their import tables; the geometry is not read);
+1. every `.umap` whose path names the map (the sublevels of `Town05_Opt`) contributes the static meshes it places (their import tables);
 2. every package whose path names the map is also a seed;
-3. each seed mesh contributes the materials it uses; a seed material or texture is taken as it is;
+3. each seed mesh contributes its geometry (level of detail 0) and the materials it uses; a seed material or texture is taken as it is;
 4. each material is flattened with its parent chain (the parents are not emitted as materials of their own), and the textures it binds are the textures of the package.
 
 References outside the content (the engine's own materials) and references to packages that are not in the tarball are counted, not followed.
@@ -81,9 +146,14 @@ target/release/carla-art extract data/raw/carla-content/20231108_c5101a5.tar.gz 
     --mapping data/raw/carla-content/art/town05-mapping.json \
     --cache data/raw/carla-content/art/cache
 target/release/carla-art verify data/raw/carla-content/art/town05.carsymart
+# dev helper: read meshes back from the package and write OBJ files for a visual check
+target/release/carla-art export-mesh data/raw/carla-content/art/town05.carsymart \
+    --out-dir target/tmp/meshes --id g0001 --id g0042
 ```
 
-`extract` reads the tarball **once** through the system `gzip -dc` (Linux only, as `carla-inventory`; no network, no new dependency) and hashes the compressed stream as it goes. The closure of the map is only known when the stream has ended, so every non-denied texture's source PNG is spilled to a cache directory during the pass (bounded: 24 GiB, then a typed error) and the cache is emptied at the end. `--max-texture-mib` (default 4096) caps the PNG bytes of the package: more is a typed error, never a silent cut. `probe <file.uasset>` prints what the reader finds in one package.
+`export-mesh` verifies the package first, then writes one `<id>.obj` per mesh (metres, Z up, `vt` flipped to the OBJ origin, one `usemtl <material id>` per slot range); file names are the generated ids, never taken from the package. It is for a quick look only and is not part of any package.
+
+`extract` reads the tarball **once** through the system `gzip -dc` (Linux only, as `carla-inventory`; no network, no new dependency) and hashes the compressed stream as it goes. The closure of the map is only known when the stream has ended, so every non-denied texture's source PNG is spilled to a cache directory during the pass (bounded: 24 GiB, then a typed error) and the cache is emptied at the end. The geometry of a static mesh is read only when its path names the map or a level already listed it. The 11 levels of Town05 come before the meshes in the pinned tarball, so the pass reads about the 1 700 meshes of the closure and skips the other 31 000 without reading them; if a level ever came after a mesh it places, the pass ends with the typed error `N meshes placed by a level of the map were seen before that level and not read; run again with --all-meshes` (never a silent loss), and `--all-meshes` reads the geometry of every non-denied mesh. The packed blobs are spilled to the cache like the textures (bounded: 8 GiB, then a typed error). `--max-texture-mib` (default 4096) caps the PNG bytes of the package: more is a typed error, never a silent cut. `probe <file.uasset>` prints what the reader finds in one package.
 
 ## What the readers do with Unreal packages
 
@@ -102,11 +172,12 @@ CUE4Parse was not used: it cannot read uncooked textures (see `docs/CARLA_IMPORT
 - Textures that are not PNG sources are skipped; the counts are in the extraction report (`docs/CARLA_IMPORT.md`).
 - The material model has no shader: roughness and metallic factors are rarely set because the instances use the packed `orm` texture.
 - Whether a given texture was made by CARLA cannot be decided here: the packages carry no author. The deny-list is a heuristic on names, not a legal finding.
-- Stage 2 (meshes): the geometry of an uncooked static mesh can be read (spike, see "Mesh source layout" below); it is not yet part of the package format and no mesh is extracted.
+- Meshes are level of detail 0 and UV0 only, the geometry of the editor source (no engine processing); skinned meshes, landscape, foliage instances, splines, HLOD and Blueprint-built actors are not meshes of this package, and no placement is stored (see "Placements (design note)").
+- A mesh whose shape is a logo under a harmless name is not detectable by the deny-list (names only).
 
 ## Mesh source layout
 
-Spike of H3-9 stage 2, clean-room: the layout below was derived from the bytes of five non-denied samples (a trash can, a bush, two houses and a construction-site building) and checked by recovering plausible geometry from all of them; no engine or third-party parser code was read or copied. The reader is `apps/carla-art/src/mesh.rs`, `carla-art probe-mesh <mesh.uasset> [--obj out.obj]` prints its numbers. No mesh is written to the package yet.
+Spike of H3-9 stage 2, clean-room: the layout below was derived from the bytes of five non-denied samples (a trash can, a bush, two houses and a construction-site building) and checked by recovering plausible geometry from all of them; no engine or third-party parser code was read or copied. The reader is `apps/carla-art/src/mesh.rs`, `carla-art probe-mesh <mesh.uasset> [--obj out.obj]` prints its numbers; the extraction (stage 2) writes the result as the blobs described above (`meshpack.rs`).
 
 **Where the geometry is.** A `StaticMesh` export has no render data; its `SourceModels` property says "one source model per level of detail", and the models themselves are in the bulk data after the exports, as consecutive chunked zlib containers (the same container as a texture source: tag `0x9e2a83c1` and four zero bytes, chunk size, compressed total, uncompressed total, a table of `(compressed, uncompressed)` pairs, one zlib stream per chunk; all `i64`). The file ends with the tag once more (4 bytes). All five samples have one source model; a mesh without a source (a few hundred bytes of properties) is a typed error, not a panic.
 
@@ -118,10 +189,10 @@ Spike of H3-9 stage 2, clean-room: the layout below was derived from the bytes o
 | 1. vertices | container, no records |
 | 2. vertex instances | container, `i32 vertex index` per instance. An instance is a corner with its own normal and UVs. |
 | 3. edges | container, two `i32` vertex indices per edge (skipped) |
-| 4. polygons | container, 8 bytes per polygon: an `i32` that was 0 in every sample, then the `i32` polygon group (material slot) |
+| 4. polygons | container; per allocated polygon an `i32` side count `n`, `n` `i32` vertex-instance indices (the perimeter contour; `n` is 0 when the editor kept only the triangulation, as in the first samples) and the `i32` polygon group (material slot) |
 | 5. polygon groups | container, no records |
-| 6. attribute sets | five, in the order vertices, instances, edges, polygons, groups: `i32 count` (the number of **allocated** elements, not the size of the index space), `i32 attributes`, then per attribute below |
-| 7. triangles | container, 16 bytes per triangle: three `i32` vertex-instance indices and the `i32` polygon of the triangle; an (empty) attribute set follows and is not read |
+| 6. attribute sets | five, in the order vertices, instances, edges, polygons, groups: `i32 count`, `i32 attributes`, then per attribute below. `count` is either the number of **allocated** elements or one more than the **last allocated id** (free slots in between hold unused values, and the values are then indexed by element id); both are read |
+| 7. triangles | container, 16 bytes per triangle: three `i32` vertex-instance indices and the `i32` polygon of the triangle; an (empty) attribute set follows and is not read. **Absent** in some meshes (the data ends after the group attribute set): then the triangles are derived from the polygon contours (a contour of 3 is one triangle; larger ones are ear-clipped) |
 
 One attribute: `FString name`, `i32 type`, `i32 count`, `i32 indices`, then per index `i32 element size`, `i32 count` and `count * size` bytes; then the default value (element size bytes, four for a bool) and an `i32` flags word. A name attribute (`type 6`) has per index `i32 count` and that many `FString`s, and its default is an `FString`. Types: 0 four floats, 1 three floats, 2 two floats, 3 float, 4 int, 5 bool (one byte per element), 6 name. The attributes that are read:
 
@@ -138,7 +209,7 @@ One attribute: `FString name`, `i32 type`, `i32 count`, `i32 indices`, then per 
 
 **Frame and units.** The editor stores centimetres, Z up, **left-handed** (X forward, Y right), with clockwise front faces. The project frame is metres, Z up, right-handed: `(x, y, z) -> (x / 100, -y / 100, z / 100)`, normals `(x, y, z) -> (x, -y, z)`, and the triangle order is **kept**: mirroring Y turns clockwise into counter-clockwise, so faces stay outward. This is what `mesh::to_metres` and `to_frame` do. The sign of the signed volume was used to confirm it (outward faces give a positive volume after the conversion, negative before).
 
-**Checks and limits of the reader.** Every count is limited (4 194 304 elements per container, 256 MiB inflated, 16 source models, 64 attributes, 16 indices) before it allocates, every read is bounds-checked, every index is checked against its container, positions must be finite and truncated or corrupted data is a typed error (`MeshError`), never a panic; the unit and integration tests cut and flip hand-built fixtures at every byte. Not covered: meshes whose polygons are larger than a triangle (the triangle records carry the polygon, so they should read, but no sample has one), attribute types other than the seven above, and source models of a different version. What is not recovered on purpose: tangents, vertex colours and edge flags.
+**Checks and limits of the reader.** Every count is limited (4 194 304 elements per container, 256 MiB inflated, 16 source models, 64 attributes, 16 indices) before it allocates, every read is bounds-checked, every index is checked against its container, positions must be finite and truncated or corrupted data is a typed error (`MeshError`), never a panic; the unit and integration tests cut and flip hand-built fixtures at every byte. Not covered by the five samples (the full extraction counts them, see the report in `docs/CARLA_IMPORT.md`): meshes whose polygons are larger than a triangle (the triangle records carry the polygon), attribute types other than the seven above, and source models of a different version. What is not recovered on purpose: tangents, vertex colours and edge flags.
 
 Recovered from the samples (see `docs/CARLA_IMPORT.md` for the run):
 
