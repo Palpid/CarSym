@@ -160,3 +160,58 @@ fn tetra_full(
     b.i32(0);
     b.out
 }
+
+/// A mesh the editor saved with polygon contours and no triangle container: one
+/// square polygon (4 sides, clockwise seen from above in the editor frame) of
+/// 100 cm, in one slot.
+pub fn quad_contour_only() -> Vec<u8> {
+    // Clockwise seen from +Z in the editor frame (left-handed), normal up.
+    let positions: [[f32; 3]; 4] = [
+        [0.0, 0.0, 0.0],
+        [0.0, 100.0, 0.0],
+        [100.0, 100.0, 0.0],
+        [100.0, 0.0, 0.0],
+    ];
+    let mut b = Builder { out: Vec::new() };
+    b.container(4);
+    b.container(4);
+    for v in 0..4 {
+        b.i32(v);
+    }
+    b.container(4);
+    for e in 0..4 {
+        b.i32(e);
+        b.i32((e + 1) % 4);
+    }
+    b.container(1);
+    b.i32(4);
+    for c in 0..4 {
+        b.i32(c);
+    }
+    b.i32(0);
+    b.container(1);
+    b.i32(4);
+    b.i32(1);
+    b.attribute("Position ", 1, 12, 4, &Builder::bytes(&positions.concat()));
+    b.i32(4);
+    b.i32(2);
+    let uv: Vec<f32> = (0..4).flat_map(|i| [i as f32 / 4.0, 0.5]).collect();
+    b.attribute("TextureCoordinate", 2, 8, 4, &Builder::bytes(&uv));
+    let normals: Vec<f32> = (0..4).flat_map(|_| [0.0, 0.0, 1.0]).collect();
+    b.attribute("Normal", 1, 12, 4, &Builder::bytes(&normals));
+    b.i32(4);
+    b.i32(0);
+    b.i32(1);
+    b.i32(0);
+    b.i32(1);
+    b.i32(1);
+    b.string("ImportedMaterialSlotName");
+    b.i32(6);
+    b.i32(1);
+    b.i32(1);
+    b.i32(1);
+    b.string("slot_a");
+    b.string("None");
+    b.i32(0);
+    b.out
+}

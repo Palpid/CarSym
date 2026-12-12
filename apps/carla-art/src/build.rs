@@ -161,7 +161,7 @@ pub fn select(data: &PassData) -> Selection {
                 stats.meshes_multi_lod += usize::from(record.multi_lod);
                 stats.meshes_with_ngons += usize::from(record.has_ngons);
                 selection.meshes.insert((*seed).clone());
-            } else if let Some(reason) = data.mesh_skipped.get(*seed) {
+            } else if let Some((reason, _)) = data.mesh_skipped.get(*seed) {
                 *stats.mesh_skips.entry(reason).or_default() += 1;
             }
         }
@@ -324,6 +324,15 @@ struct Mapping<'a> {
     textures: Vec<MappingTexture<'a>>,
     materials: Vec<MappingMaterial<'a>>,
     meshes: Vec<MappingMesh<'a>>,
+    /// Seed meshes that were read but not packed, with the reason and the error.
+    skipped_meshes: Vec<MappingSkipped<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct MappingSkipped<'a> {
+    package: &'a str,
+    reason: &'static str,
+    detail: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -641,6 +650,18 @@ pub fn write_package(
             .collect(),
         materials: mapping_materials,
         meshes: mapping_meshes,
+        skipped_meshes: data
+            .mesh_skipped
+            .iter()
+            .filter(|(package, _)| {
+                data.level_meshes.contains(*package) || data.map_packages.contains(*package)
+            })
+            .map(|(package, (reason, detail))| MappingSkipped {
+                package,
+                reason,
+                detail,
+            })
+            .collect(),
     };
     let temporary = mapping_out.with_extension("json.tmp");
     fs::write(&temporary, serde_json::to_vec_pretty(&mapping)?)?;

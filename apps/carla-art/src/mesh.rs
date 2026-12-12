@@ -23,6 +23,63 @@ pub const MAX_MODELS: usize = 16;
 const MAX_ATTRIBUTES: usize = 64;
 const MAX_INDICES: usize = 16;
 const MAX_NAME: usize = 1 << 10;
+/// Largest perimeter contour that is triangulated.
+const MAX_POLYGON_SIDES: usize = 512;
+
+/// Ear-clipping triangulation of a planar polygon given in 3D, in the order of
+/// its contour: the triangles keep the winding of the contour. A degenerate or
+/// non-planar polygon still gets a result (the first vertex is clipped when no
+/// ear is found), never an endless loop.
+fn triangulate(points: &[[f32; 3]]) -> Vec<[usize; 3]> {
+    let n = points.len();
+    if n == 3 {
+        return vec![[0, 1, 2]];
+    }
+    let p: Vec<[f64; 3]> = points.iter().map(|v| v.map(f64::from)).collect();
+    // Newell's normal picks the plane to project to.
+    let mut normal = [0.0f64; 3];
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let drop = (0..3)
+        .max_by(|&i, &j| normal[i].abs().total_cmp(&normal[j].abs()))
+        .unwrap_or(2);
+    let (u, v) = ((drop + 1) % 3, (drop + 2) % 3);
+    let q: Vec<[f64; 2]> = p.iter().map(|c| [c[u], c[v]]).collect();
+    // With the cyclic axes the sign of the 2D area is the sign of the normal's
+    // component along the dropped axis.
+    let sign = if normal[drop] >= 0.0 { 1.0 } else { -1.0 };
+    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) * sign
+    };
+    let inside = |a: [f64; 2], b: [f64; 2], c: [f64; 2], t: [f64; 2]| {
+        let d = |p: [f64; 2], q: [f64; 2]| {
+            (q[0] - p[0]) * (t[1] - p[1]) - (q[1] - p[1]) * (t[0] - p[0])
+        };
+        let (d1, d2, d3) = (d(a, b) * sign, d(b, c) * sign, d(c, a) * sign);
+        d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0
+    };
+    let mut ring: Vec<usize> = (0..n).collect();
+    let mut out = Vec::with_capacity(n - 2);
+    while ring.len() > 3 {
+        let m = ring.len();
+        let ear = (0..m).find(|&i| {
+            let (a, b, c) = (ring[(i + m - 1) % m], ring[i], ring[(i + 1) % m]);
+            cross(q[a], q[b], q[c]) >= 0.0
+                && !ring.iter().any(|&o| {
+                    ![a, b, c].iter().any(|&k| q[k] == q[o]) && inside(q[a], q[b], q[c], q[o])
+                })
+        });
+        let i = ear.unwrap_or(0);
+        out.push([ring[(i + m - 1) % m], ring[i], ring[(i + 1) % m]]);
+        ring.remove(i);
+    }
+    out.push([ring[0], ring[1], ring[2]]);
+    out
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MeshError {
@@ -174,6 +231,9 @@ pub struct MeshLod {
     /// every polygon is a triangle; fewer polygons than triangles means quads or
     /// larger polygons that the editor already triangulated.
     pub polygon_count: usize,
+    /// Largest perimeter contour of a polygon (0 when the source keeps only the
+    /// triangulation).
+    pub max_polygon_sides: usize,
     /// `ImportedMaterialSlotName` of each polygon group.
     pub group_names: Vec<String>,
     /// UV sets: one `[u, v]` per vertex instance, origin at the top left.
@@ -303,7 +363,19 @@ impl MeshLod {
         let edges = cur.container("edges")?;
         cur.records(edges.present.len(), 8)?;
         let polygons = cur.container("polygons")?;
-        let polygon_data = cur.records(polygons.present.len(), 8)?;
+        // A polygon record is its perimeter contour (an `i32` count and that
+        // many vertex-instance indices; 0 when the editor kept only the
+        // triangulation, as in the first samples) and then its polygon group.
+        let mut polygon_group_raw = Vec::with_capacity(polygons.present.len());
+        let mut contours: Vec<Vec<i32>> = Vec::with_capacity(polygons.present.len());
+        let mut max_polygon_sides = 0usize;
+        for _ in 0..polygons.present.len() {
+            let sides = cur.count("polygon contour")?;
+            let raw = cur.records(sides, 4)?;
+            max_polygon_sides = max_polygon_sides.max(sides);
+            contours.push((0..sides).map(|k| le_i32(raw, k * 4)).collect());
+            polygon_group_raw.push(cur.i32()?);
+        }
         let groups = cur.container("polygon groups")?;
         let mut wanted = Wanted::default();
         for (kind, container) in [
@@ -315,9 +387,18 @@ impl MeshLod {
         ] {
             read_set(&mut cur, kind, container.present.len(), &mut wanted)?;
         }
-        let triangles_in = cur.container("triangles")?;
-        let triangle_data = cur.records(triangles_in.present.len(), 16)?;
-        // The attribute set of the triangles (empty) follows; it is not read.
+        // Either the editor kept a triangle container (then it follows, and its
+        // own, empty, attribute set which is not read) or it kept only the
+        // polygon contours and the triangles are derived from them.
+        let stored = if cur.pos < data.len() {
+            let triangles_in = cur.container("triangles")?;
+            let triangle_data = cur.records(triangles_in.present.len(), 16)?;
+            Some((triangles_in, triangle_data))
+        } else if max_polygon_sides >= 3 {
+            None
+        } else {
+            return Err(MeshError::Truncated);
+        };
 
         let positions = wanted
             .positions
@@ -339,34 +420,58 @@ impl MeshLod {
             .map(|i| lookup(&vertex_dense, le_i32(instance_data, i * 4), "vertex index"))
             .collect::<Result<Vec<u32>, _>>()?;
         // The group of a polygon is the second integer of its record.
-        let polygon_group = (0..polygons.present.len())
-            .map(|p| {
-                lookup(
-                    &group_dense,
-                    le_i32(polygon_data, p * 8 + 4),
-                    "polygon group",
-                )
-            })
+        let polygon_group = polygon_group_raw
+            .iter()
+            .map(|&raw| lookup(&group_dense, raw, "polygon group"))
             .collect::<Result<Vec<u32>, _>>()?;
-        let mut triangles = Vec::with_capacity(triangles_in.present.len());
-        let mut triangle_group = Vec::with_capacity(triangles_in.present.len());
-        for t in 0..triangles_in.present.len() {
-            let at = t * 16;
-            let mut corner = [0u32; 3];
-            for (k, slot) in corner.iter_mut().enumerate() {
-                *slot = lookup(
-                    &instance_dense,
-                    le_i32(triangle_data, at + k * 4),
-                    "instance index",
+        let mut triangles = Vec::new();
+        let mut triangle_group = Vec::new();
+        if let Some((triangles_in, triangle_data)) = stored {
+            for t in 0..triangles_in.present.len() {
+                let at = t * 16;
+                let mut corner = [0u32; 3];
+                for (k, slot) in corner.iter_mut().enumerate() {
+                    *slot = lookup(
+                        &instance_dense,
+                        le_i32(triangle_data, at + k * 4),
+                        "instance index",
+                    )?;
+                }
+                let polygon = lookup(
+                    &polygon_dense,
+                    le_i32(triangle_data, at + 12),
+                    "polygon index",
                 )?;
+                triangles.push(corner);
+                triangle_group.push(polygon_group[polygon as usize]);
             }
-            let polygon = lookup(
-                &polygon_dense,
-                le_i32(triangle_data, at + 12),
-                "polygon index",
-            )?;
-            triangles.push(corner);
-            triangle_group.push(polygon_group[polygon as usize]);
+        } else {
+            if positions.iter().flatten().any(|v| !v.is_finite()) {
+                return Err(MeshError::Inconsistent("non-finite position"));
+            }
+            for (p, contour) in contours.iter().enumerate() {
+                if contour.len() < 3 {
+                    return Err(MeshError::Inconsistent("polygon with fewer than 3 sides"));
+                }
+                if contour.len() > MAX_POLYGON_SIDES {
+                    return Err(MeshError::Unsupported("polygon with too many sides"));
+                }
+                let corners = contour
+                    .iter()
+                    .map(|&raw| lookup(&instance_dense, raw, "contour instance index"))
+                    .collect::<Result<Vec<u32>, _>>()?;
+                let points: Vec<[f32; 3]> = corners
+                    .iter()
+                    .map(|&c| positions[instance_vertex[c as usize] as usize])
+                    .collect();
+                for [a, b, c] in triangulate(&points) {
+                    triangles.push([corners[a], corners[b], corners[c]]);
+                    triangle_group.push(polygon_group[p]);
+                }
+            }
+            if triangles.len() > MAX_ELEMENTS {
+                return Err(MeshError::Limit("triangles"));
+            }
         }
         if positions.iter().flatten().any(|v| !v.is_finite()) {
             return Err(MeshError::Inconsistent("non-finite position"));
@@ -377,6 +482,7 @@ impl MeshLod {
             triangles,
             triangle_group,
             polygon_count: polygons.present.len(),
+            max_polygon_sides,
             group_names,
             uv_sets: wanted.uv_sets,
             normals: wanted.normals,
@@ -653,6 +759,68 @@ mod tests {
         assert_eq!(lod.uv_sets.len(), 1);
         assert_eq!(lod.normals.as_ref().map(Vec::len), Some(12));
         assert_eq!(lod.triangle_vertices(3), Some([1, 3, 2]));
+    }
+
+    #[test]
+    fn a_polygon_saved_without_triangles_is_triangulated() {
+        let lod = MeshLod::parse(&fixture::quad_contour_only()).unwrap();
+        assert_eq!((lod.polygon_count, lod.max_polygon_sides), (1, 4));
+        assert_eq!(lod.triangles.len(), 2);
+        assert_eq!(lod.triangle_group, [0, 0]);
+        let s = lod.stats();
+        // 1 m x 1 m, facing up after the frame conversion (winding kept).
+        assert!((s.area_m2 - 1.0).abs() < 1e-9, "{}", s.area_m2);
+        let t = lod.triangle_vertices(0).unwrap();
+        let p: Vec<[f32; 3]> = t
+            .iter()
+            .map(|&v| to_metres(lod.positions[v as usize]))
+            .collect();
+        let nz =
+            (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+        assert!(nz > 0.0, "counter-clockwise from above");
+        // Every cut is a typed error: with no contours the missing triangle
+        // container would be a truncation, not an empty mesh.
+        let full = fixture::quad_contour_only();
+        for end in 0..full.len() {
+            assert!(MeshLod::parse(&full[..end]).is_err(), "cut at {end}");
+        }
+    }
+
+    #[test]
+    fn a_missing_triangle_container_without_contours_is_truncation() {
+        let full = tetra();
+        // Cut right after the group attribute set: contours of the tetrahedron
+        // are empty, so there is nothing to triangulate.
+        let at = full.len() - (4 + 4 * 16 + 4 + 8);
+        assert_eq!(MeshLod::parse(&full[..at]), Err(MeshError::Truncated));
+    }
+
+    #[test]
+    fn ear_clipping_covers_a_concave_polygon_exactly() {
+        // An L shape in the XY plane, counter-clockwise: area 3.
+        let l = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [0.0, 2.0, 0.0],
+        ];
+        for points in [l.to_vec(), l.iter().rev().copied().collect::<Vec<_>>()] {
+            let tris = triangulate(&points);
+            assert_eq!(tris.len(), 4);
+            let area: f64 = tris
+                .iter()
+                .map(|t| {
+                    let (a, b, c) = (points[t[0]], points[t[1]], points[t[2]]);
+                    f64::from(((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs())
+                        / 2.0
+                })
+                .sum();
+            assert!((area - 3.0).abs() < 1e-9, "{area}");
+        }
+        // A degenerate polygon ends without looping forever.
+        assert_eq!(triangulate(&[[0.0; 3]; 7]).len(), 5);
     }
 
     #[test]

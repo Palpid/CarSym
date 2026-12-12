@@ -166,8 +166,8 @@ pub struct PassData {
     pub textures: BTreeMap<String, TextureRecord>,
     /// Packed geometry of the static meshes that were read.
     pub mesh_blobs: BTreeMap<String, MeshRecord>,
-    /// Why a read mesh could not be packed.
-    pub mesh_skipped: BTreeMap<String, &'static str>,
+    /// Why a read mesh could not be packed: a reason code and the error text.
+    pub mesh_skipped: BTreeMap<String, (&'static str, String)>,
     /// Static meshes not read (not placed by any level seen so far).
     pub mesh_deferred: BTreeSet<String>,
 }
@@ -193,26 +193,27 @@ fn read_exact_data<R: Read>(reader: &mut TarReader<R>, count: usize) -> Result<V
 }
 
 /// The typed reason a mesh could not be read.
-fn mesh_reason(error: MeshError) -> &'static str {
-    match error {
+fn mesh_reason(error: MeshError) -> (&'static str, String) {
+    let reason = match &error {
         MeshError::NoSource => "no_source",
         MeshError::Unsupported(_) => "unsupported_layout",
         MeshError::Limit(_) => "limit",
         MeshError::NotAMesh => "not_a_mesh",
-        MeshError::Truncated
-        | MeshError::Inconsistent(_)
-        | MeshError::Text
-        | MeshError::Bulk(_)
-        | MeshError::Package(_)
-        | MeshError::Inflate(_) => "damaged_source",
-    }
+        MeshError::Truncated => "truncated_source",
+        MeshError::Inconsistent(_) => "inconsistent_source",
+        MeshError::Text => "bad_text",
+        MeshError::Bulk(_) | MeshError::Inflate(_) => "bad_bulk_data",
+        MeshError::Package(_) => "bad_package",
+    };
+    (reason, error.to_string())
 }
 
-fn pack_reason(error: PackError) -> &'static str {
-    match error {
+fn pack_reason(error: PackError) -> (&'static str, String) {
+    let reason = match &error {
         PackError::Limit(_) => "limit",
         PackError::Encode(_) | PackError::Damaged(_) => "unencodable",
-    }
+    };
+    (reason, error.to_string())
 }
 
 fn bump(map: &mut BTreeMap<&'static str, u64>, key: &'static str) {
@@ -373,9 +374,11 @@ impl Pass<'_> {
         Ok(())
     }
 
-    fn skip_mesh(&mut self, package_name: String, reason: &'static str) {
+    fn skip_mesh(&mut self, package_name: String, reason: &'static str, detail: String) {
         bump(&mut self.data.counts.mesh_skips, reason);
-        self.data.mesh_skipped.insert(package_name, reason);
+        self.data
+            .mesh_skipped
+            .insert(package_name, (reason, detail));
     }
 
     /// Reads level of detail 0 of a static mesh, packs it and spills the blob.
@@ -389,14 +392,14 @@ impl Pass<'_> {
         size: usize,
     ) -> Result<(), PassError> {
         if size > self.options.limits.max_mesh_file {
-            self.skip_mesh(package_name, "too_large");
+            self.skip_mesh(package_name, "too_large", format!("{size} bytes"));
             return Ok(());
         }
         bytes.extend(read_exact_data(reader, size - bytes.len())?);
-        let packed = (|| -> Result<_, &'static str> {
+        let packed = (|| -> Result<_, (&'static str, String)> {
             let (lod, multi_lod) = first_source_model(package, &bytes).map_err(mesh_reason)?;
             let slots = material_slots(package, &bytes).map_err(mesh_reason)?;
-            let has_ngons = lod.polygon_count != lod.triangles.len();
+            let has_ngons = lod.max_polygon_sides > 3 || lod.polygon_count != lod.triangles.len();
             // A slot is the material of the group of the same imported name.
             let resolved: Vec<Option<String>> = lod
                 .group_names
@@ -416,8 +419,8 @@ impl Pass<'_> {
         })();
         let (encoded, slots, multi_lod, has_ngons) = match packed {
             Ok(done) => done,
-            Err(reason) => {
-                self.skip_mesh(package_name, reason);
+            Err((reason, detail)) => {
+                self.skip_mesh(package_name, reason, detail);
                 return Ok(());
             }
         };

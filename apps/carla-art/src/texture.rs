@@ -47,10 +47,7 @@ fn unchunk(region: &[u8], limit: usize) -> Result<Vec<u8>, TextureError> {
 
 /// Like [`unchunk`], and also returns how many bytes of `region` the container
 /// took (header, table and chunks), so a second container can follow it.
-pub(crate) fn unchunk_prefix(
-    region: &[u8],
-    limit: usize,
-) -> Result<(Vec<u8>, usize), TextureError> {
+pub fn unchunk_prefix(region: &[u8], limit: usize) -> Result<(Vec<u8>, usize), TextureError> {
     let bad = TextureError::Bulk;
     let chunk_size = le64(region, 8).ok_or(bad("short header"))?;
     let total_compressed = le64(region, 16).ok_or(bad("short header"))?;

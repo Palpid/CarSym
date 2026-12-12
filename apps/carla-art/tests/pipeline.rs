@@ -10,7 +10,7 @@ use carla_art::pass::{self, Options};
 use carla_art::verify::{VerifyError, check_package};
 use carla_art::{ExtractJob, extract};
 use carla_inventory::TarReader;
-use common::mesh_source::{tetra, tetra_polygons};
+use common::mesh_source::{quad_contour_only, tetra, tetra_polygons};
 use common::*;
 
 const MAP_MESH: &str = "Static/Building/Town05_Block/SM_house.uasset";
@@ -561,13 +561,17 @@ fn meshes_that_cannot_be_read_are_counted_by_reason_never_silently() {
         (place("SM_odd"), with(odd_attribute_type())),
         (place("SM_quads"), with(tetra_polygons(2))),
         (place("SM_one_polygon"), with(tetra_polygons(4))),
+        (
+            place("SM_contour_only"),
+            mesh_package_with_source(&[], &[("slot_a", None)], &[quad_contour_only()]),
+        ),
     ];
     let data = run_pass(&files, &dir.join("cache"));
-    assert_eq!(data.counts.meshes_packed, 3);
+    assert_eq!(data.counts.meshes_packed, 4);
     assert_eq!(
         data.counts.mesh_skips,
         [
-            ("damaged_source", 1),
+            ("bad_bulk_data", 1),
             ("no_source", 1),
             ("unsupported_layout", 1)
         ]
@@ -575,8 +579,8 @@ fn meshes_that_cannot_be_read_are_counted_by_reason_never_silently() {
         .collect()
     );
     let selection = select(&data);
-    assert_eq!(selection.stats.meshes_packed, 3);
-    assert_eq!(selection.stats.meshes_with_ngons, 2);
+    assert_eq!(selection.stats.meshes_packed, 4);
+    assert_eq!(selection.stats.meshes_with_ngons, 3);
     assert_eq!(selection.stats.mesh_skips.values().sum::<usize>(), 3);
     let out = dir.join("a.carsymart");
     let summary = write_package(
@@ -588,10 +592,10 @@ fn meshes_that_cannot_be_read_are_counted_by_reason_never_silently() {
         &dir.join("m.json"),
     )
     .unwrap();
-    assert_eq!(summary.meshes, 3);
+    assert_eq!(summary.meshes, 4);
     assert_eq!(
         check_package(&std::fs::read(&out).unwrap()).unwrap().meshes,
-        3
+        4
     );
 }
 
