@@ -197,7 +197,21 @@ fn catalog(catalog: Catalog) -> VarDictionary {
             entry.to_variant()
         })
         .collect();
-    let vehicles: PackedStringArray = catalog.vehicles.iter().map(GString::from).collect();
+    let vehicles: VarArray = catalog
+        .vehicles
+        .iter()
+        .map(|vehicle| {
+            let size: PackedFloat64Array = vehicle.size.iter().copied().collect();
+            let entry = vdict! {
+                "id" => &GString::from(&vehicle.id),
+                "name" => &GString::from(&vehicle.name),
+                "class" => &GString::from(&vehicle.class),
+                "size" => &size,
+                "mass_kg" => vehicle.mass_kg,
+            };
+            entry.to_variant()
+        })
+        .collect();
     vdict! { "maps" => &maps, "vehicles" => &vehicles }
 }
 

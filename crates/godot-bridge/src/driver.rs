@@ -66,8 +66,23 @@ pub struct MapChoice {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Catalog {
     pub maps: Vec<MapChoice>,
-    /// Vehicle ids, the default first.
-    pub vehicles: Vec<String>,
+    /// The drivable vehicles of `list_vehicles`, in the core's order: the
+    /// hand-picked ones (the default first), then the catalogue rows.
+    pub vehicles: Vec<VehicleChoice>,
+}
+
+/// One vehicle the player can pick.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VehicleChoice {
+    pub id: String,
+    /// The generic name of a catalogue row; empty for a hand-picked vehicle,
+    /// which the presentation names itself.
+    pub name: String,
+    /// The catalogue class (`car`, `suv`, ...); empty for a hand-picked vehicle.
+    pub class: String,
+    /// Length, width and height of the chassis box, in metres.
+    pub size: [f64; 3],
+    pub mass_kg: f64,
 }
 
 /// What does not change while a world runs, in the Godot frame.
@@ -323,14 +338,27 @@ impl Driver {
                     error: map.error,
                 })
                 .collect(),
-            // The menu offers the hand-picked vehicles only: the rows of the
-            // vehicle catalogue (also valid in `start`) need a menu that can
-            // group 30 more entries, which is the presentation's decision.
+            // `list_vehicles` holds the drivable vehicles only; the catalogue
+            // id of a row is never shown, only its generic name and class.
             vehicles: vehicles
                 .vehicles
                 .iter()
-                .filter(|vehicle| vehicle.catalogue.is_none())
-                .map(|vehicle| vehicle.id.clone())
+                .map(|vehicle| VehicleChoice {
+                    id: vehicle.id.clone(),
+                    name: vehicle
+                        .catalogue
+                        .as_ref()
+                        .map(|row| row.name.clone())
+                        .unwrap_or_default(),
+                    class: vehicle.catalogue.as_ref().map_or_else(String::new, |row| {
+                        serde_json::to_value(row.class)
+                            .ok()
+                            .and_then(|value| value.as_str().map(str::to_string))
+                            .unwrap_or_default()
+                    }),
+                    size: vehicle.spec.chassis_half_extents.map(|half| 2.0 * half),
+                    mass_kg: vehicle.spec.mass_kg,
+                })
                 .collect(),
         })
     }
@@ -1145,9 +1173,36 @@ mod tests {
         let catalog = drivable().catalog().unwrap();
         assert_eq!(catalog.maps[0].id, "carsym-circuit");
         assert_eq!(catalog.maps[0].spawn_points[0], "salida");
-        // The menu lists the hand-picked vehicles only, but a catalogue vehicle
-        // can still be started by id.
-        assert_eq!(catalog.vehicles, ["sedan", "compact", "van"]);
+        // The hand-picked vehicles first, then the 32 drivable catalogue rows.
+        let ids: Vec<&str> = catalog.vehicles.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids[..3], ["sedan", "compact", "van"]);
+        assert_eq!(catalog.vehicles.len(), 3 + 32);
+        assert!(
+            catalog.vehicles[..3]
+                .iter()
+                .all(|v| v.class.is_empty() && v.name.is_empty())
+        );
+        assert!(
+            catalog.vehicles[3..]
+                .iter()
+                .all(|v| !v.class.is_empty() && !v.name.is_empty())
+        );
+        let classes: std::collections::BTreeSet<&str> = catalog.vehicles[3..]
+            .iter()
+            .map(|v| v.class.as_str())
+            .collect();
+        assert_eq!(classes, ["car", "pickup", "suv", "truck", "van"].into());
+        let sedan = catalog
+            .vehicles
+            .iter()
+            .find(|v| v.id == "electric-sedan")
+            .unwrap();
+        assert_eq!(
+            (sedan.name.as_str(), sedan.class.as_str()),
+            ("electric sedan", "car")
+        );
+        assert_eq!(sedan.size, [4.79, 2.16, 1.49]);
+        assert!(sedan.mass_kg > 1000.0);
         let stage = drivable().start(&circuit("electric-sedan")).unwrap();
         let spec = sim_api::vehicle("electric-sedan").unwrap();
         assert_eq!(stage.chassis_size[0], 2.0 * spec.chassis_half_extents[0]);
