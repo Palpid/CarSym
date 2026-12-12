@@ -60,6 +60,7 @@ Se ejecuta en `ci/check.sh` (con `--self-test`, que corre los tests negativos de
 - El manifiesto no guarda los textos de las autorizaciones: `evidence` solo las nombra, y no se puede comprobar desde el repositorio que existan.
 - Procedencia desconocida se queda pendiente. `source_sha256` es `null` en `eixample-package` (el extracto de OSM no se versiona) y en las obras propias (no hay entrada).
 - `carla-vehicles` lleva `status: open` y `third_party_content: identifiers_only`: los nombres de marca no se redistribuyen, pero `provenance` conserva ids de blueprint de CARLA que contienen nombres de fabricante, y no se ha verificado cómo afecta eso a marcas registradas. Los números de medidas, masa y distancia entre ejes tampoco se han contrastado con la versión 0.9.15.
+- `town05-package` (1.1.0) lleva `map.objects.json` dentro del `.carsymmap`: el manifiesto lo cubre con el hash del paquete entero, no lo registra aparte; solo contiene datos neutros (`docs/MAP_FORMAT.md`).
 - `town05-package` parte de una copia de `Town05` de ScenarioRunner no verificada idéntica a la de CARLA 0.9.15.
 - El comprobador compara ficheros, no el contenido del paquete ya construido: un `.carsymmap` empaquetado se vigila por sus ficheros de origen. Un activo distribuido por un mecanismo que el comprobador no ve (otro script, otra macro) no se detecta.
 - `synthetic-grid.carsymmap` (raíz, sin versionar, obra propia generada por `ci/make-synthetic-grid.sh`) no está en `assets/` ni se distribuye: el comprobador no lo mira.

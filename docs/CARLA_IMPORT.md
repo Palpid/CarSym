@@ -38,14 +38,14 @@ Run on 2026-12-11 against the pinned file with a throwaway harness outside the r
 ```sh
 ci/make-town05.sh     # fetch (idempotent), convert to assets/maps/town05/town05.carsymmap, validate
 # or: cargo run --release -p carla2carsymmap -- data/raw/carla/Town05.xodr \
-#       --pack town05.carsymmap --id town05 --version 1.0.0 --spawns 16 [--out min.xodr] [--digits N|none]
+#       --pack town05.carsymmap --id town05 --version 1.1.0 --spawns 16 [--out min.xodr] [--digits N|none] [--no-objects]
 ```
 
-`carla2carsymmap` (`apps/carla2carsymmap`) is an offline tool like `osm2xodr`: it reads one file, never uses the network, and no game or core crate depends on it. Packaging is `osm2xodr::pack::pack_with_spawns`, the same writer as the OSM maps; the tool adds the minifier, the spawn points and the CARLA `LICENSES` text. The same input and options always give the same bytes (checked: two runs, one SHA-256).
+`carla2carsymmap` (`apps/carla2carsymmap`) is an offline tool like `osm2xodr`: it reads one file, never uses the network, and no game or core crate depends on it. Packaging is `sim_assets::Package::build_with_objects` (the manifest has the same fields `osm2xodr::pack::pack_with_spawns` writes for the OSM maps); the tool adds the minifier, the spawn points, the signals and objects (H3-8) and the CARLA `LICENSES` text. The same input and options always give the same bytes (checked: two runs, one SHA-256).
 
 **Limits (H3-3).** The `max_map_bytes` limit rose from 4 MiB to 16 MiB and the package limit from 8 to 32 MiB, in `sim-assets` and in the `sim-api` defaults (so CLI, MCP and the game agree); the reasoning, including why `schema_version` does not change, is in `docs/MAP_FORMAT.md`. The importer needed no change for Town05: the probe above found no `Unsupported` error, and no fixture was added for importer gaps because there are none.
 
-**Minifier.** It rewrites the XML without whitespace between elements, comments or processing instructions, and rounds numeric attributes (not ids, names or references) to **10 significant digits**, printed in the shortest plain form. Size: 4 651 162 bytes become 3 748 106 with whitespace alone and 2 389 565 with rounding; the package is 2 396 672 bytes (2.4 MB, under the ~3 MB the repository is willing to commit without a separate justification).
+**Minifier.** It rewrites the XML without whitespace between elements, comments or processing instructions, and rounds numeric attributes (not ids, names or references) to **10 significant digits**, printed in the shortest plain form. Size: 4 651 162 bytes become 3 748 106 with whitespace alone and 2 389 565 with rounding; the package was 2 396 672 bytes (2.4 MB, under the ~3 MB the repository is willing to commit without a separate justification). Since H3-8 the minifier also drops authoring data (see below) and the package is 2 010 112 bytes (minified map 1 893 052 bytes plus 108 708 bytes of `map.objects.json`).
 
 Why significant digits and not decimals (measured on Town05, equivalence against the whitespace-only file):
 
@@ -100,9 +100,9 @@ The assets are **uncooked editor packages**, not cooked ones: legacy header with
 
 **Rust-only route.** It exists only in part: `unreal_asset` can parse the package tables and tagged properties and hand back raw export bytes, and the rest (PNG source, zlib block, mesh description) is plain zlib and PNG, doable with `flate2`/`png` in an offline converter app. The core must not depend on any of this. An offline converter app (like `carla2carsymmap`) outside the core crates is consistent with `AGENTS.md`; using a C# tool for exploration or as an oracle is acceptable, linking it into the shipped product is not.
 
-### Recommended design for H3-8 and H3-9 (not built)
+### H3-8: signals and objects (built) and the H3-9 design (not built)
 
-**H3-8, data from the `.xodr`** (about 1 day). `Maps/OpenDrive/Town05.xodr` has 59 `<signal>` and 138 `<object>` elements (in 211 `<signals>` and 87 `<objects>` blocks). Extend `sim-map` to parse `signal`, `signalReference` and `object` (position by road s/t, type, name, orientation, heading, `userData`), keep them in the map model, and put them into the package as a new optional `map.objects.json` (declared in the manifest), without a `schema_version` bump while old readers ignore it. Real signals replace the synthetic traffic lights only where a controller/signal exists; the rest stays synthetic and labelled so. Risk: low; the `.xodr` is CARLA-authored data, but `userData` strings can name Unreal assets, which must not leak third-party names into the package.
+**H3-8, data from the `.xodr`** (built; results in the next section; this is the design as it was proposed). `Maps/OpenDrive/Town05.xodr` has 59 `<signal>` and 138 `<object>` elements (in 211 `<signals>` and 87 `<objects>` blocks). Extend `sim-map` to parse `signal`, `signalReference` and `object` (position by road s/t, type, name, orientation, heading, `userData`), keep them in the map model, and put them into the package as a new optional `map.objects.json` (declared in the manifest), without a `schema_version` bump while old readers ignore it. Real signals replace the synthetic traffic lights only where a controller/signal exists; the rest stays synthetic and labelled so. Risk: low; the `.xodr` is CARLA-authored data, but `userData` strings can name Unreal assets, which must not leak third-party names into the package.
 
 **H3-9, art extractor** (about 1-2 weeks; two stages):
 
@@ -119,3 +119,28 @@ The assets are **uncooked editor packages**, not cooked ones: legacy header with
 **Provenance to keep per asset:** source path in the tarball, SHA-256, the `AssetImportData` source file name when present (it often names the original DCC file and sometimes the author), and the inventory hints. A reviewer works from this list.
 
 **Open points.** The exact status of the 7 `.pcd` point clouds and `HoudiniEngine` pieces is unknown; fonts and audio are absent; no tool here can verify whether a given mesh is CARLA-made.
+
+## Signals and objects in the package (H3-8, built)
+
+What changed, with the proposal above as the base:
+
+- **`sim-map`** (`objects.rs`): `read_objects` reads `<signal>`, `<signalReference>`, root `<controller>` and `<object>` into `MapObjects` (neutral data, bounded, typed errors, stable order, generated ids). It is opt-in: `LaneGraph::from_xodr` does not read them; `LaneGraph::with_objects` attaches and validates them. The fields, the allow-list and the limits are in `docs/MAP_FORMAT.md`.
+- **Package** (`sim-assets`): optional fourth entry `map.objects.json`, declared in `files`; no `schema_version` bump. An old reader rejects such a package with a clear error (`package entry map.objects.json is not part of a map package`), because it demands exactly three entries and two `files`; it cannot ignore the entry, so the "old readers ignore it" idea of the proposal does not hold for readers that are already published. Packages without objects are byte-identical to before.
+- **Converter**: reads the objects from the original file (the minifier drops the `userData` that holds the turn relation), writes them to the package, and now **drops authoring data from the packaged `.xodr`**: every `userData` element and the `name`/`text` of signals, objects and controllers. This is the licence safeguard of the proposal ("`userData` strings can name Unreal assets"): before this change the packaged map still carried `Sign_Stop`, `Signal_3Light_Post01`, RoadRunner scene and lane GUIDs. Roads and lanes keep their `name`. `--no-objects` leaves the objects out.
+- **Traffic** (`sim-traffic`): where a map controller governs an incoming lane of a junction, that lane's signal head takes the controller's phase (`sequence` rank among the junction's controllers) and is labelled `plan_source: "map"`; the other lanes of the junction, and junctions without controllers, stay synthetic and labelled so. Durations are always assumed (OpenDRIVE has no cycle times). A controller governs the road its signals stand on and every road with a `signalReference` to them: on a connecting road, the lanes that lead into it; on an ordinary road, the lanes that run the way the signal faces and end at a junction. `SignalConfig::map_signals` (default on) turns this off.
+- **API**: `get_map_info`/`validate_map` for a package report `summary.objects` (counts) when the package has them. The objects themselves are not exposed through the API, CLI or MCP.
+
+**Town05 numbers** (pinned file, `town05` 1.1.0): 59 signals (54 traffic lights, all dynamic and in a controller; 5 stop signs), 211 signal references (106 straight, 54 right, 51 left; all point to a dynamic signal or a stop sign), 53 controllers (52 with one signal, 1 with two; `sequence` 0 to 3), 138 objects (66 crosswalks, 57 road markings, 10 stop lines, 5 sign posts). `map.objects.json` is 108 708 bytes; the package is byte-identical in two runs (`bddaba6e`). The signals stand on connecting roads (54 of 59); the references are all on connecting roads.
+
+**Traffic before and after** (`apps/carla2carsymmap/tests/traffic.rs`, seed 7, 20 000 ticks, signals seed 3; the run is deterministic, so debug and release give the same figures): 21 junctions get 150 heads; synthetic only: all 150 synthetic, two phases, cycle 50 s; with the map: 111 heads from the map in 15 junctions and 39 synthetic (6 junctions have no controller), up to 4 phases (cycle 100 s).
+
+| Vehicles | Signals | Longest stop | Mean speed | Despawned |
+|---|---|---|---|---|
+| 100 | synthetic | 41.9 s | 5.34 m/s | 0 |
+| 100 | from the map | 73.3 s | 4.18 m/s | 0 |
+| 200 | synthetic | 81.0 s | 4.48 m/s | 0 |
+| 200 | from the map | 73.7 s | 3.92 m/s | 0 |
+
+Both pass the same criteria (stop under 150 s, mean over 2 m/s). Traffic is slower with the map because junctions with four controllers give each approach a quarter of the cycle instead of half; that is what the map says, with assumed durations.
+
+**Limits and open points.** The phases are an order, not a plan: no green times exist in the data. The `signalReference` `turnRelation` is stored but traffic does not use it (all connecting roads of an approach share its controller's phase). Signals of unknown kind, `validity` lane ranges and `<junction><controller>` entries are not read. The packaged `.xodr` still has road, junction and lane names. The H3-9 art design above is unchanged.
