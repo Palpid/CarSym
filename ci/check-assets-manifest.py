@@ -49,7 +49,9 @@ FIELDS = [
     "status",
     "ships_in_distribution",
 ]
-KINDS = {"road_network", "map_package", "map_metadata", "licence_text", "vehicle_data"}
+KINDS = {
+    "road_network", "map_package", "map_metadata", "licence_text", "vehicle_data", "content_inventory",
+}
 THIRD_PARTY = {"none_in_package", "identifiers_only", "present_licensed", "unknown"}
 REDISTRIBUTION = {"cleared", "attribution_required", "restricted", "pending_verification"}
 STATUSES = {"documented", "open"}

@@ -11,7 +11,7 @@ Raíz: `schema_version`, `assets` (ordenado por `asset_id`) y `excluded` (ordena
 | Campo | Contenido |
 |---|---|
 | `asset_id` | Identificador único, `[a-z0-9][a-z0-9._-]*` |
-| `kind` | `road_network`, `map_package`, `map_metadata`, `licence_text`, `vehicle_data` |
+| `kind` | `road_network`, `map_package`, `map_metadata`, `licence_text`, `vehicle_data`, `content_inventory` (resumen de un archivo de origen que no está en el repositorio) |
 | `source` | Quién y dónde, con commit o versión fijados |
 | `source_sha256` | SHA-256 de la entrada original, o `null` si no se conoce (nunca inventado) |
 | `derived_file` | Ruta del fichero en el repositorio |
