@@ -9,6 +9,8 @@ signal quit_requested
 ## Display names; an id without one is shown as it is.
 const MAP_NAMES := {"carsym-circuit": "Circuito CarSym"}
 const VEHICLE_NAMES := {"sedan": "Berlina", "compact": "Compacto", "van": "Furgoneta"}
+## Header of the hand-picked vehicles; the catalogue rows follow, one header per class.
+const BASIC_GROUP := "Vehículos básicos"
 
 var map_option := OptionButton.new()
 var vehicle_option := OptionButton.new()
@@ -96,14 +98,51 @@ func show_catalog(catalog: Dictionary, select_map: String) -> void:
 		map_option.set_item_disabled(index, not map.error.is_empty())
 		if map.id == wanted and map.error.is_empty():
 			map_option.select(index)
-	vehicle_option.clear()
-	for id: String in catalog.vehicles:
-		vehicle_option.add_item(VEHICLE_NAMES.get(id, id))
-		vehicle_option.set_item_metadata(vehicle_option.item_count - 1, id)
-		if id == vehicle:
-			vehicle_option.select(vehicle_option.item_count - 1)
+	_show_vehicles(catalog.vehicles, vehicle)
 	_show_spawn_points()
 	show_status("", false)
+
+
+## The hand-picked vehicles first, then the catalogue rows under a header per
+## class (as the core names it). Headers are separators: they cannot be chosen.
+## Only the generic name is shown; the id stays in the item metadata.
+func _show_vehicles(vehicles: Array, selected_id: String) -> void:
+	vehicle_option.clear()
+	var chosen := false
+	var group := ""
+	for vehicle: Dictionary in vehicles:
+		var class_name_: String = vehicle["class"]
+		var title: String = BASIC_GROUP if class_name_.is_empty() else class_name_.capitalize()
+		if title != group:
+			group = title
+			vehicle_option.add_separator(group)
+		var label: String = VEHICLE_NAMES.get(vehicle.id, vehicle.name)
+		vehicle_option.add_item(label.capitalize() if vehicle.name else label)
+		var index := vehicle_option.item_count - 1
+		vehicle_option.set_item_metadata(index, vehicle.id)
+		vehicle_option.set_item_tooltip(
+			index, "%.2f x %.2f x %.2f m, %d kg" % [
+				vehicle.size[0], vehicle.size[1], vehicle.size[2], roundi(vehicle.mass_kg)
+			]
+		)
+		if vehicle.id == selected_id:
+			vehicle_option.select(index)
+			chosen = true
+	if not chosen:
+		# The default (the first vehicle) when the previous choice is gone.
+		for index in vehicle_option.item_count:
+			if not vehicle_option.is_item_separator(index):
+				vehicle_option.select(index)
+				break
+
+
+## The ids of the vehicles that can be chosen, in the order shown.
+func vehicle_ids() -> Array:
+	var ids := []
+	for index in vehicle_option.item_count:
+		if not vehicle_option.is_item_separator(index):
+			ids.append(vehicle_option.get_item_metadata(index))
+	return ids
 
 
 ## Lists the saved recordings, newest first.

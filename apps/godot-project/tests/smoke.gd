@@ -64,13 +64,51 @@ func _run() -> bool:
 	return true
 
 
+## The three hand-picked vehicles come first, then the 32 drivable catalogue
+## vehicles under a header per class; nothing shows an id or a maker.
+func _check_vehicle_menu(main: Node3D) -> void:
+	var menu = main.menu
+	var ids: Array = menu.vehicle_ids()
+	check(ids.size() == 35, "lists 35 vehicles: %d" % ids.size())
+	check(ids.slice(0, 3) == ["sedan", "compact", "van"], "hand-picked first: %s" % [ids.slice(0, 3)])
+	var core: Dictionary = JSON.parse_string(main.bridge.request(JSON.stringify({"op": "list_vehicles"})))
+	var core_ids := []
+	for vehicle: Dictionary in core.result.vehicles:
+		core_ids.append(vehicle.id)
+	var sorted_ids := ids.duplicate()
+	sorted_ids.sort()
+	core_ids.sort()
+	check(sorted_ids == core_ids, "the menu lists what list_vehicles returns")
+	var option: OptionButton = menu.vehicle_option
+	var headers := PackedStringArray()
+	var labels := PackedStringArray()
+	for i in option.item_count:
+		if option.is_item_separator(i):
+			headers.append(option.get_item_text(i))
+		else:
+			labels.append(option.get_item_text(i))
+	check(headers == PackedStringArray(["Vehículos básicos", "Car", "Suv", "Pickup", "Van", "Truck"]),
+		"one header per class, the hand-picked group first: %s" % [headers])
+	check(option.is_item_separator(0), "the list opens with a header")
+	check(labels.slice(0, 3) == PackedStringArray(["Berlina", "Compacto", "Furgoneta"]), "hand-picked names")
+	var catalogue: Dictionary = JSON.parse_string(main.bridge.request(JSON.stringify({"op": "list_vehicle_catalogue"})))
+	var shown: PackedStringArray = (" ".join(labels) + " " + " ".join(headers)).to_lower().split(" ", false)
+	for row: Dictionary in catalogue.result.vehicles:
+		# The blueprint id (provenance) names a maker and a model: never shown.
+		var maker: String = row.provenance.split(".")[1]
+		check(not shown.has(maker), "%s not shown" % maker)
+		check(ids.has(row.id) == row.drivable, "%s listed only if drivable" % row.id)
+	check(menu.vehicle_id() == "sedan", "the default vehicle: " + menu.vehicle_id())
+	check(option.get_item_tooltip(option.selected).contains(" kg"), "size and mass on the tooltip")
+
+
 ## The menu offers what the core lists, and its button starts a drive.
 func _check_menu(main: Node3D) -> void:
 	var menu = main.menu
 	check(menu.visible, "the game opens on the menu")
 	check(main.bridge.snapshot_json() == "", "no world runs in the menu")
 	check(menu.map_ids() == ["carsym-circuit"], "lists the included map: %s" % [menu.map_ids()])
-	check(menu.vehicle_option.item_count == 3, "lists three vehicles")
+	_check_vehicle_menu(main)
 	check(menu.vehicle_id() == "sedan", "the default vehicle: " + menu.vehicle_id())
 	check(menu.spawn_point() == "salida", "the first spawn point: " + menu.spawn_point())
 	check(menu.spawn_option.item_count == 4, "lists the spawn points")
@@ -295,7 +333,9 @@ func _check_installing(main: Node3D) -> void:
 		main.menu.map_ids()
 	])
 	check(main.menu.map_id() == "hill-junction", "and selected")
-	main.menu.vehicle_option.select(2)
+	for i in main.menu.vehicle_option.item_count:
+		if main.menu.vehicle_option.get_item_metadata(i) == "van":
+			main.menu.vehicle_option.select(i)
 	main.menu.drive_button.pressed.emit()
 	check(not main.menu.visible, "drives on the installed map")
 	var start: Vector3 = main.car().position

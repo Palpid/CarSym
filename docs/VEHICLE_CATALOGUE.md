@@ -10,6 +10,7 @@ File: `assets/vehicles/carla-vehicles.json` (14.8 kB, id `carla-vehicles`, versi
 |---|---|
 | `list_vehicle_catalogue` (MCP tool, `simctl vehicle catalogue`, `session`) | All 39 rows with `drivable`, the source, the licence and how each estimate was made |
 | `list_vehicles` (`simctl vehicle list`) | `sedan`, `compact` and `van` (hand-picked, as before) followed by the 32 four-wheeled rows, each with a full `spec` and the row in `catalogue` |
+| Godot menu (`SimBridge.catalog`) | The same 35 drivable vehicles of `list_vehicles`, in the same order: the three hand-picked ones under "Vehículos básicos", then the catalogue rows under one header per class (car, pickup, SUV, truck, van). Only the generic name is shown (id and blueprint id never are); size and mass are in the tooltip of each entry. The default vehicle (`sedan`) is unchanged. The two-wheeled rows do not appear |
 | `create_world` / scenario `vehicle` | Any id of `list_vehicles`; every vehicle of a world is of that kind |
 
 A catalogue row becomes a `sim_physics::VehicleSpec` with `VehicleSpec::from_body`. The length, width, height, wheelbase and mass of the row are kept exactly (the chassis box is the bounding box of the body: `chassis_half_extents` is half of the three sizes). The rest is derived from the class and is as provisional as the three hand-picked vehicles: track 0.8 of the width (the bounding box includes mirrors); wheel radius, spring and damper rates, engine, reverse and brake force per kilogram and top speed from a table per class; tyre grip and forces lowered where the body is so tall or short that the full values would roll or pitch it (`VehicleSpec::validate` accepts every row). The 7 rows with two wheels (3 bicycles, 4 motorbikes) are listed but `create_world` refuses them: the physics model has four wheels.
@@ -57,7 +58,7 @@ Caveats, all real:
 
 ## Brand names
 
-`provenance` is the only field that names a blueprint (for example `vehicle.<maker>.<model>`): it is a CARLA identifier, kept so a row can be traced to its source, and it is data, not a label. Ids, names, classes, licence texts and this document's examples use generic wording. `crates/sim-assets/tests/catalogue.rs` fails if a maker or model word appears in any user-facing string of the catalogue. Presentation (Godot) shows the `id` of a vehicle when it has no label of its own, so catalogue ids are also generic.
+`provenance` is the only field that names a blueprint (for example `vehicle.<maker>.<model>`): it is a CARLA identifier, kept so a row can be traced to its source, and it is data, not a label. Ids, names, classes, licence texts and this document's examples use generic wording. `crates/sim-assets/tests/catalogue.rs` fails if a maker or model word appears in any user-facing string of the catalogue. The Godot menu shows the generic `name` of a catalogue row (never `provenance`); a hand-picked vehicle has a Spanish label of its own.
 
 ## Rebuilding
 
