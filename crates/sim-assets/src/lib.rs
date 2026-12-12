@@ -15,7 +15,8 @@ pub use catalogue::{CatalogueLimits, CatalogueVehicle, Estimated, VehicleCatalog
 pub use error::AssetError;
 pub use furniture::{Barrier, RoadObstacle};
 pub use package::{
-    Bounds, FileEntry, Manifest, Package, PackageLimits, SpawnPoint, Summary, included,
+    Bounds, FileEntry, Manifest, OBJECTS_FILE, Package, PackageLimits, SpawnPoint, Summary,
+    included,
 };
 pub use store::{Listing, MapStore, data_directory};
 

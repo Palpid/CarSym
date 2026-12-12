@@ -1,5 +1,6 @@
-//! The container: an uncompressed POSIX ustar archive holding exactly the files
-//! of [`FILES`], as regular, non-executable entries at the top level.
+//! The container: an uncompressed POSIX ustar archive holding the files of
+//! [`FILES`], as regular, non-executable entries at the top level. The first
+//! three are required; [`OBJECTS`] is optional and comes last.
 //!
 //! There is no compression, so nothing expands, and no name is ever used as a
 //! path: an entry is accepted only if its name is one of the expected ones.
@@ -7,6 +8,9 @@
 use crate::AssetError;
 
 pub(crate) const FILES: [&str; 3] = ["manifest.json", "map.xodr", "LICENSES"];
+/// Signals and road objects, as neutral data; the entry may be absent.
+pub(crate) const OBJECTS: &str = "map.objects.json";
+const ENTRIES: [&str; 4] = ["manifest.json", "map.xodr", "LICENSES", OBJECTS];
 
 const BLOCK: usize = 512;
 const NAME: std::ops::Range<usize> = 0..100;
@@ -17,10 +21,11 @@ const TYPE: usize = 156;
 const MAGIC: std::ops::Range<usize> = 257..262;
 const PREFIX: std::ops::Range<usize> = 345..500;
 
-/// The contents of [`FILES`], in that order.
-pub(crate) fn write(contents: [&[u8]; 3]) -> Vec<u8> {
+/// The contents of [`FILES`], in that order, then `objects` if there is one.
+pub(crate) fn write(contents: [&[u8]; 3], objects: Option<&[u8]>) -> Vec<u8> {
     let mut out = Vec::new();
-    for (name, data) in FILES.iter().zip(contents) {
+    let all = contents.into_iter().chain(objects);
+    for (name, data) in ENTRIES.iter().zip(all) {
         let mut header = [0u8; BLOCK];
         header[..name.len()].copy_from_slice(name.as_bytes());
         header[MODE].copy_from_slice(b"0000644\0");
@@ -40,10 +45,13 @@ pub(crate) fn write(contents: [&[u8]; 3]) -> Vec<u8> {
     out
 }
 
-/// The contents of [`FILES`], in that order, borrowed from `bytes`.
-pub(crate) fn read(bytes: &[u8]) -> Result<[&[u8]; 3], AssetError> {
+/// The contents of [`FILES`], in that order, and of [`OBJECTS`] if it is
+/// there, borrowed from `bytes`.
+pub(crate) type Contents<'a> = ([&'a [u8]; 3], Option<&'a [u8]>);
+
+pub(crate) fn read(bytes: &[u8]) -> Result<Contents<'_>, AssetError> {
     let damaged = |what: &str| AssetError::Archive(what.to_string());
-    let mut found: [Option<&[u8]>; 3] = [None; 3];
+    let mut found: [Option<&[u8]>; 4] = [None; 4];
     let mut rest = bytes;
     loop {
         let (header, after) = rest
@@ -80,7 +88,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<[&[u8]; 3], AssetError> {
         if mode & 0o111 != 0 {
             return Err(refuse("is executable"));
         }
-        let index = FILES
+        let index = ENTRIES
             .iter()
             .position(|&file| file == name)
             .ok_or_else(|| refuse("is not part of a map package"))?;
@@ -102,7 +110,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<[&[u8]; 3], AssetError> {
             reason: "is missing",
         })?;
     }
-    Ok(contents)
+    Ok((contents, found[3]))
 }
 
 /// The sum of the header with its checksum field read as spaces.

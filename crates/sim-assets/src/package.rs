@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sim_core::BoxObstacle;
-use sim_map::{ImportLimits, LaneGraph, LaneId, SurfaceLimits};
+use sim_map::{ImportLimits, LaneGraph, LaneId, MapObjects, ObjectLimits, SurfaceLimits};
 
 use crate::furniture::{Barrier, Furniture, RoadObstacle};
 use crate::{APP_VERSION, AssetError, SCHEMA_VERSION, archive, furniture};
@@ -14,6 +14,8 @@ const BOUNDS_TOLERANCE: f64 = 0.05;
 /// Longest free text of a manifest, in bytes.
 const MAX_TEXT_BYTES: usize = 500;
 const MAX_ID_BYTES: usize = 64;
+/// Name of the optional entry with the signals and objects of the map.
+pub const OBJECTS_FILE: &str = archive::OBJECTS;
 
 /// Bounds on what an untrusted package may make the process read or build.
 #[derive(Debug, Clone, Copy)]
@@ -22,11 +24,15 @@ pub struct PackageLimits {
     pub max_manifest_bytes: usize,
     pub max_map_bytes: usize,
     pub max_licenses_bytes: usize,
+    /// `map.objects.json`.
+    pub max_objects_bytes: usize,
     pub max_spawn_points: usize,
     /// Boxes that barriers and obstacles of one map may amount to.
     pub max_boxes: usize,
     /// Its `max_bytes` is replaced by `max_map_bytes`.
     pub import: ImportLimits,
+    /// Counts of the signals and objects of `map.objects.json`.
+    pub objects: ObjectLimits,
     pub surface: SurfaceLimits,
 }
 
@@ -37,6 +43,7 @@ impl Default for PackageLimits {
             max_manifest_bytes: 64 << 10,
             max_map_bytes: 16 << 20,
             max_licenses_bytes: 256 << 10,
+            max_objects_bytes: 4 << 20,
             max_spawn_points: 64,
             max_boxes: 2_048,
             import: ImportLimits {
@@ -44,6 +51,7 @@ impl Default for PackageLimits {
                 max_nodes: 200_000,
                 max_attributes: 1_000_000,
             },
+            objects: ObjectLimits::default(),
             surface: SurfaceLimits {
                 max_triangles: 500_000,
                 ..SurfaceLimits::default()
@@ -140,6 +148,8 @@ pub struct Package {
     licenses: String,
     graph: LaneGraph,
     furniture: Furniture,
+    /// The exact bytes of `map.objects.json`, if the package has one.
+    objects_json: Option<String>,
 }
 
 impl Package {
@@ -151,9 +161,42 @@ impl Package {
         licenses: String,
         limits: &PackageLimits,
     ) -> Result<Self, AssetError> {
+        Self::build_with_objects(source_manifest, xodr, licenses, None, limits)
+    }
+
+    /// As [`Package::build`], with the signals and objects of the map as
+    /// `map.objects.json`. An empty `objects` adds no entry. The entry is
+    /// optional and needs no `schema_version` of its own: it is one more file
+    /// in `files`. A reader from before it exists refuses such a package.
+    pub fn build_with_objects(
+        source_manifest: &str,
+        xodr: String,
+        licenses: String,
+        objects: Option<&MapObjects>,
+        limits: &PackageLimits,
+    ) -> Result<Self, AssetError> {
         check_sizes(source_manifest.len(), xodr.len(), licenses.len(), limits)?;
         let source: SourceManifest = parse(source_manifest)?;
         let graph = import(&xodr, limits)?;
+        let objects_json = match objects.filter(|objects| !objects.is_empty()) {
+            Some(objects) => {
+                let mut json = serde_json::to_string_pretty(objects)
+                    .map_err(|error| AssetError::Manifest(error.to_string()))?;
+                json.push('\n');
+                check_objects_size(json.len(), limits)?;
+                Some(json)
+            }
+            None => None,
+        };
+        let mut files = vec![
+            file_entry("map.xodr", xodr.as_bytes()),
+            file_entry("LICENSES", licenses.as_bytes()),
+        ];
+        files.extend(
+            objects_json
+                .as_ref()
+                .map(|json| file_entry(OBJECTS_FILE, json.as_bytes())),
+        );
         let manifest = Manifest {
             id: source.id,
             version: source.version,
@@ -166,40 +209,55 @@ impl Package {
             spawn_points: source.spawn_points,
             barriers: source.barriers,
             obstacles: source.obstacles,
-            files: vec![
-                file_entry("map.xodr", xodr.as_bytes()),
-                file_entry("LICENSES", licenses.as_bytes()),
-            ],
+            files,
         };
         let mut manifest_json = serde_json::to_string_pretty(&manifest)
             .map_err(|error| AssetError::Manifest(error.to_string()))?;
         manifest_json.push('\n');
         // Reading what was written applies exactly the checks of an install.
-        Self::check(manifest, manifest_json, xodr, licenses, graph, limits)
+        Self::check(
+            manifest,
+            manifest_json,
+            xodr,
+            licenses,
+            objects_json,
+            graph,
+            limits,
+        )
     }
 
     /// Reads and validates a package file.
     pub fn read(bytes: &[u8], limits: &PackageLimits) -> Result<Self, AssetError> {
-        let (manifest, manifest_json, xodr, licenses) = read_files(bytes, limits)?;
+        let (manifest, manifest_json, xodr, licenses, objects_json) = read_files(bytes, limits)?;
         let graph = import(&xodr, limits)?;
-        Self::check(manifest, manifest_json, xodr, licenses, graph, limits)
+        Self::check(
+            manifest,
+            manifest_json,
+            xodr,
+            licenses,
+            objects_json,
+            graph,
+            limits,
+        )
     }
 }
 
 /// The files of a package, as far as they can be judged without importing the
 /// map: the container, the manifest and the hashes it declares.
-fn read_files(
-    bytes: &[u8],
-    limits: &PackageLimits,
-) -> Result<(Manifest, String, String, String), AssetError> {
+type Files = (Manifest, String, String, String, Option<String>);
+
+fn read_files(bytes: &[u8], limits: &PackageLimits) -> Result<Files, AssetError> {
     if bytes.len() > limits.max_package_bytes {
         return Err(AssetError::Limit {
             what: "bytes in a package",
             limit: limits.max_package_bytes,
         });
     }
-    let [manifest, xodr, licenses] = archive::read(bytes)?;
+    let ([manifest, xodr, licenses], objects) = archive::read(bytes)?;
     check_sizes(manifest.len(), xodr.len(), licenses.len(), limits)?;
+    if let Some(objects) = objects {
+        check_objects_size(objects.len(), limits)?;
+    }
     let utf8 = |name: &str, bytes: &[u8]| {
         String::from_utf8(bytes.to_vec()).map_err(|_| AssetError::Entry {
             name: name.to_string(),
@@ -209,19 +267,27 @@ fn read_files(
     let manifest_json = utf8("manifest.json", manifest)?;
     let xodr = utf8("map.xodr", xodr)?;
     let licenses = utf8("LICENSES", licenses)?;
+    let objects_json = objects.map(|data| utf8(OBJECTS_FILE, data)).transpose()?;
     // The version decides how the rest is read.
     let value: serde_json::Value = parse(&manifest_json)?;
     check_schema_version(value.get("schema_version"))?;
     let manifest: Manifest = parse(&manifest_json)?;
     // Hashes first: nothing parses a file that is not the declared one.
-    let expected = [
+    let mut expected = vec![
         ("map.xodr", xodr.as_bytes()),
         ("LICENSES", licenses.as_bytes()),
     ];
+    expected.extend(
+        objects_json
+            .as_ref()
+            .map(|json| (OBJECTS_FILE, json.as_bytes())),
+    );
     if manifest.files.len() != expected.len() {
-        return Err(AssetError::Manifest(
-            "`files` must list map.xodr and LICENSES".into(),
-        ));
+        return Err(AssetError::Manifest(if objects_json.is_some() {
+            format!("`files` must list map.xodr, LICENSES and {OBJECTS_FILE}")
+        } else {
+            "`files` must list map.xodr and LICENSES".into()
+        }));
     }
     for (name, data) in expected {
         let declared = manifest.files.iter().find(|file| file.path == name);
@@ -233,7 +299,7 @@ fn read_files(
             });
         }
     }
-    Ok((manifest, manifest_json, xodr, licenses))
+    Ok((manifest, manifest_json, xodr, licenses, objects_json))
 }
 
 impl Package {
@@ -242,7 +308,8 @@ impl Package {
         manifest_json: String,
         xodr: String,
         licenses: String,
-        graph: LaneGraph,
+        objects_json: Option<String>,
+        mut graph: LaneGraph,
         limits: &PackageLimits,
     ) -> Result<Self, AssetError> {
         check_metadata(&manifest, &licenses, limits)?;
@@ -260,6 +327,15 @@ impl Package {
                 "`bounds` are not those of the road surface".into(),
             ));
         }
+        if let Some(json) = &objects_json {
+            let objects: MapObjects = parse(json).map_err(|error| match error {
+                AssetError::Manifest(reason) => {
+                    AssetError::Manifest(format!("{OBJECTS_FILE}: {reason}"))
+                }
+                other => other,
+            })?;
+            graph = graph.with_objects(objects, &limits.objects)?;
+        }
         let furniture = furniture::build(
             &manifest.barriers,
             &manifest.obstacles,
@@ -273,16 +349,20 @@ impl Package {
             licenses,
             graph,
             furniture,
+            objects_json,
         })
     }
 
     /// The package file. The same package always gives the same bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
-        archive::write([
-            self.manifest_json.as_bytes(),
-            self.xodr.as_bytes(),
-            self.licenses.as_bytes(),
-        ])
+        archive::write(
+            [
+                self.manifest_json.as_bytes(),
+                self.xodr.as_bytes(),
+                self.licenses.as_bytes(),
+            ],
+            self.objects_json.as_deref().map(str::as_bytes),
+        )
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -304,6 +384,11 @@ impl Package {
 
     pub fn into_graph(self) -> LaneGraph {
         self.graph
+    }
+
+    /// The signals and objects of the map, if the package carries them.
+    pub fn map_objects(&self) -> Option<&MapObjects> {
+        self.graph.map_objects()
     }
 
     /// The guard rails, as the boxes that vehicles collide with.
@@ -366,7 +451,7 @@ fn check_metadata(
 /// The manifest of a package file, checked without importing its map: enough to
 /// list it. Only [`Package::read`] says that the map can be used.
 pub(crate) fn read_manifest(bytes: &[u8], limits: &PackageLimits) -> Result<Manifest, AssetError> {
-    let (manifest, _, _, licenses) = read_files(bytes, limits)?;
+    let (manifest, _, _, licenses, _) = read_files(bytes, limits)?;
     check_metadata(&manifest, &licenses, limits)?;
     Ok(manifest)
 }
@@ -452,6 +537,16 @@ pub(crate) fn version(field: &str, text: &str) -> Result<[u32; 3], AssetError> {
     parts
         .try_into()
         .map_err(|_| AssetError::Manifest(format!("`{field}` is not major.minor.patch")))
+}
+
+fn check_objects_size(size: usize, limits: &PackageLimits) -> Result<(), AssetError> {
+    if size > limits.max_objects_bytes {
+        return Err(AssetError::Limit {
+            what: "bytes in map.objects.json",
+            limit: limits.max_objects_bytes,
+        });
+    }
+    Ok(())
 }
 
 fn check_sizes(
