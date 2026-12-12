@@ -496,8 +496,11 @@ pub struct TrafficDemandState {
 pub enum SignalMode {
     /// No signals; removes them if there were any.
     Off,
-    /// Fixed-time two-phase plans generated from the seed. No real cycle data
-    /// exists, so these are assumptions, reported with `plan_source: synthetic`.
+    /// Fixed-time plans generated from the seed. No real cycle data exists, so
+    /// the durations are assumptions. Where the map has signal controllers
+    /// (`.carsymmap` with `map.objects.json`), the lanes they govern and their
+    /// phase order come from the map and their heads say `plan_source: map`;
+    /// every other head is `plan_source: synthetic`.
     Synthetic,
 }
 
@@ -507,8 +510,8 @@ pub enum SignalMode {
 pub enum PlanSource {
     /// Generated, not real.
     Synthetic,
-    /// Read from the map's own signals and controllers. No operation produces
-    /// it yet: `sim-map` does not read them.
+    /// The lane and its phase come from the map's own signals and controllers.
+    /// The durations are assumptions all the same.
     Map,
 }
 

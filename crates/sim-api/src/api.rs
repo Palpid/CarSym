@@ -657,6 +657,7 @@ fn traffic_physics(traffic: &sim_traffic::Traffic) -> TrafficPhysics {
 fn plan_source(source: sim_traffic::PlanSource) -> crate::PlanSource {
     match source {
         sim_traffic::PlanSource::Synthetic => crate::PlanSource::Synthetic,
+        sim_traffic::PlanSource::Map => crate::PlanSource::Map,
     }
 }
 

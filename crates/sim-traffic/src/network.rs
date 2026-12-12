@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use sim_core::Pose;
-use sim_map::{LaneGraph, LaneId, LaneType};
+use sim_map::{DrivingDirection, Facing, LaneGraph, LaneId, LaneType};
 
 use crate::TrafficError;
 
@@ -28,6 +28,9 @@ pub(crate) struct Lane {
     pub prev: Vec<usize>,
     /// Index into [`Network::junctions`] if this is a connecting lane.
     pub junction: Option<usize>,
+    /// For a lane that ends at a junction: the `sequence` of the lowest map
+    /// controller whose signals govern it. `None` where the map says nothing.
+    pub map_sequence: Option<u32>,
     points: Vec<Point>,
     /// Distance along the lane of each point.
     along: Vec<f64>,
@@ -90,6 +93,7 @@ impl Network {
                 next: Vec::new(),
                 prev: Vec::new(),
                 junction,
+                map_sequence: None,
                 points,
                 along,
             });
@@ -103,6 +107,9 @@ impl Network {
             }
         }
         let conflicts = conflicts(&lanes, junctions.len());
+        for (lane, sequence) in map_sequences(graph, &lanes).into_iter().enumerate() {
+            lanes[lane].map_sequence = sequence;
+        }
         Ok(Self {
             lanes,
             junctions,
@@ -139,6 +146,69 @@ impl Network {
             yaw: a.yaw + t * turn,
         }
     }
+}
+
+/// The approach lanes that the signals of the map govern, with the `sequence`
+/// of their controller. A signal governs the road it stands on and every road
+/// that has a reference to it. On a connecting road that means the lanes that
+/// lead into it; on any other road, the lanes that run the way the signal faces
+/// and end at a junction. Nothing is guessed: lanes that no controller names
+/// stay `None`.
+fn map_sequences(graph: &LaneGraph, lanes: &[Lane]) -> Vec<Option<u32>> {
+    let mut found = vec![None; lanes.len()];
+    let Some(objects) = graph.map_objects() else {
+        return found;
+    };
+    let mut of_road: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, lane) in lanes.iter().enumerate() {
+        of_road.entry(lane.id.road.as_str()).or_default().push(i);
+    }
+    let signals: BTreeMap<&str, _> = objects.signals.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut mark = |lane: usize, sequence: u32| {
+        let slot: &mut Option<u32> = &mut found[lane];
+        *slot = Some(slot.map_or(sequence, |old| old.min(sequence)));
+    };
+    for controller in &objects.controllers {
+        let mut governed: Vec<(&str, Facing)> = Vec::new();
+        for id in &controller.signals {
+            if let Some(signal) = signals.get(id.as_str()) {
+                governed.push((signal.road.as_str(), signal.facing));
+            }
+            for reference in objects.signal_references.iter().filter(|r| &r.signal == id) {
+                governed.push((reference.road.as_str(), reference.facing));
+            }
+        }
+        for (road, facing) in governed {
+            let Some(members) = of_road.get(road) else {
+                continue;
+            };
+            let connecting = graph.road(road).is_some_and(|r| r.junction.is_some());
+            for &lane in members {
+                if connecting {
+                    for &before in &lanes[lane].prev {
+                        if lanes[before].junction.is_none() {
+                            mark(before, controller.sequence);
+                        }
+                    }
+                } else {
+                    let direction = graph.lane(&lanes[lane].id).map(|l| l.direction);
+                    let faces = match facing {
+                        Facing::Both => true,
+                        Facing::Forward => direction == Some(DrivingDirection::Forward),
+                        Facing::Backward => direction == Some(DrivingDirection::Backward),
+                    };
+                    let enters = lanes[lane]
+                        .next
+                        .iter()
+                        .any(|&n| lanes[n].junction.is_some());
+                    if faces && enters {
+                        mark(lane, controller.sequence);
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Pairs of connecting lanes of the same junction that cannot be used at once.
