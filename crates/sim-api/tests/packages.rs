@@ -175,3 +175,78 @@ fn vehicles_are_listed_as_placeholders_and_chosen_per_world() {
     let unknown = json!({"op": "create_world", "seed": 1, "vehicle": "tank"});
     assert_eq!(call(&mut api, unknown), Err("invalid_argument".into()));
 }
+
+#[test]
+fn a_package_with_signals_reports_their_counts_and_others_do_not() {
+    use sim_assets::{Package, PackageLimits};
+    use sim_map::{Facing, MapObjects, MapSignal, OBJECTS_FORMAT, SignalKind};
+
+    let (mut api, root) = api("objects");
+    let source = root.join("hill");
+    let read = |name: &str| std::fs::read_to_string(source.join(name)).unwrap();
+    let limits = PackageLimits::default();
+    let plain = Package::build(
+        &read("manifest.json"),
+        read("map.xodr"),
+        read("LICENSES"),
+        &limits,
+    )
+    .unwrap();
+    let road = plain.graph().roads().next().unwrap().id.clone();
+    let objects = MapObjects {
+        format: OBJECTS_FORMAT,
+        signals: vec![MapSignal {
+            id: "sg0".into(),
+            source_id: None,
+            road,
+            s: 1.0,
+            t: 2.0,
+            z_offset: 2.0,
+            heading: 0.0,
+            facing: Facing::Both,
+            dynamic: true,
+            kind: SignalKind::TrafficLight,
+            signal_type: "1000001".into(),
+            subtype: "-1".into(),
+            country: "OpenDRIVE".into(),
+            value: None,
+        }],
+        ..MapObjects::default()
+    };
+    let with = Package::build_with_objects(
+        &read("manifest.json"),
+        read("map.xodr"),
+        read("LICENSES"),
+        Some(&objects),
+        &limits,
+    )
+    .unwrap();
+
+    let summary = |api: &mut Api| {
+        ok(
+            api,
+            json!({"op": "get_map_info", "map": {"package": "hill-junction"}}),
+        )["summary"]
+            .clone()
+    };
+    std::fs::write(root.join("plain.carsymmap"), plain.to_bytes()).unwrap();
+    ok(
+        &mut api,
+        json!({"op": "install_map_package", "path": "plain.carsymmap"}),
+    );
+    assert!(
+        summary(&mut api).get("objects").is_none(),
+        "nothing to count"
+    );
+
+    std::fs::write(root.join("with.carsymmap"), with.to_bytes()).unwrap();
+    ok(
+        &mut api,
+        json!({"op": "install_map_package", "path": "with.carsymmap"}),
+    );
+    let counts = summary(&mut api)["objects"].clone();
+    assert_eq!(
+        counts,
+        json!({"signals": 1, "signal_references": 0, "controllers": 0, "objects": 0})
+    );
+}

@@ -8,7 +8,9 @@ use sim_physics::VehicleSpec;
 use sim_replay::RecordedMap;
 
 use crate::{ApiError, ErrorCode, vehicle_spec};
-use crate::{FileAccess, LaneInfo, LanePoint, Limits, MapInfo, MapSource, MapSummary};
+use crate::{
+    FileAccess, LaneInfo, LanePoint, Limits, MapInfo, MapObjectCounts, MapSource, MapSummary,
+};
 
 /// A map ready to use, with the spawn points and the fixed objects of its
 /// package if it has one.
@@ -120,6 +122,12 @@ pub(crate) fn summary(graph: &LaneGraph) -> MapSummary {
         roads: graph.roads().count(),
         junctions: graph.junctions().count(),
         driving_lanes: graph.lanes().count(),
+        objects: graph.map_objects().map(|found| MapObjectCounts {
+            signals: found.signals.len(),
+            signal_references: found.signal_references.len(),
+            controllers: found.controllers.len(),
+            objects: found.objects.len(),
+        }),
     }
 }
 

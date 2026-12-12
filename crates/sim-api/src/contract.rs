@@ -362,6 +362,20 @@ pub struct MapSummary {
     pub roads: usize,
     pub junctions: usize,
     pub driving_lanes: usize,
+    /// What the map package carries as `map.objects.json`; absent when it has
+    /// none or the map did not come from a package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objects: Option<MapObjectCounts>,
+}
+
+/// Signals and road objects of a map package, counted. Their data is neutral:
+/// positions, kinds and signal grouping, no names (`docs/MAP_FORMAT.md`).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MapObjectCounts {
+    pub signals: usize,
+    pub signal_references: usize,
+    pub controllers: usize,
+    pub objects: usize,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
