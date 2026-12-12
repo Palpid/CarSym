@@ -85,6 +85,33 @@ pub struct VehicleChoice {
     pub mass_kg: f64,
 }
 
+/// The vehicles of `list_vehicles` (drivable ones only; the catalogue id of a
+/// row is never shown, only its generic name and class). The hand-picked
+/// vehicles stay first, in the core's order; the catalogue rows follow grouped
+/// by class (the order of the class enum), keeping the core's order inside one.
+fn vehicle_choices(listed: &[sim_api::VehicleInfo]) -> Vec<VehicleChoice> {
+    let mut rows: Vec<_> = listed
+        .iter()
+        .map(|vehicle| {
+            let row = vehicle.catalogue.as_ref();
+            let class = row.map(|row| row.class);
+            let choice = VehicleChoice {
+                id: vehicle.id.clone(),
+                name: row.map(|row| row.name.clone()).unwrap_or_default(),
+                class: class
+                    .and_then(|class| serde_json::to_value(class).ok())
+                    .and_then(|value| value.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+                size: vehicle.spec.chassis_half_extents.map(|half| 2.0 * half),
+                mass_kg: vehicle.spec.mass_kg,
+            };
+            (class, choice)
+        })
+        .collect();
+    rows.sort_by_key(|(class, _)| *class);
+    rows.into_iter().map(|(_, choice)| choice).collect()
+}
+
 /// What does not change while a world runs, in the Godot frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stage {
@@ -338,28 +365,7 @@ impl Driver {
                     error: map.error,
                 })
                 .collect(),
-            // `list_vehicles` holds the drivable vehicles only; the catalogue
-            // id of a row is never shown, only its generic name and class.
-            vehicles: vehicles
-                .vehicles
-                .iter()
-                .map(|vehicle| VehicleChoice {
-                    id: vehicle.id.clone(),
-                    name: vehicle
-                        .catalogue
-                        .as_ref()
-                        .map(|row| row.name.clone())
-                        .unwrap_or_default(),
-                    class: vehicle.catalogue.as_ref().map_or_else(String::new, |row| {
-                        serde_json::to_value(row.class)
-                            .ok()
-                            .and_then(|value| value.as_str().map(str::to_string))
-                            .unwrap_or_default()
-                    }),
-                    size: vehicle.spec.chassis_half_extents.map(|half| 2.0 * half),
-                    mass_kg: vehicle.spec.mass_kg,
-                })
-                .collect(),
+            vehicles: vehicle_choices(&vehicles.vehicles),
         })
     }
 
@@ -1192,6 +1198,13 @@ mod tests {
             .map(|v| v.class.as_str())
             .collect();
         assert_eq!(classes, ["car", "pickup", "suv", "truck", "van"].into());
+        // Grouped: each class is one run of rows, car, suv, pickup, van, truck.
+        let mut runs: Vec<&str> = catalog.vehicles[3..]
+            .iter()
+            .map(|v| v.class.as_str())
+            .collect();
+        runs.dedup();
+        assert_eq!(runs, ["car", "suv", "pickup", "van", "truck"]);
         let sedan = catalog
             .vehicles
             .iter()
