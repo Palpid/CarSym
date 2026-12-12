@@ -142,7 +142,7 @@
       "source": "carla-simulator/scenario_runner commit 68842007976396e862268563ef4bfefaa229dab9, srunner/scenic/assets/Town05.xodr, converted by carla2carsymmap; not verified identical to CARLA 0.9.15",
       "source_sha256": "7edc53b0be840e177598da7a4ed9571146d7b2595ce280d154c90f92e8a48851",
       "derived_file": "assets/maps/town05/town05.carsymmap",
-      "derived_sha256": "94f9c634550cf1b3adcc1857e442a1af072360a255c26a608ba33cc381dc62ee",
+      "derived_sha256": "bddaba6e305538ff24cc3a838ba5234a1f211b8d3eef49158bb988a20b088b54",
       "licence": "MIT AND CC-BY-4.0",
       "attribution": "CARLA Simulator, Computer Vision Center (CVC), Universitat Autonoma de Barcelona (UAB), https://carla.org",
       "third_party_content": "none_in_package",

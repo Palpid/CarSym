@@ -75,7 +75,9 @@ pub fn carla_licenses(id: &str, input_sha256: &str, digits: Option<u32>) -> Stri
          Source: the official OpenDRIVE file of the map, SHA-256 {input_sha256} (see\n\
          docs/CARLA_IMPORT.md in the CarSym repository).\n\
          Changes: this is a conversion, package id `{id}`. Whitespace between elements, comments\n\
-         and processing instructions were removed ({rounding}), and spawn points were added.\n\
+         and processing instructions were removed ({rounding}), authoring data was removed\n\
+         (userData elements; names and text of signals, objects and controllers), and spawn\n\
+         points were added.\n\
          Roads, lanes, junctions and geometry are CARLA's. Signals and road objects are also\n\
          CARLA's; map.objects.json (when present) keeps only their positions, sizes, kinds and\n\
          signal grouping, without their names or authoring data.\n"

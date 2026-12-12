@@ -12,7 +12,7 @@ case $out in /*) ;; *) out=$PWD/$out ;; esac
 
 bash ci/fetch-carla-map.sh
 cargo run --quiet --release --locked -p carla2carsymmap -- data/raw/carla/Town05.xodr \
-  --pack "$out" --id town05 --version 1.0.0 --spawns 16
+  --pack "$out" --id town05 --version 1.1.0 --spawns 16
 report=$(cargo run --quiet --release --locked -p simctl -- map validate "$out")
 for expected in '"valid":true' '"id":"town05"'; do
   if ! rg -qF -- "$expected" <<<"$report"; then
