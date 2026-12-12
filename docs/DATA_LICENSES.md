@@ -2,6 +2,8 @@
 
 > Nota: esto es un análisis técnico de las fuentes primarias, **no es asesoramiento legal**. Verificado el 2026-12-10. Lo no comprobado se marca como **NO VERIFICADO**.
 
+> El registro por activo (origen, hash, licencia, estado de redistribución) vive en `assets/assets-manifest.json` y se comprueba con `ci/check-assets-manifest.sh`: `docs/ASSETS_MANIFEST.md`. Este documento es el análisis; el manifiesto, el inventario.
+
 ## Resumen
 
 | Fuente | Licencia | Atribución | Redistribuir en repo/paquete | Share-alike |
