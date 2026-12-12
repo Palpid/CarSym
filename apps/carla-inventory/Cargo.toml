@@ -1,0 +1,23 @@
+[package]
+name = "carla-inventory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Offline tool: streams the CARLA content tarball once and writes a deterministic file inventory. Not part of the game."
+
+[lib]
+name = "carla_inventory"
+path = "src/lib.rs"
+
+[[bin]]
+name = "carla-inventory"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
