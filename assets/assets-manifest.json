@@ -2,6 +2,21 @@
   "schema_version": 1,
   "assets": [
     {
+      "asset_id": "carla-art-package-format",
+      "kind": "art_extract",
+      "source": "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz (21562285126 bytes), streamed by carla-art; the tarball, the extracted textures and materials and the id mapping stay in data/raw/ and are not versioned; this record covers only the specification of the art package format, not any texture or material",
+      "source_sha256": "9287d628547d4e925d25de72b97b61dc0f9173725286bf018449edb3eeecba8b",
+      "derived_file": "docs/ART_PACKAGE.md",
+      "derived_sha256": "ccc5b89130d43b95025480dd4ad8e1c58424e97ac6ed85aee131e9ac0d7772db",
+      "licence": "MIT AND CC-BY-4.0",
+      "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
+      "third_party_content": "unknown",
+      "redistribution": "pending_verification",
+      "evidence": "written authorization from the CARLA team, three replies; kept outside the repository; no inventory of asset origins exists; every art package stays pending_verification and out of distributions until reviewed",
+      "status": "open",
+      "ships_in_distribution": false
+    },
+    {
       "asset_id": "carla-content-inventory",
       "kind": "content_inventory",
       "source": "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz (21562285126 bytes), streamed by carla-inventory; the tarball and the per-file list stay in data/raw/ and are not versioned; this record covers only the counts-and-sizes summary, not any file of the tarball",

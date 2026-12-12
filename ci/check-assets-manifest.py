@@ -51,6 +51,7 @@ FIELDS = [
 ]
 KINDS = {
     "road_network", "map_package", "map_metadata", "licence_text", "vehicle_data", "content_inventory",
+    "art_extract",
 }
 THIRD_PARTY = {"none_in_package", "identifiers_only", "present_licensed", "unknown"}
 REDISTRIBUTION = {"cleared", "attribution_required", "restricted", "pending_verification"}

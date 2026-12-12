@@ -100,7 +100,7 @@ The assets are **uncooked editor packages**, not cooked ones: legacy header with
 
 **Rust-only route.** It exists only in part: `unreal_asset` can parse the package tables and tagged properties and hand back raw export bytes, and the rest (PNG source, zlib block, mesh description) is plain zlib and PNG, doable with `flate2`/`png` in an offline converter app. The core must not depend on any of this. An offline converter app (like `carla2carsymmap`) outside the core crates is consistent with `AGENTS.md`; using a C# tool for exploration or as an oracle is acceptable, linking it into the shipped product is not.
 
-### H3-8: signals and objects (built) and the H3-9 design (not built)
+### H3-8: signals and objects (built) and the H3-9 design (stage 1 built, see the last section)
 
 **H3-8, data from the `.xodr`** (built; results in the next section; this is the design as it was proposed). `Maps/OpenDrive/Town05.xodr` has 59 `<signal>` and 138 `<object>` elements (in 211 `<signals>` and 87 `<objects>` blocks). Extend `sim-map` to parse `signal`, `signalReference` and `object` (position by road s/t, type, name, orientation, heading, `userData`), keep them in the map model, and put them into the package as a new optional `map.objects.json` (declared in the manifest), without a `schema_version` bump while old readers ignore it. Real signals replace the synthetic traffic lights only where a controller/signal exists; the rest stays synthetic and labelled so. Risk: low; the `.xodr` is CARLA-authored data, but `userData` strings can name Unreal assets, which must not leak third-party names into the package.
 
@@ -144,3 +144,32 @@ What changed, with the proposal above as the base:
 Both pass the same criteria (stop under 150 s, mean over 2 m/s). Traffic is slower with the map because junctions with four controllers give each approach a quarter of the cycle instead of half; that is what the map says, with assumed durations.
 
 **Limits and open points.** The phases are an order, not a plan: no green times exist in the data. The `signalReference` `turnRelation` is stored but traffic does not use it (all connecting roads of an approach share its controller's phase). Signals of unknown kind, `validity` lane ranges and `<junction><controller>` entries are not read. The packaged `.xodr` still has road, junction and lane names. The H3-9 art design above is unchanged.
+
+## Art extractor, stage 1: textures and materials (H3-9, built)
+
+`apps/carla-art` implements stage 1 of the design above (format and rules: `docs/ART_PACKAGE.md`). It is an offline converter outside the core: it adds no external crate (the allowlist of `tests/architecture` is unchanged), streams the tarball **once** with the `carla-inventory` tar reader behind the system `gzip -dc`, and writes `data/raw/carla-content/art/town05.carsymart` plus a local id mapping. Two readers are its own, because no compression, image or Unreal crate is allowed: zlib/DEFLATE with an output limit, and the tables and tagged properties of the editor packages. The sources of the format knowledge are the packages themselves (checked on samples) and the public descriptions of the Unreal package layout; CUE4Parse was not used (it cannot read uncooked textures, see above) and no GPL code is linked.
+
+**Findings that changed the design.** (1) A texture's source PNG is not always next to its export: it is either raw right after the exports or inside Unreal's chunked zlib container (tag, chunk size, totals, a size table, one zlib stream per chunk); both are read. (2) The `bPNGCompressed` flag is omitted when false, so only an explicit `true` means a PNG source; 138 of the 4 069 non-denied textures have a raw (for example 16-bit) source and are skipped. (3) Some structs (material inputs) have their own binary form; they are skipped by size so one of them does not lose a whole material. (4) CARLA materials are almost all instances of a few master materials, whose texture, scalar and vector parameters are enough; the expression graph is not evaluated. (5) Meshes carry only the materials they use; the placement of Town05's meshes is in the imports of its sublevels (`Maps/Sublevels/Town05_Opt/*.umap`), so the closure of the map is those imports plus the packages named after the map.
+
+**Result on the pinned tarball** (run twice, byte-identical):
+
+| | |
+|---|---|
+| Tarball SHA-256 | `9287d628...eecba8b` (the pinned one, computed on the stream) |
+| Entries / packages read / unparsed | 44 711 / 40 036 / 0 |
+| Static mesh headers read (geometry never read) | 32 760 |
+| Levels of the map read | 11 |
+| Materials / material instances read | 846 / 1 524 |
+| Textures seen (not denied) / skipped, source not PNG | 4 069 / 138 |
+| Excluded by the deny-list, by reason | vehicle folders 2 545; `plates` 136, `plate` 7; `banner` 66; `billboard` 28; `advert` 13; `poster` 10; `logo` 10; `carlacola` 11; `c3` 5; `micro` 2 (2 833 packages) |
+| Closure of Town05 | 1 679 seed packages (1 640 are meshes), 163 material packages referenced (1 not in the tarball, 2 denied, 12 parents folded), 333 texture references (303 distinct images; 2 engine textures and 33 bindings with no slot not carried) |
+| Package | 160 materials (144 with textures, 16 constants only; 14 masked, 13 two-sided), 303 textures, 420 730 119 bytes of PNG, 421 128 704 bytes in all, SHA-256 `586c226c...a429e89` |
+| Texture slots | base colour 140, normal 132, packed ORM 127, opacity 2, emissive 1; colour factor on 90 materials, roughness on 3, metallic on 1 |
+| Image sizes | 1024 px 119, 512 px 105, 2048 px 48, smaller 31 |
+| Time | 36.5 min wall, 814 s user (two extractions running at once on the same disk) |
+
+All 303 PNG files decode with Pillow, and their sizes equal the ones in `materials.json`. No source name, authoring path or `Static/` path is inside the package (a test and a search of the real one).
+
+**Deviations from the design.** Textures are not resized or converted to KTX2 or WebP: no image library is allowed and writing an encoder was out of scope, so the package is 421 MB, not under 100 MB. The Town05 set is the closure of its levels, not "a few hundred meshes": materials are not shared per mesh but per package, so the 160 materials cover 1 640 meshes. Vehicles are excluded entirely (stage 3 of the order of work), as are textures of any package whose path carries a maker, model, logo or plate word; the list over-excludes on purpose.
+
+**Open points.** The `micro` and `c3` exclusions are brand words used as plain words (a skin texture, a building code); a reviewer may want them back. 16 materials have no texture (constants only). The deny-list is on names: a texture whose pixels show a logo under a harmless name is not detectable here and is why the package stays `pending_verification`. Stage 2 (meshes) is not started; see the recommendation in `odd/tasks/h3-carla-maps.md`.
