@@ -102,4 +102,50 @@ CUE4Parse was not used: it cannot read uncooked textures (see `docs/CARLA_IMPORT
 - Textures that are not PNG sources are skipped; the counts are in the extraction report (`docs/CARLA_IMPORT.md`).
 - The material model has no shader: roughness and metallic factors are rarely set because the instances use the packed `orm` texture.
 - Whether a given texture was made by CARLA cannot be decided here: the packages carry no author. The deny-list is a heuristic on names, not a legal finding.
-- Stage 2 (meshes) is not started.
+- Stage 2 (meshes): the geometry of an uncooked static mesh can be read (spike, see "Mesh source layout" below); it is not yet part of the package format and no mesh is extracted.
+
+## Mesh source layout
+
+Spike of H3-9 stage 2, clean-room: the layout below was derived from the bytes of five non-denied samples (a trash can, a bush, two houses and a construction-site building) and checked by recovering plausible geometry from all of them; no engine or third-party parser code was read or copied. The reader is `apps/carla-art/src/mesh.rs`, `carla-art probe-mesh <mesh.uasset> [--obj out.obj]` prints its numbers. No mesh is written to the package yet.
+
+**Where the geometry is.** A `StaticMesh` export has no render data; its `SourceModels` property says "one source model per level of detail", and the models themselves are in the bulk data after the exports, as consecutive chunked zlib containers (the same container as a texture source: tag `0x9e2a83c1` and four zero bytes, chunk size, compressed total, uncompressed total, a table of `(compressed, uncompressed)` pairs, one zlib stream per chunk; all `i64`). The file ends with the tag once more (4 bytes). All five samples have one source model; a mesh without a source (a few hundred bytes of properties) is a typed error, not a panic.
+
+**The inflated model** is the editor's mesh description, little-endian, in this order:
+
+| Part | Layout |
+|---|---|
+| element containers | `i32 size`, then `ceil(size / 32)` `u32` allocation words (bit `i` of word `i / 32` says index `i` is in use). Records follow **only for the allocated indices**, in index order. A container may have free slots (the bush has 58 edges in a container of 80); references are by index, so indices are closed up on reading and a reference to a free slot is an error. |
+| 1. vertices | container, no records |
+| 2. vertex instances | container, `i32 vertex index` per instance. An instance is a corner with its own normal and UVs. |
+| 3. edges | container, two `i32` vertex indices per edge (skipped) |
+| 4. polygons | container, 8 bytes per polygon: an `i32` that was 0 in every sample, then the `i32` polygon group (material slot) |
+| 5. polygon groups | container, no records |
+| 6. attribute sets | five, in the order vertices, instances, edges, polygons, groups: `i32 count` (the number of **allocated** elements, not the size of the index space), `i32 attributes`, then per attribute below |
+| 7. triangles | container, 16 bytes per triangle: three `i32` vertex-instance indices and the `i32` polygon of the triangle; an (empty) attribute set follows and is not read |
+
+One attribute: `FString name`, `i32 type`, `i32 count`, `i32 indices`, then per index `i32 element size`, `i32 count` and `count * size` bytes; then the default value (element size bytes, four for a bool) and an `i32` flags word. A name attribute (`type 6`) has per index `i32 count` and that many `FString`s, and its default is an `FString`. Types: 0 four floats, 1 three floats, 2 two floats, 3 float, 4 int, 5 bool (one byte per element), 6 name. The attributes that are read:
+
+| Set | Attribute (type) | Meaning |
+|---|---|---|
+| vertices | `Position` (1; the stored name has a trailing space) | position in centimetres |
+| instances | `TextureCoordinate` (2, one block per UV set, 3 in a typical mesh) | UVs, origin at the top left |
+| instances | `Normal` (1) | unit normal |
+| groups | `ImportedMaterialSlotName` (6) | slot name of each polygon group |
+
+`CornerSharpness`, `Tangent`, `BinormalSign`, `Color`, `IsHard` and `CreaseSharpness` are present and are validated and skipped. In every sample a triangle owns its three vertex instances (triangle `t` uses instances `3t`, `3t+1`, `3t+2`) and the polygon of a triangle is the triangle itself, so the geometry is a triangle soup with shared vertices but not shared corners; the reader does not rely on that.
+
+**Material slots.** The group names are matched by name to the `StaticMaterials` property of the `StaticMesh` export (`ImportedMaterialSlotName`, `MaterialSlotName`, `MaterialInterface`); the material is an import of the mesh package, so a slot gives the package and object of its material, which are the ones already extracted in stage 1.
+
+**Frame and units.** The editor stores centimetres, Z up, **left-handed** (X forward, Y right), with clockwise front faces. The project frame is metres, Z up, right-handed: `(x, y, z) -> (x / 100, -y / 100, z / 100)`, normals `(x, y, z) -> (x, -y, z)`, and the triangle order is **kept**: mirroring Y turns clockwise into counter-clockwise, so faces stay outward. This is what `mesh::to_metres` and `to_frame` do. The sign of the signed volume was used to confirm it (outward faces give a positive volume after the conversion, negative before).
+
+**Checks and limits of the reader.** Every count is limited (4 194 304 elements per container, 256 MiB inflated, 16 source models, 64 attributes, 16 indices) before it allocates, every read is bounds-checked, every index is checked against its container, positions must be finite and truncated or corrupted data is a typed error (`MeshError`), never a panic; the unit and integration tests cut and flip hand-built fixtures at every byte. Not covered: meshes whose polygons are larger than a triangle (the triangle records carry the polygon, so they should read, but no sample has one), attribute types other than the seven above, and source models of a different version. What is not recovered on purpose: tangents, vertex colours and edge flags.
+
+Recovered from the samples (see `docs/CARLA_IMPORT.md` for the run):
+
+| Sample | Vertices | Triangles | Slots | Size in metres (X, Y, Z) |
+|---|---|---|---|---|
+| trash can | 118 | 192 | 1 | 0.64 x 0.57 x 0.85 |
+| bush | 27 | 32 | 1 | 0.39 x 0.39 x 0.48 |
+| house (`House03`) | 523 | 972 | 4 | 17.2 x 15.9 x 8.85 |
+| terraced house | 480 | 849 | 7 | 9.87 x 8.95 x 7.39 |
+| construction-site building | 520 | 780 | 1 | 48.0 x 36.1 x 88.1 |
