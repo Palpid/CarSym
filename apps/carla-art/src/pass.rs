@@ -1,0 +1,364 @@
+//! The single streaming pass over the tarball. For every package it reads the
+//! header, decides what it is and keeps only what the later steps need:
+//!
+//! * static meshes: the packages of their materials (the mesh is not kept);
+//! * levels of the chosen map: the static meshes they place;
+//! * materials and material instances: a [`MaterialRecord`];
+//! * textures: the source PNG, spilled to a cache directory (the closure of the
+//!   map is only known when the whole stream has been seen).
+//!
+//! Vehicles and anything the deny-list names are never read.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use carla_inventory::{TarEntry, TarEntryKind, TarError, TarReader, sha256_hex};
+use sha2::{Digest, Sha256};
+
+use crate::deny::deny_reason;
+use crate::material::{MaterialClass, MaterialRecord, read_material};
+use crate::texture::{TextureError, source_png};
+use crate::uasset::{Package, PackageError, Summary};
+
+#[derive(Debug, thiserror::Error)]
+pub enum PassError {
+    #[error("bad tar archive: {0}")]
+    Tar(#[from] TarError),
+    #[error("cannot use the cache directory: {0}")]
+    Cache(#[from] std::io::Error),
+    #[error("the texture cache would exceed {0} bytes")]
+    CacheFull(u64),
+}
+
+#[derive(Debug, Clone)]
+pub struct Limits {
+    /// Largest header (names, imports, exports) read from a package.
+    pub max_header: usize,
+    /// Largest material package read whole.
+    pub max_material: usize,
+    /// Largest texture package read whole.
+    pub max_texture_file: usize,
+    /// Largest source PNG kept.
+    pub max_png: usize,
+    /// Total bytes of source PNGs spilled to the cache.
+    pub max_cache: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_header: 16 << 20,
+            max_material: 64 << 20,
+            max_texture_file: 512 << 20,
+            max_png: 256 << 20,
+            max_cache: 24 << 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Case-insensitive word that marks the map's own assets and levels.
+    pub map: String,
+    /// Directory for the spilled source PNGs; created if missing.
+    pub cache_dir: PathBuf,
+    pub limits: Limits,
+}
+
+#[derive(Debug, Clone)]
+pub struct TextureRecord {
+    pub tar_path: String,
+    pub width: u32,
+    pub height: u32,
+    pub png_sha256: String,
+    pub png_size: u64,
+    pub cache_file: PathBuf,
+}
+
+/// Counts of everything the pass saw; the report prints them.
+#[derive(Debug, Clone, Default)]
+pub struct Counts {
+    pub entries: u64,
+    pub packages: u64,
+    pub unparsed: u64,
+    pub meshes: u64,
+    pub levels_of_map: u64,
+    pub materials: u64,
+    pub instances: u64,
+    pub textures: u64,
+    pub textures_without_png: BTreeMap<&'static str, u64>,
+    pub too_large: u64,
+    pub denied: BTreeMap<&'static str, u64>,
+    pub cache_bytes: u64,
+}
+
+/// Everything collected by the pass.
+#[derive(Debug, Default)]
+pub struct PassData {
+    pub tarball_sha256: String,
+    pub tarball_size: u64,
+    /// The root `LICENSE` of the tarball, when present and small.
+    pub licence_text: Option<String>,
+    pub counts: Counts,
+    /// Package paths of the packages read or skipped as denied.
+    pub denied_packages: BTreeSet<String>,
+    /// Packages whose path names the map.
+    pub map_packages: BTreeSet<String>,
+    /// Static meshes placed by the map's levels.
+    pub level_meshes: BTreeSet<String>,
+    /// Mesh package to the packages of its materials.
+    pub meshes: BTreeMap<String, Vec<String>>,
+    pub materials: BTreeMap<String, MaterialRecord>,
+    pub textures: BTreeMap<String, TextureRecord>,
+}
+
+/// `Static/Foo/Bar.uasset` is the package `/Game/Carla/Static/Foo/Bar`.
+pub fn package_path(tar_path: &str) -> String {
+    let stem = tar_path.rsplit_once('.').map_or(tar_path, |(stem, _)| stem);
+    format!("/Game/Carla/{stem}")
+}
+
+fn read_exact_data<R: Read>(reader: &mut TarReader<R>, count: usize) -> Result<Vec<u8>, TarError> {
+    let mut out = Vec::with_capacity(count.min(1 << 24));
+    let mut buffer = [0u8; 1 << 16];
+    while out.len() < count {
+        let want = buffer.len().min(count - out.len());
+        let n = reader.read_data(&mut buffer[..want])?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buffer[..n]);
+    }
+    Ok(out)
+}
+
+fn bump(map: &mut BTreeMap<&'static str, u64>, key: &'static str) {
+    *map.entry(key).or_default() += 1;
+}
+
+/// What the main export of a package says it is.
+#[derive(Debug, PartialEq, Eq)]
+enum Kind {
+    StaticMesh,
+    Texture,
+    Material,
+    Instance,
+    Other,
+}
+
+fn kind_of(package: &Package) -> Kind {
+    for export in &package.exports {
+        match package.export_class(export) {
+            Some("StaticMesh") => return Kind::StaticMesh,
+            Some("Texture2D") => return Kind::Texture,
+            Some("Material") => return Kind::Material,
+            Some("MaterialInstanceConstant") => return Kind::Instance,
+            _ => {}
+        }
+    }
+    Kind::Other
+}
+
+/// Packages of the imports of the given classes.
+fn imported_packages(package: &Package, classes: &[&str]) -> BTreeSet<String> {
+    package
+        .imports
+        .iter()
+        .enumerate()
+        .filter(|(_, import)| classes.contains(&import.class_name.as_str()))
+        .filter_map(|(slot, _)| package.import_package(-(slot as i32) - 1))
+        .filter(|path| path.starts_with("/Game/"))
+        .map(str::to_string)
+        .collect()
+}
+
+struct Pass<'a> {
+    options: &'a Options,
+    data: PassData,
+    map_lower: String,
+}
+
+impl Pass<'_> {
+    fn entry<R: Read>(
+        &mut self,
+        reader: &mut TarReader<R>,
+        entry: &TarEntry,
+    ) -> Result<(), PassError> {
+        self.data.counts.entries += 1;
+        if entry.kind != TarEntryKind::File {
+            return Ok(());
+        }
+        let path = entry.path.as_str();
+        if path == "LICENSE" && entry.size <= 4096 {
+            let bytes = read_exact_data(reader, entry.size as usize)?;
+            if bytes.is_ascii() {
+                self.data.licence_text = String::from_utf8(bytes).ok();
+            }
+            return Ok(());
+        }
+        let is_level = path.ends_with(".umap");
+        if !(path.ends_with(".uasset") || is_level) {
+            return Ok(());
+        }
+        let package_name = package_path(path);
+        if let Some(reason) = deny_reason(path) {
+            bump(&mut self.data.counts.denied, reason);
+            self.data.denied_packages.insert(package_name);
+            return Ok(());
+        }
+        let size = usize::try_from(entry.size).unwrap_or(usize::MAX);
+        let in_map = path.to_ascii_lowercase().contains(&self.map_lower);
+        if is_level && !in_map {
+            return Ok(());
+        }
+        self.data.counts.packages += 1;
+        let max_header = self.options.limits.max_header;
+        let mut bytes = read_exact_data(reader, size.min(1 << 16))?;
+        let Ok(summary) = Summary::parse(&bytes) else {
+            self.data.counts.unparsed += 1;
+            return Ok(());
+        };
+        let header = summary.total_header_size;
+        if header > max_header || header > size {
+            self.data.counts.unparsed += 1;
+            return Ok(());
+        }
+        if header > bytes.len() {
+            bytes.extend(read_exact_data(reader, header - bytes.len())?);
+        }
+        let package = match Package::parse(&bytes[..header.max(1).min(bytes.len())]) {
+            Ok(package) => package,
+            Err(_) => {
+                self.data.counts.unparsed += 1;
+                return Ok(());
+            }
+        };
+        if in_map {
+            self.data.map_packages.insert(package_name.clone());
+        }
+        if is_level {
+            self.data.counts.levels_of_map += 1;
+            self.data
+                .level_meshes
+                .extend(imported_packages(&package, &["StaticMesh"]));
+            return Ok(());
+        }
+        match kind_of(&package) {
+            Kind::StaticMesh => {
+                self.data.counts.meshes += 1;
+                let materials =
+                    imported_packages(&package, &["Material", "MaterialInstanceConstant"]);
+                self.data
+                    .meshes
+                    .insert(package_name, materials.into_iter().collect());
+            }
+            Kind::Material | Kind::Instance => {
+                let (class, limit) = if kind_of(&package) == Kind::Material {
+                    (MaterialClass::Material, self.options.limits.max_material)
+                } else {
+                    (MaterialClass::Instance, self.options.limits.max_material)
+                };
+                if size > limit {
+                    self.data.counts.too_large += 1;
+                    return Ok(());
+                }
+                bytes.extend(read_exact_data(reader, size - bytes.len())?);
+                match read_material(&package, &bytes, class) {
+                    Ok(record) => {
+                        if record.is_instance {
+                            self.data.counts.instances += 1;
+                        } else {
+                            self.data.counts.materials += 1;
+                        }
+                        self.data.materials.insert(package_name, record);
+                    }
+                    Err(_) => self.data.counts.unparsed += 1,
+                }
+            }
+            Kind::Texture => self.texture(reader, entry, package, bytes, package_name, size)?,
+            Kind::Other => {}
+        }
+        Ok(())
+    }
+
+    fn texture<R: Read>(
+        &mut self,
+        reader: &mut TarReader<R>,
+        entry: &TarEntry,
+        package: Package,
+        mut bytes: Vec<u8>,
+        package_name: String,
+        size: usize,
+    ) -> Result<(), PassError> {
+        self.data.counts.textures += 1;
+        if size > self.options.limits.max_texture_file {
+            self.data.counts.too_large += 1;
+            return Ok(());
+        }
+        bytes.extend(read_exact_data(reader, size - bytes.len())?);
+        let image = match source_png(&package, &bytes, self.options.limits.max_png) {
+            Ok(image) => image,
+            Err(error) => {
+                let key = match error {
+                    TextureError::SourceNotPng => "source_not_png",
+                    TextureError::NoPng => "no_png_found",
+                    TextureError::TooLarge(_) => "too_large",
+                    TextureError::Inflate(_) | TextureError::Bulk(_) => "bad_bulk_data",
+                    TextureError::Package(PackageError::Limit(_)) => "limit",
+                    TextureError::Package(_) | TextureError::NotATexture => "bad_package",
+                };
+                bump(&mut self.data.counts.textures_without_png, key);
+                return Ok(());
+            }
+        };
+        let size = image.png.len() as u64;
+        if self.data.counts.cache_bytes + size > self.options.limits.max_cache {
+            return Err(PassError::CacheFull(self.options.limits.max_cache));
+        }
+        let index = self.data.textures.len();
+        let cache_file = self.options.cache_dir.join(format!("{index:06}.png"));
+        fs::write(&cache_file, &image.png)?;
+        self.data.counts.cache_bytes += size;
+        self.data.textures.insert(
+            package_name,
+            TextureRecord {
+                tar_path: entry.path.clone(),
+                width: image.info.width,
+                height: image.info.height,
+                png_sha256: sha256_hex(Sha256::digest(&image.png)),
+                png_size: size,
+                cache_file,
+            },
+        );
+        Ok(())
+    }
+}
+
+/// Runs the pass over a tar stream. The cache directory is created and any
+/// `*.png` files of an earlier run in it are removed first.
+pub fn run<R: Read>(reader: &mut TarReader<R>, options: &Options) -> Result<PassData, PassError> {
+    fs::create_dir_all(&options.cache_dir)?;
+    clear_cache(&options.cache_dir)?;
+    let mut pass = Pass {
+        options,
+        data: PassData::default(),
+        map_lower: options.map.to_ascii_lowercase(),
+    };
+    while let Some(entry) = reader.next_entry()? {
+        pass.entry(reader, &entry)?;
+    }
+    Ok(pass.data)
+}
+
+/// Removes the spilled PNGs (and nothing else) from `dir`.
+pub fn clear_cache(dir: &Path) -> std::io::Result<()> {
+    for item in fs::read_dir(dir)? {
+        let path = item?.path();
+        if path.extension().is_some_and(|e| e == "png") && path.is_file() {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}

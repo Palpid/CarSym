@@ -1,0 +1,24 @@
+[package]
+name = "carla-art"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Offline tool: streams the CARLA content tarball once and writes a deterministic art package (Town05 textures and materials). Not part of the game."
+
+[lib]
+name = "carla_art"
+path = "src/lib.rs"
+
+[[bin]]
+name = "carla-art"
+path = "src/main.rs"
+
+[dependencies]
+carla-inventory.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]

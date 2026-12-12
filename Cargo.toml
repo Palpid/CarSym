@@ -12,6 +12,7 @@ members = [
     "crates/sim-traffic",
     "apps/cli",
     "apps/mcp-server",
+    "apps/carla-art",
     "apps/carla-inventory",
     "apps/carla2carsymmap",
     "apps/osm2xodr",
@@ -29,6 +30,7 @@ publish = false
 [workspace.dependencies]
 cargo_metadata = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
+carla-inventory = { path = "apps/carla-inventory" }
 osm2xodr = { path = "apps/osm2xodr" }
 # The f64 build of Rapier, matching sim-core's coordinate type.
 rapier3d-f64 = "0.36.1"
