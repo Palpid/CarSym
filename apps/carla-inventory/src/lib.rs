@@ -64,7 +64,7 @@ pub struct Inventory {
     pub files: Vec<FileRecord>,
 }
 
-fn sha256_hex(digest: impl AsRef<[u8]>) -> String {
+pub fn sha256_hex(digest: impl AsRef<[u8]>) -> String {
     use std::fmt::Write as _;
     digest
         .as_ref()
@@ -78,7 +78,12 @@ fn sha256_hex(digest: impl AsRef<[u8]>) -> String {
 /// Inventories an uncompressed tar stream, hashing every regular file while it is
 /// read. Memory is bounded by the number of entries, not their size.
 pub fn inventory_tar<R: Read>(source: R) -> Result<(Vec<FileRecord>, u64), InventoryError> {
-    let mut reader = TarReader::new(source);
+    inventory_entries(&mut TarReader::new(source))
+}
+
+fn inventory_entries<R: Read>(
+    reader: &mut TarReader<R>,
+) -> Result<(Vec<FileRecord>, u64), InventoryError> {
     let mut files = Vec::new();
     let mut other_entries = 0u64;
     let mut buffer = vec![0u8; 1 << 20];
@@ -114,9 +119,15 @@ pub fn inventory_tar<R: Read>(source: R) -> Result<(Vec<FileRecord>, u64), Inven
 }
 
 /// Reads a `.tar.gz` stream once: the compressed bytes are hashed and fed to
-/// `gzip -dc` (the system `gzip`; this tool is Linux only), whose output is
-/// inventoried as it comes. Nothing is written to disk.
-pub fn inventory<R: Read + Send>(mut source: R) -> Result<Inventory, InventoryError> {
+/// `gzip -dc` (the system `gzip`; this tool is Linux only), and `visit` gets the
+/// tar reader over its output. Returns what `visit` returned, the SHA-256 and the
+/// size of the compressed stream. Nothing is written to disk by this function.
+pub fn with_tar_gz<R, T, F>(mut source: R, visit: F) -> Result<(T, String, u64), InventoryError>
+where
+    R: Read + Send,
+    T: Send,
+    F: FnOnce(&mut TarReader<&mut std::process::ChildStdout>) -> T + Send,
+{
     let mut child = Command::new("gzip")
         .arg("-dc")
         .stdin(Stdio::piped())
@@ -153,7 +164,7 @@ pub fn inventory<R: Read + Send>(mut source: R) -> Result<Inventory, InventoryEr
             text
         });
         let mut stdout = stdout;
-        let parsed = inventory_tar(&mut stdout);
+        let parsed = visit(&mut TarReader::new(&mut stdout));
         // Drain what the tar reader left (padding after the end marker) so gzip can finish.
         let _ = io::copy(&mut stdout, &mut io::sink());
         (
@@ -167,6 +178,15 @@ pub fn inventory<R: Read + Send>(mut source: R) -> Result<Inventory, InventoryEr
     if !status.success() {
         return Err(InventoryError::Gzip(format!("{status}: {}", errors.trim())));
     }
+    Ok((parsed, tarball_sha256, tarball_size))
+}
+
+/// Inventories a `.tar.gz` stream once (see [`with_tar_gz`]).
+// The closure is needed: a function item would fix the lifetime of the reader.
+#[allow(clippy::redundant_closure)]
+pub fn inventory<R: Read + Send>(source: R) -> Result<Inventory, InventoryError> {
+    let (parsed, tarball_sha256, tarball_size) =
+        with_tar_gz(source, |reader| inventory_entries(reader))?;
     let (files, other_entries) = parsed?;
     Ok(Inventory {
         schema_version: SCHEMA_VERSION,
