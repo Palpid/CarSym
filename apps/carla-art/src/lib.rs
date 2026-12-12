@@ -15,6 +15,7 @@ pub mod container;
 pub mod deny;
 pub mod inflate;
 pub mod material;
+pub mod mesh;
 pub mod pass;
 pub mod png;
 pub mod texture;

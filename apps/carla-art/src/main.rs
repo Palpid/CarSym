@@ -1,4 +1,4 @@
-//! `carla-art extract|verify|probe`; see `docs/ART_PACKAGE.md`.
+//! `carla-art extract|verify|probe|probe-mesh`; see `docs/ART_PACKAGE.md`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,9 +13,13 @@ usage:
                     [--cache <dir>] [--map Town05] [--max-texture-mib 4096]
   carla-art verify <map.carsymart>
   carla-art probe <package.uasset>
+  carla-art probe-mesh <mesh.uasset> [--obj <out.obj>]
 extract streams the tarball once and writes the art package (textures and materials of
 the map) and a local mapping of generated ids to original paths, which must never be
-committed. verify checks a package. probe prints what is read from one package.";
+committed. verify checks a package. probe prints what is read from one package.
+probe-mesh recovers the geometry of one static mesh package (spike, stage 2) and prints
+its numbers; --obj writes a Wavefront OBJ of the first level of detail (metres, Z up,
+right-handed) for a quick look, to a path outside the repository (for example target/tmp).";
 
 fn fail(message: &str) -> ExitCode {
     eprintln!("carla-art: {message}\n{USAGE}");
@@ -28,6 +32,7 @@ fn main() -> ExitCode {
         Some("extract") => run_extract(args.collect()),
         Some("verify") => run_verify(args.collect()),
         Some("probe") => run_probe(args.collect()),
+        Some("probe-mesh") => run_probe_mesh(args.collect()),
         _ => fail("a subcommand is required"),
     }
 }
@@ -190,6 +195,65 @@ fn run_probe(args: Vec<String>) -> ExitCode {
                 }
             }
         }
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_probe_mesh(args: Vec<String>) -> ExitCode {
+    let mut it = args.into_iter();
+    let (mut path, mut obj) = (None, None);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--obj" => obj = it.next(),
+            other if other.starts_with('-') => return fail(&format!("unknown option {other}")),
+            other => {
+                if path.replace(other.to_string()).is_some() {
+                    return fail("only one input file");
+                }
+            }
+        }
+    }
+    let Some(path) = path else {
+        return fail("probe-mesh takes one file");
+    };
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().replace("__", "/"))
+        .unwrap_or_default();
+    if let Some(reason) = carla_art::deny::deny_reason(&name) {
+        eprintln!("carla-art: refused, the deny-list names this file ({reason})");
+        return ExitCode::FAILURE;
+    }
+    let result = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|data| {
+            let package = carla_art::uasset::Package::parse(&data).map_err(|e| e.to_string())?;
+            let slots =
+                carla_art::mesh::material_slots(&package, &data).map_err(|e| e.to_string())?;
+            let lods =
+                carla_art::mesh::source_models(&package, &data).map_err(|e| e.to_string())?;
+            Ok((slots, lods))
+        });
+    let (slots, lods) = match result {
+        Ok(found) => found,
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for (index, slot) in slots.iter().enumerate() {
+        println!("slot {index}: {slot:?}");
+    }
+    for (index, lod) in lods.iter().enumerate() {
+        println!("lod {index}: groups {:?}", lod.group_names);
+        println!("{:#?}", lod.stats());
+    }
+    if let (Some(out), Some(lod)) = (obj, lods.first()) {
+        if let Err(error) = std::fs::write(&out, lod.to_obj()) {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+        println!("wrote {out}");
     }
     ExitCode::SUCCESS
 }

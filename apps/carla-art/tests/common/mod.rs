@@ -2,6 +2,8 @@
 //! the CARLA content: every name and byte is synthetic.
 #![allow(dead_code)]
 
+pub mod mesh_source;
+
 use std::collections::BTreeMap;
 
 pub const TAG: u32 = 0x9e2a_83c1;

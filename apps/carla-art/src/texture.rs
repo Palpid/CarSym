@@ -42,6 +42,15 @@ fn le64(data: &[u8], at: usize) -> Option<i64> {
 /// Unreal's compressed bulk container: tag, chunk size, totals, a table of
 /// `(compressed, uncompressed)` sizes and the zlib chunks.
 fn unchunk(region: &[u8], limit: usize) -> Result<Vec<u8>, TextureError> {
+    unchunk_prefix(region, limit).map(|(bytes, _)| bytes)
+}
+
+/// Like [`unchunk`], and also returns how many bytes of `region` the container
+/// took (header, table and chunks), so a second container can follow it.
+pub(crate) fn unchunk_prefix(
+    region: &[u8],
+    limit: usize,
+) -> Result<(Vec<u8>, usize), TextureError> {
     let bad = TextureError::Bulk;
     let chunk_size = le64(region, 8).ok_or(bad("short header"))?;
     let total_compressed = le64(region, 16).ok_or(bad("short header"))?;
@@ -87,7 +96,7 @@ fn unchunk(region: &[u8], limit: usize) -> Result<Vec<u8>, TextureError> {
     if out.len() != total || seen_compressed != total_compressed {
         return Err(bad("totals differ from the table"));
     }
-    Ok(out)
+    Ok((out, cursor))
 }
 
 /// The source PNG of a texture package (`data` is the whole file).
