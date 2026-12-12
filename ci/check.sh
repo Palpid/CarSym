@@ -9,6 +9,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 cargo fmt --all --check
 ci/check-network-isolation.sh
+# Every shipped asset has a record and none is restricted or pending (docs/ASSETS_MANIFEST.md).
+ci/check-assets-manifest.sh --self-test
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
 

@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "assets": [
+    {
+      "asset_id": "carla-vehicles",
+      "kind": "vehicle_data",
+      "source": "CARLA 0.9.16 PythonAPI/examples/nvidia/nurec/blueprint_sizes_vehicle.json at commit 294096eb1c38eabf246e4f3a9cdab704e33a7f4c; data only, embedded in the binary",
+      "source_sha256": "af43f76c8bc2963cf1f0caaec3225f04922120b8b893abfc582624686e2f83e5",
+      "derived_file": "assets/vehicles/carla-vehicles.json",
+      "derived_sha256": "25ecd1536744400401272a17ac7c93f8365b949c16ee164b9df8f113f6f21311",
+      "licence": "MIT AND CC-BY-4.0",
+      "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
+      "third_party_content": "identifiers_only",
+      "redistribution": "attribution_required",
+      "evidence": "written authorization from the CARLA team, two replies; kept outside the repository; published CARLA licences (code MIT, specific assets CC-BY)",
+      "status": "open",
+      "ships_in_distribution": true
+    },
+    {
+      "asset_id": "carsym-circuit-licences",
+      "kind": "licence_text",
+      "source": "original work of the CarSym project; not derived from CARLA or any other third-party map or asset",
+      "source_sha256": null,
+      "derived_file": "assets/maps/carsym-circuit/LICENSES",
+      "derived_sha256": "74097fa11c71782acf71329245f531f11f6103e5378084b10c4f7f1d6429ff10",
+      "licence": "MIT",
+      "attribution": "CarSym project",
+      "third_party_content": "none_in_package",
+      "redistribution": "cleared",
+      "evidence": "own work, stated in the package LICENSES file",
+      "status": "documented",
+      "ships_in_distribution": true
+    },
+    {
+      "asset_id": "carsym-circuit-manifest",
+      "kind": "map_metadata",
+      "source": "original work of the CarSym project; not derived from CARLA or any other third-party map or asset",
+      "source_sha256": null,
+      "derived_file": "assets/maps/carsym-circuit/manifest.json",
+      "derived_sha256": "7b1dbbd2d2eab07a401de2f995fde4917a5d99c4e460dd7713398a70be8d7e65",
+      "licence": "MIT",
+      "attribution": "CarSym project",
+      "third_party_content": "none_in_package",
+      "redistribution": "cleared",
+      "evidence": "own work, stated in the package LICENSES file",
+      "status": "documented",
+      "ships_in_distribution": true
+    },
+    {
+      "asset_id": "carsym-circuit-map-xodr",
+      "kind": "road_network",
+      "source": "original work of the CarSym project; not derived from CARLA or any other third-party map or asset",
+      "source_sha256": null,
+      "derived_file": "assets/maps/carsym-circuit/map.xodr",
+      "derived_sha256": "87bc596d75b13a191469e3250046cb1d17b4ed6cc9582c03007ea490c3ba4641",
+      "licence": "MIT",
+      "attribution": "CarSym project",
+      "third_party_content": "none_in_package",
+      "redistribution": "cleared",
+      "evidence": "own work, stated in the package LICENSES file",
+      "status": "documented",
+      "ships_in_distribution": true
+    },
+    {
+      "asset_id": "eixample-package",
+      "kind": "map_package",
+      "source": "OpenStreetMap, Geofabrik Cataluna snapshot of 2026-12-10 (cataluna-latest.osm.pbf), highway elements only, converted by osm2xodr; the extract is not versioned",
+      "source_sha256": null,
+      "derived_file": "assets/maps/eixample/eixample.carsymmap",
+      "derived_sha256": "f632e1623d19501a5feebcafd3dd53d7d5e2f14175784450c056771f8ec595cd",
+      "licence": "ODbL-1.0",
+      "attribution": "(c) OpenStreetMap contributors",
+      "third_party_content": "none_in_package",
+      "redistribution": "attribution_required",
+      "evidence": "licence analysis in docs/DATA_LICENSES.md sections 1 and 4 (derived database, share-alike on the data); technical analysis, not legal advice",
+      "status": "documented",
+      "ships_in_distribution": false
+    },
+    {
+      "asset_id": "hill-junction-licences",
+      "kind": "licence_text",
+      "source": "hand-authored test map of the CarSym project; not derived from any third-party map",
+      "source_sha256": null,
+      "derived_file": "tests/fixtures/packages/hill/LICENSES",
+      "derived_sha256": "cef245f56b4d6efadcc38bac869ae5e3c2224368de9f7c0bf0171eccf2ddb0a7",
+      "licence": "MIT",
+      "attribution": "CarSym project",
+      "third_party_content": "none_in_package",
+      "redistribution": "cleared",
+      "evidence": "own work, stated in the package LICENSES file",
+      "status": "documented",
+      "ships_in_distribution": true
+    },
+    {
+      "asset_id": "hill-junction-manifest",
+      "kind": "map_metadata",
+      "source": "hand-authored test map of the CarSym project; not derived from any third-party map",
+      "source_sha256": null,
+      "derived_file": "tests/fixtures/packages/hill/manifest.json",
+      "derived_sha256": "7f615f52a359397df96ff016db70008b7547ca52406479179c820e1e5f0fa25a",
+      "licence": "MIT",
+      "attribution": "CarSym project",
+      "third_party_content": "none_in_package",
+      "redistribution": "cleared",
+      "evidence": "own work, stated in the package LICENSES file",
+      "status": "documented",
+      "ships_in_distribution": true
+    },
+    {
+      "asset_id": "hill-junction-map-xodr",
+      "kind": "road_network",
+      "source": "hand-authored test map of the CarSym project; not derived from any third-party map",
+      "source_sha256": null,
+      "derived_file": "tests/fixtures/packages/hill/map.xodr",
+      "derived_sha256": "ccf4c0976ba22506a56bc93a9077022cf36329a258ddb6aa64f763b4f6d96daa",
+      "licence": "MIT",
+      "attribution": "CarSym project",
+      "third_party_content": "none_in_package",
+      "redistribution": "cleared",
+      "evidence": "own work, stated in the package LICENSES file",
+      "status": "documented",
+      "ships_in_distribution": true
+    },
+    {
+      "asset_id": "town05-package",
+      "kind": "map_package",
+      "source": "carla-simulator/scenario_runner commit 68842007976396e862268563ef4bfefaa229dab9, srunner/scenic/assets/Town05.xodr, converted by carla2carsymmap; not verified identical to CARLA 0.9.15",
+      "source_sha256": "7edc53b0be840e177598da7a4ed9571146d7b2595ce280d154c90f92e8a48851",
+      "derived_file": "assets/maps/town05/town05.carsymmap",
+      "derived_sha256": "94f9c634550cf1b3adcc1857e442a1af072360a255c26a608ba33cc381dc62ee",
+      "licence": "MIT AND CC-BY-4.0",
+      "attribution": "CARLA Simulator, Computer Vision Center (CVC), Universitat Autonoma de Barcelona (UAB), https://carla.org",
+      "third_party_content": "none_in_package",
+      "redistribution": "attribution_required",
+      "evidence": "written authorization from the CARLA team, two replies; kept outside the repository; published CARLA licences (code MIT, specific assets CC-BY)",
+      "status": "documented",
+      "ships_in_distribution": false
+    }
+  ],
+  "excluded": [
+    {
+      "path": "assets/maps/eixample/ATTRIBUTION.md",
+      "reason": "Human-readable licence and attribution note of the eixample package; documentation, not packed, embedded or distributed"
+    },
+    {
+      "path": "assets/maps/town05/ATTRIBUTION.md",
+      "reason": "Human-readable licence and attribution note of the town05 package; documentation, not packed, embedded or distributed"
+    }
+  ]
+}

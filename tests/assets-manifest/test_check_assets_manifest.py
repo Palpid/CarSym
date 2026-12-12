@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Negative and positive tests of ci/check-assets-manifest.py.
+
+Each test builds a throwaway repository under $TMPDIR (never assets/), breaks one
+property and expects the check to name it. Run through
+`ci/check-assets-manifest.sh --self-test`. ASSETS_CHECKER points the tests at a
+mutated copy of the checker (the mutation checks of docs/TEST_REPORT.md).
+"""
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CHECKER = Path(os.environ.get("ASSETS_CHECKER") or HERE.parent.parent / "ci" / "check-assets-manifest.py")
+sys.dont_write_bytecode = True
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("checker", CHECKER)
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+
+PACKAGE_SCRIPT = '''#!/usr/bin/env bash
+"$out/simctl" map pack assets/maps/demo "$out/maps/demo.carsymmap" >/dev/null
+'''
+BRANDS = 'const BRANDS: &[&str] = &[\n    "acme",\n    "roadster9",\n];\n'
+
+
+def record(asset_id, file, **changes):
+    base = {
+        "asset_id": asset_id, "kind": "road_network", "source": "own work", "source_sha256": None,
+        "derived_file": file, "derived_sha256": "0" * 64, "licence": "MIT", "attribution": "Test project",
+        "third_party_content": "none_in_package", "redistribution": "cleared",
+        "evidence": "own work", "status": "documented", "ships_in_distribution": False,
+    }
+    base.update(changes)
+    return base
+
+
+class Fixture:
+    """A small repository: one packed map (ships), one embedded file (ships), one local file (does not)."""
+
+    def __init__(self):
+        self.dir = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        self.root = Path(self.dir.name)
+        self.write("assets/maps/demo/map.xodr", "<OpenDRIVE/>\n")
+        self.write("assets/vehicles/v.json", '{"rows": []}\n')
+        self.write("assets/other/notes.txt", "not shipped\n")
+        self.write("crates/c/src/lib.rs", 'const V: &str = include_str!("../../../assets/vehicles/v.json");\n')
+        self.write("ci/package-linux.sh", PACKAGE_SCRIPT)
+        self.write("crates/sim-assets/tests/catalogue.rs", BRANDS)
+        self.manifest = {
+            "schema_version": 1,
+            "assets": [
+                record("demo-map", "assets/maps/demo/map.xodr", ships_in_distribution=True),
+                record("notes", "assets/other/notes.txt", kind="licence_text"),
+                record("vehicles", "assets/vehicles/v.json", kind="vehicle_data", ships_in_distribution=True),
+            ],
+            "excluded": [],
+        }
+        self.save()
+
+    def write(self, relative, text):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def save(self, rehash=True):
+        (self.root / checker.MANIFEST).write_text(checker.canonical(self.manifest))
+        if rehash:
+            checker.update_hashes(self.root)
+            self.manifest = json.loads((self.root / checker.MANIFEST).read_text())
+
+    def record(self, asset_id):
+        return next(r for r in self.manifest["assets"] if r["asset_id"] == asset_id)
+
+    def problems(self):
+        return checker.check(self.root)
+
+    def close(self):
+        self.dir.cleanup()
+
+
+class ManifestCheck(unittest.TestCase):
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+
+    def fails(self, *fragments):
+        problems = self.fx.problems()
+        self.assertTrue(problems, "the check passed but must fail")
+        text = "\n".join(problems)
+        for fragment in fragments:
+            self.assertIn(fragment, text)
+
+    def test_a_clean_fixture_passes(self):
+        self.assertEqual(self.fx.problems(), [])
+
+    def test_a_file_without_a_record_fails(self):
+        self.fx.write("assets/other/extra.bin", "new asset\n")
+        self.fails("assets/other/extra.bin", "no record")
+
+    def test_an_excluded_file_needs_a_reason_and_is_accepted(self):
+        self.fx.write("assets/other/extra.md", "doc\n")
+        self.fx.manifest["excluded"] = [{"path": "assets/other/extra.md", "reason": "documentation"}]
+        self.fx.save()
+        self.assertEqual(self.fx.problems(), [])
+        self.fx.manifest["excluded"][0]["reason"] = " "
+        self.fx.save(rehash=False)
+        self.fails("excluded[0]")
+
+    def test_a_shipped_file_without_a_record_fails(self):
+        self.fx.write("assets/maps/demo/extra.json", "{}\n")
+        self.fx.manifest["excluded"] = [{"path": "assets/maps/demo/extra.json", "reason": "x"}]
+        self.fx.save()
+        self.fails("assets/maps/demo/extra.json", "shipped", "excluded")
+
+    def test_a_shipped_file_outside_assets_without_a_record_fails(self):
+        self.fx.write("fixtures/hill/map.xodr", "<OpenDRIVE/>\n")
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT + '"$out/simctl" map pack fixtures/hill "$out/e.carsymmap"\n')
+        self.fails("fixtures/hill/map.xodr", "has no record")
+
+    def test_a_wrong_hash_fails(self):
+        self.fx.record("notes")["derived_sha256"] = "1" * 64
+        self.fx.save(rehash=False)
+        self.fails("SHA-256 of assets/other/notes.txt")
+
+    def test_a_changed_file_fails(self):
+        self.fx.write("assets/other/notes.txt", "changed after the record\n")
+        self.fails("SHA-256 of assets/other/notes.txt")
+
+    def test_restricted_but_shipping_fails(self):
+        self.fx.record("demo-map")["redistribution"] = "restricted"
+        self.fx.save()
+        self.fails("ships in the distribution but redistribution is restricted")
+
+    def test_pending_verification_but_shipping_fails(self):
+        record = self.fx.record("vehicles")
+        record.update(redistribution="pending_verification", status="open")
+        self.fx.save()
+        self.fails("pending_verification")
+
+    def test_unknown_third_party_content_but_shipping_fails(self):
+        self.fx.record("vehicles")["third_party_content"] = "unknown"
+        self.fx.save()
+        self.fails("third-party content is unknown")
+
+    def test_restricted_not_shipping_passes(self):
+        self.fx.record("notes")["redistribution"] = "restricted"
+        self.fx.save()
+        self.assertEqual(self.fx.problems(), [])
+
+    def test_shipping_flag_must_match_the_package(self):
+        self.fx.record("demo-map")["ships_in_distribution"] = False
+        self.fx.save()
+        self.fails("shipped (packed from assets/maps/demo) but its record says ships_in_distribution=false")
+        self.fx.record("demo-map")["ships_in_distribution"] = True
+        self.fx.record("notes")["ships_in_distribution"] = True
+        self.fx.save()
+        self.fails("the record says it ships but the distribution does not ship it")
+
+    def test_an_embedded_file_must_be_declared_shipping(self):
+        self.fx.record("vehicles")["ships_in_distribution"] = False
+        self.fx.save()
+        self.fails("embedded by crates/c/src/lib.rs")
+
+    def test_a_quoted_letter_fails_in_any_text(self):
+        for text in ("Dear " + "David, thank you", "the CARLA Project" + " Team says", "Kind " + "regards,"):
+            with self.subTest(text=text):
+                fx = Fixture()
+                self.addCleanup(fx.close)
+                fx.record("notes")["evidence"] = text
+                fx.save()
+                self.assertIn("quoted letter", "\n".join(fx.problems()))
+        self.fx.manifest["excluded"] = [{"path": "assets/other/notes.txt", "reason": "Dear " + "David"}]
+        self.fx.manifest["assets"].pop(1)
+        self.fx.save()
+        self.fails("quoted letter")
+
+    def test_a_brand_name_in_a_user_facing_field_fails(self):
+        self.fx.record("notes")["attribution"] = "Roadster9 drawings by Acme"
+        self.fx.save()
+        self.fails("`attribution` names a maker or model ('roadster9')", "'acme'")
+
+    def test_a_brand_name_in_source_is_not_user_facing(self):
+        self.fx.record("notes")["source"] = "vehicle.acme.roadster9 blueprint id"
+        self.fx.save()
+        self.assertEqual(self.fx.problems(), [])
+
+    def test_unknown_missing_and_mistyped_fields_fail(self):
+        self.fx.manifest["assets"][1].pop("evidence")
+        (self.fx.root / checker.MANIFEST).write_text(json.dumps(self.fx.manifest, indent=2))
+        self.fails("missing field(s) ['evidence']")
+        self.fx.manifest["assets"][1]["evidence"] = "x"
+        self.fx.manifest["assets"][1]["unexpected"] = 1
+        (self.fx.root / checker.MANIFEST).write_text(json.dumps(self.fx.manifest, indent=2))
+        self.fails("unknown field(s) ['unexpected']")
+
+    def test_bad_values_fail(self):
+        for field, value, fragment in (
+            ("redistribution", "yes", "`redistribution`"),
+            ("kind", "texture", "`kind`"),
+            ("licence", "do whatever", "SPDX"),
+            ("source_sha256", "abc", "`source_sha256`"),
+            ("derived_file", "../outside.txt", "`derived_file`"),
+            ("derived_file", "assets/nope.txt", "`derived_file`"),
+            ("ships_in_distribution", "false", "true or false"),
+            ("evidence", "", "`evidence`"),
+        ):
+            with self.subTest(field=field, value=value):
+                fx = Fixture()
+                self.addCleanup(fx.close)
+                fx.record("notes")[field] = value
+                (fx.root / checker.MANIFEST).write_text(json.dumps(fx.manifest, indent=2))
+                self.assertIn(fragment, "\n".join(fx.problems()))
+
+    def test_duplicates_order_and_layout_fail(self):
+        self.fx.manifest["assets"].reverse()
+        (self.fx.root / checker.MANIFEST).write_text(checker.canonical(self.fx.manifest))
+        self.fails("sorted by asset_id")
+        self.fx.manifest["assets"].sort(key=lambda r: r["asset_id"])
+        self.fx.manifest["assets"].append(dict(self.fx.record("notes")))
+        self.fx.save(rehash=False)
+        self.fails("duplicate asset_id 'notes'", "duplicate derived_file")
+        (self.fx.root / checker.MANIFEST).write_text('{"schema_version": 1, "schema_version": 1}')
+        self.fails("duplicate key")
+
+    def test_non_canonical_layout_fails(self):
+        self.fx.save()
+        path = self.fx.root / checker.MANIFEST
+        path.write_text(json.dumps(json.loads(path.read_text())))
+        self.fails("canonical form")
+
+    def test_cleared_needs_documented_status(self):
+        self.fx.record("notes")["status"] = "open"
+        self.fx.save()
+        self.fails("`cleared` needs status `documented`")
+
+    def test_the_command_line_exits_non_zero_on_a_failure(self):
+        command = [sys.executable, "-I", str(CHECKER), "--root", str(self.fx.root)]
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.fx.write("assets/other/extra.bin", "x\n")
+        run = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("extra.bin", run.stderr)
+
+    def test_the_real_tree_passes(self):
+        self.assertEqual(checker.check(HERE.parent.parent), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,6 +19,9 @@ for tool in "$godot" cargo python3 fd rg objdump readelf tar gzip sha256sum; do
 done
 [[ $(uname -sm) == "Linux x86_64" ]] || fail "only a Linux x86_64 host is supported"
 
+# A public package must not include an asset that is not cleared.
+ci/check-assets-manifest.sh || fail "the assets manifest does not allow this package"
+
 triple=x86_64-unknown-linux-gnu
 read -r version target < <(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c '
 import json, sys
