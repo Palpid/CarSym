@@ -27,12 +27,18 @@ pub enum VerifyError {
     #[error("`{0}` is not a valid PNG")]
     Png(String),
     #[error(
-        "package format version {0} is not supported (this tool reads version 2); \
+        "package format version {0} is not supported (this tool reads version 3); \
          extract the package again"
     )]
     OldVersion(u32),
     #[error("{failed} of {total} meshes fail the sanity gate: {summary:?}")]
     Meshes {
+        failed: usize,
+        total: usize,
+        summary: BTreeMap<String, usize>,
+    },
+    #[error("{failed} of {total} placements fail the sanity gate: {summary:?}")]
+    Placements {
         failed: usize,
         total: usize,
         summary: BTreeMap<String, usize>,
@@ -62,6 +68,7 @@ struct Counts {
     vertices: u64,
     triangles: u64,
     mesh_bytes: u64,
+    placements: usize,
 }
 
 /// One entry of `meshes.json`.
@@ -116,6 +123,7 @@ pub struct Verified {
     pub vertices: u64,
     pub triangles: u64,
     pub mesh_bytes: u64,
+    pub placements: usize,
     pub tarball_sha256: String,
     pub tarball_size: u64,
 }
@@ -211,8 +219,10 @@ pub fn check_package(bytes: &[u8]) -> Result<Verified, VerifyError> {
     if textures != manifest.counts.textures {
         return Err(VerifyError::Manifest("texture count differs".into()));
     }
-    let (vertices, triangles, mesh_bytes) = check_meshes(&contents, &manifest)?;
+    let (vertices, triangles, mesh_bytes, mesh_ids) = check_meshes(&contents, &manifest)?;
+    check_placements(&contents, &manifest, &mesh_ids)?;
     Ok(Verified {
+        placements: manifest.counts.placements,
         materials: manifest.counts.materials,
         textures,
         files: listed.len(),
@@ -230,7 +240,7 @@ pub fn check_package(bytes: &[u8]) -> Result<Verified, VerifyError> {
 fn check_meshes(
     contents: &BTreeMap<&str, &[u8]>,
     manifest: &Manifest,
-) -> Result<(u64, u64, u64), VerifyError> {
+) -> Result<(u64, u64, u64, std::collections::BTreeSet<String>), VerifyError> {
     let file = |name: &str| -> Result<&[u8], VerifyError> {
         contents
             .get(name)
@@ -307,7 +317,137 @@ fn check_meshes(
             "the mesh totals differ from the manifest".into(),
         ));
     }
-    Ok((vertices, triangles, bytes))
+    let ids = meshes.meshes.iter().map(|m| m.id.clone()).collect();
+    Ok((vertices, triangles, bytes, ids))
+}
+
+/// Position limit of a placement, in metres.
+const MAX_POSITION: f64 = 100_000.0;
+/// Per-axis scale of a placement must lie in `[1 / MAX_SCALE, MAX_SCALE]`.
+const MAX_SCALE: f64 = 1_000.0;
+
+#[derive(Debug, Deserialize)]
+struct PlacementLevel {
+    id: String,
+    placements: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct Placement {
+    mesh: String,
+    level: String,
+    kind: String,
+    position: [f64; 3],
+    rotation: [f64; 4],
+    scale: [f64; 3],
+    #[serde(default)]
+    materials: Vec<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlacementsFile {
+    schema_version: u32,
+    levels: Vec<PlacementLevel>,
+    placements: Vec<Placement>,
+}
+
+/// The sanity gate over `placements.json`: every mesh and material exists,
+/// every number is finite, positions and scales are inside their bounds and the
+/// rotation is a unit quaternion. Failures are summarised by reason.
+fn check_placements(
+    contents: &BTreeMap<&str, &[u8]>,
+    manifest: &Manifest,
+    mesh_ids: &std::collections::BTreeSet<String>,
+) -> Result<(), VerifyError> {
+    let file = |name: &str| -> Result<&[u8], VerifyError> {
+        contents
+            .get(name)
+            .copied()
+            .ok_or_else(|| VerifyError::Manifest(format!("`{name}` is missing")))
+    };
+    let parsed: PlacementsFile = serde_json::from_slice(file("placements.json")?)
+        .map_err(|error| VerifyError::Manifest(format!("placements.json: {error}")))?;
+    if parsed.schema_version != manifest.schema_version {
+        return Err(VerifyError::OldVersion(parsed.schema_version));
+    }
+    let materials: MaterialsIds = serde_json::from_slice(file("materials.json")?)
+        .map_err(|error| VerifyError::Manifest(format!("materials.json: {error}")))?;
+    let known: std::collections::BTreeSet<&str> =
+        materials.materials.iter().map(|m| m.id.as_str()).collect();
+    if parsed.placements.len() != manifest.counts.placements {
+        return Err(VerifyError::Manifest("placement count differs".into()));
+    }
+    let levels: BTreeMap<&str, usize> = parsed
+        .levels
+        .iter()
+        .map(|l| (l.id.as_str(), l.placements))
+        .collect();
+    let mut per_level: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut summary: BTreeMap<String, usize> = BTreeMap::new();
+    let mut failed = 0usize;
+    for p in &parsed.placements {
+        let verdict = (|| -> Result<(), &'static str> {
+            if !mesh_ids.contains(&p.mesh) {
+                return Err("unknown_mesh");
+            }
+            if !levels.contains_key(p.level.as_str()) {
+                return Err("unknown_level");
+            }
+            if !matches!(
+                p.kind.as_str(),
+                "static_actor" | "instanced" | "blueprint" | "foliage"
+            ) {
+                return Err("unknown_kind");
+            }
+            let numbers = p.position.iter().chain(&p.rotation).chain(&p.scale);
+            if numbers.clone().any(|v| !v.is_finite()) {
+                return Err("not_finite");
+            }
+            if p.position.iter().any(|v| v.abs() > MAX_POSITION) {
+                return Err("position_out_of_range");
+            }
+            if p.scale
+                .iter()
+                .any(|v| v.abs() > MAX_SCALE || v.abs() < 1.0 / MAX_SCALE)
+            {
+                return Err("scale_out_of_range");
+            }
+            let norm = p.rotation.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if (norm - 1.0).abs() > 1e-4 {
+                return Err("rotation_not_unit");
+            }
+            if p.materials
+                .iter()
+                .flatten()
+                .any(|id| !known.contains(id.as_str()))
+            {
+                return Err("unknown_material");
+            }
+            Ok(())
+        })();
+        match verdict {
+            Ok(()) => *per_level.entry(p.level.as_str()).or_default() += 1,
+            Err(reason) => {
+                failed += 1;
+                *summary.entry(reason.to_string()).or_default() += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        return Err(VerifyError::Placements {
+            failed,
+            total: parsed.placements.len(),
+            summary,
+        });
+    }
+    for (id, count) in &levels {
+        if per_level.get(id).copied().unwrap_or(0) != *count {
+            return Err(VerifyError::Manifest(
+                "the placements of a level differ from its count".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A mesh read back from a package (for the dev export helper).

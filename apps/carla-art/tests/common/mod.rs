@@ -84,9 +84,10 @@ pub fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
 pub struct PackageBuilder {
     names: Vec<String>,
     imports: Vec<(String, String, i32, String)>,
-    exports: Vec<(i32, i32, String, Vec<u8>)>,
+    exports: Vec<(i32, i32, i32, String, Vec<u8>)>,
     pub tail: Vec<u8>,
     pub version: i32,
+    supers: BTreeMap<i32, i32>,
 }
 
 impl PackageBuilder {
@@ -128,9 +129,36 @@ impl PackageBuilder {
     }
 
     pub fn export(&mut self, class_index: i32, name: &str, data: Vec<u8>) -> i32 {
+        self.export_with(class_index, 0, 0, name, data)
+    }
+
+    /// An export with an owner (`outer`, a positive export index or 0) and an
+    /// archetype (`template`, a package index or 0).
+    pub fn export_with(
+        &mut self,
+        class_index: i32,
+        outer: i32,
+        template: i32,
+        name: &str,
+        data: Vec<u8>,
+    ) -> i32 {
         self.name(name);
-        self.exports.push((class_index, 0, name.into(), data));
+        self.exports
+            .push((class_index, outer, template, name.into(), data));
         self.exports.len() as i32
+    }
+
+    /// Like `export_with` and with a super class or struct (`super_index`).
+    pub fn class_export(
+        &mut self,
+        class_index: i32,
+        super_index: i32,
+        name: &str,
+        data: Vec<u8>,
+    ) -> i32 {
+        let index = self.export_with(class_index, 0, 0, name, data);
+        self.supers.insert(index, super_index);
+        index
     }
 
     fn fstring(text: &str) -> Vec<u8> {
@@ -191,10 +219,13 @@ impl PackageBuilder {
         }
         let mut exports = Vec::new();
         let mut data = Vec::new();
-        for (class, outer, name, bytes) in self.exports.clone() {
+        for (slot, (class, outer, template, name, bytes)) in
+            self.exports.clone().into_iter().enumerate()
+        {
+            let super_index = self.supers.get(&(slot as i32 + 1)).copied().unwrap_or(0);
             exports.extend_from_slice(&class.to_le_bytes());
-            exports.extend_from_slice(&0i32.to_le_bytes());
-            exports.extend_from_slice(&0i32.to_le_bytes());
+            exports.extend_from_slice(&super_index.to_le_bytes());
+            exports.extend_from_slice(&template.to_le_bytes());
             exports.extend_from_slice(&outer.to_le_bytes());
             exports.extend(self.fname(&name));
             exports.extend_from_slice(&0u32.to_le_bytes());
@@ -321,6 +352,43 @@ impl<'a> Props<'a> {
         self.tag(name, "ArrayProperty", payload.len(), &extra);
         self.bytes.extend(payload);
         self
+    }
+
+    /// A `Vector` struct property (three `f32`).
+    pub fn vector(self, name: &str, v: [f32; 3]) -> Self {
+        self.native_struct(name, "Vector", &v)
+    }
+
+    /// A `Rotator` struct property: pitch, yaw, roll in degrees.
+    pub fn rotator(self, name: &str, v: [f32; 3]) -> Self {
+        self.native_struct(name, "Rotator", &v)
+    }
+
+    fn native_struct(mut self, name: &str, struct_name: &str, v: &[f32]) -> Self {
+        let mut extra = self.builder.fname(struct_name);
+        extra.extend_from_slice(&[0u8; 16]);
+        self.tag(name, "StructProperty", 4 * v.len(), &extra);
+        for c in v {
+            self.bytes.extend_from_slice(&c.to_le_bytes());
+        }
+        self
+    }
+
+    /// An array of object references (package indices).
+    pub fn object_array(mut self, name: &str, items: &[i32]) -> Self {
+        let extra = self.builder.fname("ObjectProperty");
+        self.tag(name, "ArrayProperty", 4 + 4 * items.len(), &extra);
+        self.bytes
+            .extend_from_slice(&(items.len() as i32).to_le_bytes());
+        for i in items {
+            self.bytes.extend_from_slice(&i.to_le_bytes());
+        }
+        self
+    }
+
+    /// A name property (an `FName`).
+    pub fn name_prop(self, name: &str, value: &str) -> Self {
+        self.name_value(name, value)
     }
 
     pub fn finish(mut self) -> Vec<u8> {

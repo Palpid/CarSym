@@ -12,12 +12,15 @@ const USAGE: &str = "\
 usage:
   carla-art extract <content.tar.gz> --out <map.carsymart> --mapping <mapping.json>
                     [--cache <dir>] [--map Town05] [--max-texture-mib 4096] [--all-meshes]
+                    [--levels streaming|full|all]
   carla-art verify <map.carsymart>
   carla-art export-mesh <map.carsymart> --out-dir <dir> [--id g0001]... [--first N]
   carla-art probe <package.uasset>
   carla-art probe-mesh <mesh.uasset> [--obj <out.obj>]
-extract streams the tarball once and writes the art package (textures, materials and static
-meshes of the map; --all-meshes reads the geometry of every non-denied mesh, needed only if a
+  carla-art probe-level <package> [--class C] [--name N] [--index I] [--limit N] [--tail]
+  carla-art probe-placements <dir>
+extract streams the tarball once and writes the art package (textures, materials, static
+meshes and the placements of the map; --all-meshes reads the geometry of every non-denied mesh, needed only if a
 level could come after the meshes it places) and a local mapping of generated ids to original paths, which must never be
 committed. verify checks a package, including the sanity gate of every mesh. export-mesh
 reads meshes BACK from a package and writes Wavefront OBJ files (dev helper for a visual
@@ -39,6 +42,8 @@ fn main() -> ExitCode {
         Some("export-mesh") => run_export_mesh(args.collect()),
         Some("probe") => run_probe(args.collect()),
         Some("probe-mesh") => run_probe_mesh(args.collect()),
+        Some("probe-level") => run_probe_level(args.collect()),
+        Some("probe-placements") => run_probe_placements(args.collect()),
         _ => fail("a subcommand is required"),
     }
 }
@@ -49,12 +54,21 @@ fn run_extract(args: Vec<String>) -> ExitCode {
     let mut map = "Town05".to_string();
     let mut max_mib = 4096u64;
     let mut all_meshes = false;
+    let mut level_set = carla_art::pass::LevelSet::default();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--out" => out = it.next(),
             "--mapping" => mapping = it.next(),
             "--cache" => cache = it.next(),
             "--all-meshes" => all_meshes = true,
+            "--levels" => {
+                level_set = match it.next().as_deref() {
+                    Some("streaming") => carla_art::pass::LevelSet::Streaming,
+                    Some("full") => carla_art::pass::LevelSet::Full,
+                    Some("all") => carla_art::pass::LevelSet::All,
+                    _ => return fail("--levels is streaming, full or all"),
+                };
+            }
             "--map" => map = it.next().unwrap_or_default(),
             "--max-texture-mib" => {
                 max_mib = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -84,6 +98,7 @@ fn run_extract(args: Vec<String>) -> ExitCode {
             cache_dir: cache,
             limits: Limits::default(),
             all_meshes,
+            level_set,
         },
         max_texture_bytes: max_mib << 20,
     };
@@ -136,6 +151,40 @@ fn run_extract(args: Vec<String>) -> ExitCode {
                 p.slots,
                 p.slots_unresolved
             );
+            let pl = &p.placements;
+            println!(
+                "levels read {} (unread {}, left out by --levels {}), blueprints read {} (unread {}); streaming-level transforms ignored {}",
+                c.levels_read,
+                c.levels_unread,
+                c.levels_not_placed,
+                c.blueprints,
+                c.blueprints_unread,
+                pl.level_transforms
+            );
+            println!(
+                "placements: {} written ({} bytes), by kind {:?}, by level {:?}, {} distinct meshes used",
+                pl.placements, pl.bytes, pl.by_kind, pl.by_level, pl.meshes_used
+            );
+            println!(
+                "placements dropped (mesh not in the package): {:?}",
+                pl.dropped
+            );
+            println!(
+                "components seen by kind {:?}; not placed, by reason {:?}",
+                pl.components_seen, pl.skips
+            );
+            println!(
+                "other components {:?}; Blueprint classes not found {}; defaulted to root {}; sheared {}; override slots {} (unresolved {})",
+                pl.other_components,
+                pl.missing_blueprint_classes,
+                pl.defaulted_to_root,
+                pl.sheared,
+                pl.override_slots,
+                pl.override_unresolved
+            );
+            if let Some((lo, hi)) = pl.bbox {
+                println!("placement positions box (m): {lo:?} .. {hi:?}");
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -152,7 +201,7 @@ fn run_verify(args: Vec<String>) -> ExitCode {
     match verify_file(path.as_ref()) {
         Ok(v) => {
             println!(
-                "ok: {} files, {} textures, {} materials, {} meshes ({} vertices, {} triangles, {} bytes), source SHA-256 {}",
+                "ok: {} files, {} textures, {} materials, {} meshes ({} vertices, {} triangles, {} bytes), {} placements, source SHA-256 {}",
                 v.files,
                 v.textures,
                 v.materials,
@@ -160,6 +209,7 @@ fn run_verify(args: Vec<String>) -> ExitCode {
                 v.vertices,
                 v.triangles,
                 v.mesh_bytes,
+                v.placements,
                 v.tarball_sha256
             );
             ExitCode::SUCCESS
@@ -350,5 +400,221 @@ fn run_probe_mesh(args: Vec<String>) -> ExitCode {
         }
         println!("wrote {out}");
     }
+    ExitCode::SUCCESS
+}
+
+/// Dev helper: lists the exports of a package, and the tagged properties of
+/// the ones that match (`--class`, `--name`, `--index`).
+fn run_probe_level(args: Vec<String>) -> ExitCode {
+    use carla_art::uasset::{Package, PropertyReader};
+    let mut it = args.into_iter();
+    let (mut path, mut class, mut name, mut index, mut limit) = (None, None, None, None, 10usize);
+    let mut tail = false;
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--class" => class = it.next(),
+            "--name" => name = it.next(),
+            "--index" => index = it.next().and_then(|v| v.parse::<usize>().ok()),
+            "--limit" => limit = it.next().and_then(|v| v.parse().ok()).unwrap_or(10),
+            "--tail" => tail = true,
+            other if other.starts_with('-') => return fail(&format!("unknown option {other}")),
+            other => path = Some(other.to_string()),
+        }
+    }
+    let Some(path) = path else {
+        return fail("probe-level takes one file");
+    };
+    let data = match std::fs::read(&path) {
+        Ok(d) => d,
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let package = match Package::parse(&data) {
+        Ok(p) => p,
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut shown = 0;
+    for (i, export) in package.exports.iter().enumerate() {
+        let cls = package.export_class(export).unwrap_or("?");
+        let hit = index.map_or_else(
+            || {
+                class.as_deref().is_some_and(|c| c == cls)
+                    || name.as_deref().is_some_and(|n| n == export.name)
+            },
+            |n| n == i + 1,
+        );
+        if !hit {
+            continue;
+        }
+        if shown >= limit {
+            break;
+        }
+        shown += 1;
+        println!(
+            "#{} class {cls} name {} outer {} super {} template {} size {} off {}",
+            i + 1,
+            export.name,
+            export.outer,
+            export.super_index,
+            export.template,
+            export.serial_size,
+            export.serial_offset
+        );
+        let end = export.serial_offset + export.serial_size;
+        let mut reader = PropertyReader::new(&package, &data);
+        match reader.read(export.serial_offset, end) {
+            Ok((props, after)) => {
+                for (n, v) in &props.0 {
+                    let text = match v {
+                        carla_art::uasset::Value::Array(a) => format!("Array(len {})", a.len()),
+                        other => format!("{other:?}"),
+                    };
+                    println!("  {n} = {}", &text[..text.len().min(160)]);
+                }
+                println!(
+                    "  after properties: {} of {} bytes remain",
+                    end - after,
+                    export.serial_size
+                );
+                if tail {
+                    println!("  tail {:02x?}", &data[after..end.min(after + 96)]);
+                }
+            }
+            Err(error) => println!("  properties: {error}"),
+        }
+    }
+    if class.is_none() && name.is_none() && index.is_none() {
+        for (i, export) in package.exports.iter().enumerate().take(limit) {
+            println!(
+                "#{} class {} name {} outer {} template {}",
+                i + 1,
+                package.export_class(export).unwrap_or("?"),
+                export.name,
+                export.outer,
+                export.template
+            );
+        }
+        for (i, import) in package.imports.iter().enumerate().take(limit) {
+            println!(
+                "import {} {} {} outer {}",
+                -(i as i32) - 1,
+                import.class_name,
+                import.name,
+                import.outer
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// Dev helper: resolves the placements of the levels and Blueprints found in a
+/// directory (files named like the tarball path with `/` replaced by `__`).
+fn run_probe_placements(args: Vec<String>) -> ExitCode {
+    use carla_art::blueprint::{is_blueprint, read_blueprint};
+    use carla_art::level::read_level;
+    use carla_art::pass::package_path;
+    use carla_art::uasset::Package;
+    let [dir] = args.as_slice() else {
+        return fail("probe-placements takes one directory");
+    };
+    let mut files: Vec<_> = match std::fs::read_dir(dir) {
+        Ok(read) => read.filter_map(Result::ok).map(|e| e.path()).collect(),
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    files.sort();
+    let (mut levels, mut blueprints) = (BTreeMap::new(), BTreeMap::new());
+    for path in files {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .replace("__", "/");
+        let Ok(data) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(package) = Package::parse(&data) else {
+            continue;
+        };
+        let key = package_path(&name);
+        if name.ends_with(".umap") {
+            match read_level(&package, &data) {
+                Ok(level) => {
+                    println!(
+                        "level {key}: {} actors, {} components, unreadable {}",
+                        level.actors.len(),
+                        level.components.len(),
+                        level.unreadable
+                    );
+                    levels.insert(key, level);
+                }
+                Err(error) => println!("level {key}: {error}"),
+            }
+        } else if is_blueprint(&package) {
+            match read_blueprint(&package, &data) {
+                Ok(bp) => {
+                    blueprints.insert(key, bp);
+                }
+                Err(error) => println!("blueprint {key}: {error}"),
+            }
+        }
+    }
+    let resolved = carla_art::placement::resolve(&levels, &blueprints, &Default::default());
+    let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut by_level: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut meshes = std::collections::BTreeSet::new();
+    for p in &resolved.placements {
+        *by_kind.entry(p.kind.key()).or_default() += 1;
+        *by_level.entry(p.level).or_default() += 1;
+        meshes.insert(p.mesh.as_str());
+    }
+    println!("blueprints loaded {}", blueprints.len());
+    if let Ok(path) = std::env::var("CARLA_ART_PLACEMENT_CSV") {
+        let mut csv = String::from("level,kind,mesh,x,y,z,qx,qy,qz,qw,sx,sy,sz\n");
+        for p in &resolved.placements {
+            let t = &p.transform;
+            csv += &format!(
+                "{},{},{},{:.4},{:.4},{:.4},{:.6},{:.6},{:.6},{:.6},{:.4},{:.4},{:.4}\n",
+                resolved.levels[p.level],
+                p.kind.key(),
+                p.mesh,
+                t.position[0],
+                t.position[1],
+                t.position[2],
+                t.rotation[0],
+                t.rotation[1],
+                t.rotation[2],
+                t.rotation[3],
+                t.scale[0],
+                t.scale[1],
+                t.scale[2]
+            );
+        }
+        let _ = std::fs::write(path, csv);
+    }
+    println!(
+        "placements {} by kind {by_kind:?}",
+        resolved.placements.len()
+    );
+    for (l, n) in by_level {
+        println!("  {}: {n}", resolved.levels[l]);
+    }
+    println!("distinct meshes {}", meshes.len());
+    println!("components seen {:?}", resolved.components_seen);
+    println!("skips {:?}", resolved.skips);
+    println!("missing blueprints {:#?}", resolved.missing_blueprints);
+    println!("missing parents {:#?}", resolved.missing_parents);
+    println!("other components {:?}", resolved.other_components);
+    println!(
+        "defaulted to root {} sheared {} level transforms {}",
+        resolved.defaulted_to_root, resolved.sheared, resolved.level_transforms
+    );
     ExitCode::SUCCESS
 }

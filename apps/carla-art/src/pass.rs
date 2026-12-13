@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use carla_inventory::{TarEntry, TarEntryKind, TarError, TarReader, sha256_hex};
 use sha2::{Digest, Sha256};
 
+use crate::blueprint::{Blueprint, is_blueprint, read_blueprint};
 use crate::deny::deny_reason;
+use crate::level::{Level, LevelError, MeshRef, read_level};
 use crate::material::{MaterialClass, MaterialRecord, read_material};
 use crate::mesh::{MeshError, first_source_model, material_slots};
 use crate::meshpack::{self, PackError};
@@ -37,6 +39,8 @@ pub enum PassError {
     CacheFull(u64),
     #[error("the mesh cache would exceed {0} bytes")]
     MeshCacheFull(u64),
+    #[error("cannot read a level: {0}")]
+    Level(#[from] LevelError),
     #[error(
         "{0} meshes placed by a level of the map were seen before that level and not read; \
          run again with --all-meshes"
@@ -60,6 +64,10 @@ pub struct Limits {
     pub max_mesh_file: usize,
     /// Total bytes of mesh blobs spilled to the cache.
     pub max_mesh_cache: u64,
+    /// Largest level read whole.
+    pub max_level: usize,
+    /// Largest Blueprint package read whole.
+    pub max_blueprint: usize,
 }
 
 impl Default for Limits {
@@ -72,6 +80,36 @@ impl Default for Limits {
             max_cache: 24 << 30,
             max_mesh_file: 256 << 20,
             max_mesh_cache: 8 << 30,
+            max_level: 256 << 20,
+            max_blueprint: 64 << 20,
+        }
+    }
+}
+
+/// Which levels of the map place meshes. CARLA ships Town05 twice: as the
+/// streaming levels of `Town05_Opt` (buildings, props, walls, layout, ... in
+/// separate sublevels) and as one unified `Town05` level that holds nearly the
+/// same actors; placing both would put every mesh there twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LevelSet {
+    /// The `<map>_Opt` sublevels and their persistent level.
+    #[default]
+    Streaming,
+    /// The unified `<map>` level only.
+    Full,
+    /// Every level of the map (placements are duplicated).
+    All,
+}
+
+impl LevelSet {
+    fn places(self, tar_path: &str, map_lower: &str) -> bool {
+        let streaming = tar_path
+            .to_ascii_lowercase()
+            .contains(&format!("{map_lower}_opt"));
+        match self {
+            LevelSet::Streaming => streaming,
+            LevelSet::Full => !streaming,
+            LevelSet::All => true,
         }
     }
 }
@@ -89,6 +127,8 @@ pub struct Options {
     /// the levels come first in the tarball (they do in the pinned one); a mesh
     /// that a later level places is then a typed error, never a silent loss.
     pub all_meshes: bool,
+    /// Which levels contribute placements.
+    pub level_set: LevelSet,
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +184,15 @@ pub struct Counts {
     /// Static meshes that could not be packed, by reason (typed, never silent).
     pub mesh_skips: BTreeMap<&'static str, u64>,
     pub mesh_cache_bytes: u64,
+    /// Blueprint packages read (every non-denied one).
+    pub blueprints: u64,
+    /// Levels of the map that were read whole; the ones above the limit are
+    /// counted in `levels_unread`.
+    pub levels_read: u64,
+    pub levels_unread: u64,
+    /// Levels of the map left out of the placements by [`LevelSet`].
+    pub levels_not_placed: u64,
+    pub blueprints_unread: u64,
 }
 
 /// Everything collected by the pass.
@@ -170,6 +219,12 @@ pub struct PassData {
     pub mesh_skipped: BTreeMap<String, (&'static str, String)>,
     /// Static meshes not read (not placed by any level seen so far).
     pub mesh_deferred: BTreeSet<String>,
+    /// The levels of the map as read, by package.
+    pub levels: BTreeMap<String, Level>,
+    /// Component templates of every non-denied Blueprint package, by package.
+    pub blueprints: BTreeMap<String, Blueprint>,
+    /// Blueprint classes placed by a level (and their parents).
+    pub wanted_blueprints: BTreeSet<String>,
 }
 
 /// `Static/Foo/Bar.uasset` is the package `/Game/Carla/Static/Foo/Bar`.
@@ -227,6 +282,7 @@ enum Kind {
     Texture,
     Material,
     Instance,
+    Blueprint,
     Other,
 }
 
@@ -239,6 +295,9 @@ fn kind_of(package: &Package) -> Kind {
             Some("MaterialInstanceConstant") => return Kind::Instance,
             _ => {}
         }
+    }
+    if is_blueprint(package) {
+        return Kind::Blueprint;
     }
     Kind::Other
 }
@@ -325,7 +384,7 @@ impl Pass<'_> {
             self.data
                 .level_meshes
                 .extend(imported_packages(&package, &["StaticMesh"]));
-            return Ok(());
+            return self.level(reader, &package, bytes, package_name, size, path);
         }
         match kind_of(&package) {
             Kind::StaticMesh => {
@@ -368,10 +427,98 @@ impl Pass<'_> {
                     Err(_) => self.data.counts.unparsed += 1,
                 }
             }
+            Kind::Blueprint => self.blueprint(reader, &package, bytes, package_name, size)?,
             Kind::Texture => self.texture(reader, entry, package, bytes, package_name, size)?,
             Kind::Other => {}
         }
         Ok(())
+    }
+
+    /// Reads a level of the map whole: its actors, components and instances.
+    fn level<R: Read>(
+        &mut self,
+        reader: &mut TarReader<R>,
+        package: &Package,
+        mut bytes: Vec<u8>,
+        package_name: String,
+        size: usize,
+        tar_path: &str,
+    ) -> Result<(), PassError> {
+        if !self.options.level_set.places(tar_path, &self.map_lower) {
+            self.data.counts.levels_not_placed += 1;
+            return Ok(());
+        }
+        if size > self.options.limits.max_level {
+            self.data.counts.levels_unread += 1;
+            return Ok(());
+        }
+        bytes.extend(read_exact_data(reader, size - bytes.len())?);
+        let level = read_level(package, &bytes)?;
+        self.data.counts.levels_read += 1;
+        let classes: Vec<String> = level
+            .actors
+            .values()
+            .filter_map(|a| a.blueprint.clone())
+            .collect();
+        self.data.levels.insert(package_name, level);
+        for class in classes {
+            self.want_blueprint(class);
+        }
+        Ok(())
+    }
+
+    /// Reads the component templates of a Blueprint package.
+    fn blueprint<R: Read>(
+        &mut self,
+        reader: &mut TarReader<R>,
+        package: &Package,
+        mut bytes: Vec<u8>,
+        package_name: String,
+        size: usize,
+    ) -> Result<(), PassError> {
+        if size > self.options.limits.max_blueprint {
+            self.data.counts.blueprints_unread += 1;
+            return Ok(());
+        }
+        bytes.extend(read_exact_data(reader, size - bytes.len())?);
+        match read_blueprint(package, &bytes) {
+            Ok(blueprint) => {
+                self.data.counts.blueprints += 1;
+                self.data.blueprints.insert(package_name.clone(), blueprint);
+                if self.data.wanted_blueprints.contains(&package_name) {
+                    self.expand_blueprint(&package_name);
+                }
+            }
+            Err(_) => self.data.counts.unparsed += 1,
+        }
+        Ok(())
+    }
+
+    /// A level places an actor of this Blueprint class: its template meshes and
+    /// its parent classes are needed too.
+    fn want_blueprint(&mut self, package: String) {
+        if self.data.wanted_blueprints.insert(package.clone()) {
+            self.expand_blueprint(&package);
+        }
+    }
+
+    fn expand_blueprint(&mut self, package: &str) {
+        let Some(blueprint) = self.data.blueprints.get(package) else {
+            return;
+        };
+        let meshes: Vec<String> = blueprint
+            .templates
+            .values()
+            .filter_map(|t| match &t.props.mesh {
+                MeshRef::Game(m) => Some(m.clone()),
+                _ => None,
+            })
+            .collect();
+        let parent = blueprint.parent.clone();
+        self.data.level_meshes.extend(meshes);
+        if let Some(parent) = parent {
+            self.want_blueprint(parent);
+        }
     }
 
     fn skip_mesh(&mut self, package_name: String, reason: &'static str, detail: String) {

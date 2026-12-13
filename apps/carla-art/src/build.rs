@@ -17,11 +17,13 @@ use crate::deny::denied_word;
 use crate::material::{MaterialRecord, Slot};
 use crate::meshpack::PackedMesh;
 use crate::pass::PassData;
+use crate::placement::{self, Resolved};
 
 /// Format version of the art package. 1 was stage 1 (textures and materials
-/// only); 2 adds the meshes (`meshes.json`, `meshes/*.msh`). A schema 1 package
-/// is refused by [`crate::verify`] with a typed error (the format is unpublished).
-pub const SCHEMA_VERSION: u32 = 2;
+/// only); 2 added the meshes (`meshes.json`, `meshes/*.msh`); 3 adds the
+/// placements (`placements.json`). A package of an older version is refused by
+/// [`crate::verify`] with a typed error (the format is unpublished).
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BuildError {
@@ -86,6 +88,8 @@ pub struct Selection {
     pub textures: BTreeSet<String>,
     /// Package of every seed mesh that has packed geometry.
     pub meshes: BTreeSet<String>,
+    /// Where the levels place the meshes, before the meshes have ids.
+    pub placements: Resolved,
     pub stats: SelectionStats,
 }
 
@@ -150,7 +154,19 @@ pub fn select(data: &PassData) -> Selection {
             stats.meshes_missing += 1;
         }
     }
+    selection.placements =
+        placement::resolve(&data.levels, &data.blueprints, &data.denied_packages);
+    let stats = &mut selection.stats;
     let mut material_seeds: BTreeSet<String> = BTreeSet::new();
+    // Materials that placements put over the slots of a mesh.
+    material_seeds.extend(
+        selection
+            .placements
+            .override_materials
+            .iter()
+            .filter(|m| data.materials.contains_key(*m) || data.denied_packages.contains(*m))
+            .cloned(),
+    );
     let mut texture_seeds: BTreeSet<String> = BTreeSet::new();
     for seed in &seeds {
         if let Some(materials) = data.meshes.get(*seed) {
@@ -263,6 +279,50 @@ struct MeshesFile {
 }
 
 #[derive(Serialize)]
+struct PlacementOut {
+    mesh: String,
+    level: String,
+    kind: &'static str,
+    /// Metres, project frame.
+    position: [f64; 3],
+    /// Unit quaternion `[x, y, z, w]`.
+    rotation: [f64; 4],
+    /// Per-axis scale; a negative component is a mirror.
+    scale: [f64; 3],
+    /// Material id of each slot that a placement overrides, `null` where the
+    /// slot keeps the mesh's own material or the override was not extracted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    materials: Option<Vec<Option<String>>>,
+}
+
+#[derive(Serialize)]
+struct PlacementLevelOut {
+    id: String,
+    placements: usize,
+}
+
+#[derive(Serialize)]
+struct PlacementsFile {
+    schema_version: u32,
+    frame: &'static str,
+    levels: Vec<PlacementLevelOut>,
+    placements: Vec<PlacementOut>,
+}
+
+/// The convention of `placements.json`, written into the file.
+const PLACEMENT_FRAME: &str = "project frame: metres, Z up, right-handed. A placement maps a point p of the mesh blob to \
+position + R(rotation) * (scale * p), with scale applied per axis first (a negative component is a mirror, which turns the \
+triangle winding around) and rotation a unit quaternion [x, y, z, w].";
+
+fn r4(v: f64) -> f64 {
+    (v * 1e4).round() / 1e4 + 0.0
+}
+
+fn r6(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6 + 0.0
+}
+
+#[derive(Serialize)]
 struct FileEntry {
     path: String,
     bytes: u64,
@@ -278,6 +338,7 @@ struct Counts {
     vertices: u64,
     triangles: u64,
     mesh_bytes: u64,
+    placements: usize,
 }
 
 #[derive(Serialize)]
@@ -312,7 +373,7 @@ fn neutral_blend(mode: Option<&str>) -> &'static str {
     }
 }
 
-const GENERIC_LICENCE: &str = "Textures, materials and meshes extracted from the CARLA content tarball.\n\
+const GENERIC_LICENCE: &str = "Textures, materials, meshes and placements extracted from the CARLA content tarball.\n\
 Declared licence of the content: Creative Commons Attribution 4.0 International.\n\
 Attribution: CARLA Simulator, CVC/UAB, https://carla.org\n\
 Third-party content inside the tarball keeps its own licence and has not been verified.\n\
@@ -324,8 +385,18 @@ struct Mapping<'a> {
     textures: Vec<MappingTexture<'a>>,
     materials: Vec<MappingMaterial<'a>>,
     meshes: Vec<MappingMesh<'a>>,
+    /// The original package of each generated level id of `placements.json`.
+    levels: Vec<MappingLevel<'a>>,
+    /// Blueprint classes that a level places and whose package was not read.
+    missing_blueprints: &'a BTreeMap<String, u64>,
     /// Seed meshes that were read but not packed, with the reason and the error.
     skipped_meshes: Vec<MappingSkipped<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct MappingLevel<'a> {
+    id: String,
+    package: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -358,7 +429,7 @@ struct MappingMaterial<'a> {
 }
 
 /// What a finished run reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Summary {
     pub materials: usize,
     pub textures: usize,
@@ -374,6 +445,36 @@ pub struct Summary {
     pub slots: usize,
     /// Slots whose material was not extracted.
     pub slots_unresolved: usize,
+    pub placements: PlacementSummary,
+}
+
+/// What was written to `placements.json` and what was left out.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PlacementSummary {
+    pub placements: usize,
+    pub bytes: u64,
+    /// Written placements by kind.
+    pub by_kind: BTreeMap<&'static str, usize>,
+    /// Written placements by generated level id.
+    pub by_level: BTreeMap<String, usize>,
+    /// Placements dropped because their mesh is not in the package, by reason.
+    pub dropped: BTreeMap<String, usize>,
+    /// Slots of written placements that carry an override material id, and
+    /// overrides whose material was not extracted.
+    pub override_slots: usize,
+    pub override_unresolved: usize,
+    /// Bounding box of the written positions (metres).
+    pub bbox: Option<([f64; 3], [f64; 3])>,
+    /// Distinct meshes that at least one written placement uses.
+    pub meshes_used: usize,
+    /// Typed reasons components or instances were not placed, with counts.
+    pub skips: BTreeMap<&'static str, u64>,
+    pub components_seen: BTreeMap<&'static str, u64>,
+    pub other_components: BTreeMap<String, u64>,
+    pub sheared: u64,
+    pub defaulted_to_root: u64,
+    pub level_transforms: u64,
+    pub missing_blueprint_classes: usize,
 }
 
 fn check_text(what: &str, text: &str) -> Result<(), BuildError> {
@@ -551,6 +652,99 @@ pub fn write_package(
         });
         files.insert(name, Source::Bytes(bytes));
     }
+    // Placements: the mesh ids and material ids are known now.
+    let mesh_ids: BTreeMap<&str, &str> = mapping_meshes
+        .iter()
+        .map(|m| (m.package, m.id.as_str()))
+        .collect();
+    let level_ids: Vec<String> = (0..selection.placements.levels.len())
+        .map(|i| format!("l{:02}", i + 1))
+        .collect();
+    let mut placement_summary = PlacementSummary {
+        skips: selection.placements.skips.clone(),
+        components_seen: selection.placements.components_seen.clone(),
+        other_components: selection.placements.other_components.clone(),
+        sheared: selection.placements.sheared,
+        defaulted_to_root: selection.placements.defaulted_to_root,
+        level_transforms: selection.placements.level_transforms,
+        missing_blueprint_classes: selection.placements.missing_blueprints.len(),
+        ..PlacementSummary::default()
+    };
+    let mut placement_out: Vec<PlacementOut> = Vec::new();
+    let mut used_meshes: BTreeSet<&str> = BTreeSet::new();
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for placement in &selection.placements.placements {
+        let Some(mesh_id) = mesh_ids.get(placement.mesh.as_str()) else {
+            let reason = if data.denied_packages.contains(&placement.mesh) {
+                "mesh_denied".to_string()
+            } else if !data.meshes.contains_key(&placement.mesh) {
+                "mesh_not_in_tarball".to_string()
+            } else if let Some((reason, _)) = data.mesh_skipped.get(&placement.mesh) {
+                format!("mesh_skipped_{reason}")
+            } else if data.mesh_deferred.contains(&placement.mesh) {
+                "mesh_not_read".to_string()
+            } else {
+                "mesh_rejected".to_string()
+            };
+            *placement_summary.dropped.entry(reason).or_default() += 1;
+            continue;
+        };
+        let materials: Vec<Option<String>> = placement
+            .materials
+            .iter()
+            .map(|slot| {
+                slot.as_deref().and_then(|p| {
+                    let found = material_ids.get(p).map(|id| (*id).to_string());
+                    if found.is_none() {
+                        placement_summary.override_unresolved += 1;
+                    }
+                    found
+                })
+            })
+            .collect();
+        let resolved_slots = materials.iter().flatten().count();
+        placement_summary.override_slots += resolved_slots;
+        let t = &placement.transform;
+        let position = t.position.map(r4);
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(position[axis]);
+            hi[axis] = hi[axis].max(position[axis]);
+        }
+        used_meshes.insert(mesh_id);
+        *placement_summary
+            .by_kind
+            .entry(placement.kind.key())
+            .or_default() += 1;
+        *placement_summary
+            .by_level
+            .entry(level_ids[placement.level].clone())
+            .or_default() += 1;
+        placement_out.push(PlacementOut {
+            mesh: (*mesh_id).to_string(),
+            level: level_ids[placement.level].clone(),
+            kind: placement.kind.key(),
+            position,
+            rotation: t.rotation.map(r6),
+            scale: t.scale.map(r6),
+            materials: (resolved_slots > 0).then_some(materials),
+        });
+    }
+    placement_summary.placements = placement_out.len();
+    placement_summary.meshes_used = used_meshes.len();
+    placement_summary.bbox = (!placement_out.is_empty()).then_some((lo, hi));
+    let placements_json = serde_json::to_vec(&PlacementsFile {
+        schema_version: SCHEMA_VERSION,
+        frame: PLACEMENT_FRAME,
+        levels: level_ids
+            .iter()
+            .map(|id| PlacementLevelOut {
+                id: id.clone(),
+                placements: placement_summary.by_level.get(id).copied().unwrap_or(0),
+            })
+            .collect(),
+        placements: placement_out,
+    })?;
+    placement_summary.bytes = placements_json.len() as u64;
     let meshes_json = serde_json::to_vec_pretty(&MeshesFile {
         schema_version: SCHEMA_VERSION,
         meshes: mesh_out,
@@ -578,6 +772,7 @@ pub fn write_package(
     for (name, bytes) in [
         ("materials.json", materials_json.as_slice()),
         ("meshes.json", meshes_json.as_slice()),
+        ("placements.json", placements_json.as_slice()),
         ("LICENSES", licences.as_bytes()),
     ] {
         entries.push(FileEntry {
@@ -591,7 +786,7 @@ pub fn write_package(
     let manifest = ManifestOut {
         schema_version: SCHEMA_VERSION,
         format: "carsymart",
-        stage: "textures_materials_meshes",
+        stage: "textures_materials_meshes_placements",
         map,
         source: SourceOut {
             description: "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz",
@@ -609,6 +804,7 @@ pub fn write_package(
             vertices,
             triangles,
             mesh_bytes,
+            placements: placement_summary.placements,
         },
         files: entries,
     };
@@ -628,6 +824,10 @@ pub fn write_package(
     check_text(
         "meshes.json",
         std::str::from_utf8(&meshes_json).unwrap_or(""),
+    )?;
+    check_text(
+        "placements.json",
+        std::str::from_utf8(&placements_json).unwrap_or(""),
     )?;
     check_text("LICENSES", &licences)?;
 
@@ -650,6 +850,17 @@ pub fn write_package(
             .collect(),
         materials: mapping_materials,
         meshes: mapping_meshes,
+        levels: selection
+            .placements
+            .levels
+            .iter()
+            .zip(&level_ids)
+            .map(|(package, id)| MappingLevel {
+                id: id.clone(),
+                package,
+            })
+            .collect(),
+        missing_blueprints: &selection.placements.missing_blueprints,
         skipped_meshes: data
             .mesh_skipped
             .iter()
@@ -679,5 +890,6 @@ pub fn write_package(
         meshes_rejected,
         slots: slots_total,
         slots_unresolved,
+        placements: placement_summary,
     })
 }

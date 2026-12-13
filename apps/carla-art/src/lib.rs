@@ -13,18 +13,22 @@
 //! Own readers are used for the zlib stream, PNG structure and the package
 //! tables because the dependency allowlist has no compression or image crate.
 
+pub mod blueprint;
 pub mod build;
 pub mod container;
 pub mod deny;
 pub mod inflate;
+pub mod level;
 pub mod material;
 pub mod mesh;
 pub mod meshpack;
 pub mod pass;
+pub mod placement;
 pub mod png;
 pub mod texture;
 pub mod uasset;
 pub mod verify;
+pub mod xform;
 
 use std::fs::File;
 use std::io::BufReader;

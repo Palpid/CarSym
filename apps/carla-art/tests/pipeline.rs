@@ -148,6 +148,7 @@ fn run_pass(files: &[(String, Vec<u8>)], cache: &Path) -> carla_art::PassData {
         cache_dir: cache.to_path_buf(),
         limits: carla_art::Limits::default(),
         all_meshes: false,
+        level_set: Default::default(),
     };
     let mut data = pass::run(&mut TarReader::new(&tar[..]), &options).unwrap();
     data.tarball_sha256 = "ab".repeat(32);
@@ -345,6 +346,7 @@ fn a_corrupt_tar_is_an_error_not_a_panic() {
         cache_dir: dir.join("cache"),
         limits: carla_art::Limits::default(),
         all_meshes: false,
+        level_set: Default::default(),
     };
     let tar = tar(&[("Static/a.uasset", vec![1; 1000])]);
     for cut in [10usize, 300, 600, 1300] {
@@ -391,6 +393,7 @@ fn extract_streams_a_gzipped_tarball_twice_to_the_same_bytes() {
                 cache_dir: dir.join("cache"),
                 limits: carla_art::Limits::default(),
                 all_meshes: false,
+                level_set: Default::default(),
             },
             max_texture_bytes: 1 << 30,
         };
@@ -421,6 +424,7 @@ fn extract_streams_a_gzipped_tarball_twice_to_the_same_bytes() {
             cache_dir: dir.join("cache"),
             limits: carla_art::Limits::default(),
             all_meshes: false,
+            level_set: Default::default(),
         },
         max_texture_bytes: 1 << 30,
     };
@@ -620,6 +624,7 @@ fn a_level_after_its_meshes_is_a_typed_error_unless_every_mesh_is_read() {
         cache_dir: dir.join("cache"),
         limits: carla_art::Limits::default(),
         all_meshes: false,
+        level_set: Default::default(),
     };
     let error = pass::run(&mut TarReader::new(&tar[..]), &options).unwrap_err();
     assert!(

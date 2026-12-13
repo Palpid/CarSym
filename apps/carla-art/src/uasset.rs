@@ -65,6 +65,11 @@ pub struct Import {
 pub struct Export {
     /// Package index of the class (negative: an import).
     pub class_index: i32,
+    /// Package index of the super class or struct (0 for an ordinary object).
+    pub super_index: i32,
+    /// Package index of the archetype (the template object this export copies
+    /// its defaults from; negative: an import, positive: an export, 0: none).
+    pub template: i32,
     pub outer: i32,
     pub name: String,
     pub serial_size: usize,
@@ -263,10 +268,12 @@ impl Package {
         let mut exports = Vec::with_capacity(summary.export_count.min(1 << 16));
         for _ in 0..summary.export_count {
             let class_index = r.i32()?;
-            r.i32()?; // super
-            if summary.file_version >= 508 {
-                r.i32()?; // template
-            }
+            let super_index = r.i32()?;
+            let template = if summary.file_version >= 508 {
+                r.i32()?
+            } else {
+                0
+            };
             let outer = r.i32()?;
             let name = fname(&mut r)?;
             r.u32()?; // object flags
@@ -278,6 +285,8 @@ impl Package {
             r.take(12 + 16 + 4 + 4 + 4 + 20)?;
             exports.push(Export {
                 class_index,
+                super_index,
+                template,
                 outer,
                 name,
                 serial_size,
@@ -344,6 +353,12 @@ pub enum Value {
     /// A package index (negative: import, positive: export, 0: null).
     Object(i32),
     Color([f32; 4]),
+    /// An `FVector` (centimetres in the editor frame).
+    Vector([f64; 3]),
+    /// An `FRotator`: pitch, yaw, roll in degrees.
+    Rotator([f64; 3]),
+    /// An `FQuat`: x, y, z, w.
+    Quat([f64; 4]),
     Struct(Properties),
     Array(Vec<Value>),
     /// Present but not read.
@@ -387,6 +402,27 @@ impl Properties {
         }
     }
 
+    pub fn vector(&self, name: &str) -> Option<[f64; 3]> {
+        match self.get(name)? {
+            Value::Vector(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn rotator(&self, name: &str) -> Option<[f64; 3]> {
+        match self.get(name)? {
+            Value::Rotator(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn quat(&self, name: &str) -> Option<[f64; 4]> {
+        match self.get(name)? {
+            Value::Quat(v) => Some(*v),
+            _ => None,
+        }
+    }
+
     pub fn name(&self, name: &str) -> Option<&str> {
         match self.get(name)? {
             Value::Name(s) | Value::Text(s) => Some(s),
@@ -419,6 +455,24 @@ fn native_size(struct_name: &str) -> Option<usize> {
         "IntPoint" => Some(8),
         _ => None,
     }
+}
+
+/// `N` floats stored as 32-bit (`4 * N` bytes) or 64-bit (`8 * N` bytes) values;
+/// any other size is not read.
+fn floats<const N: usize>(r: &mut Reader, size: usize) -> Result<Option<[f64; N]>, PackageError> {
+    let mut out = [0f64; N];
+    if size == 4 * N {
+        for v in &mut out {
+            *v = f64::from(r.f32()?);
+        }
+    } else if size == 8 * N {
+        for v in &mut out {
+            *v = f64::from_bits(r.i64()? as u64);
+        }
+    } else {
+        return Ok(None);
+    }
+    Ok(Some(out))
 }
 
 pub struct PropertyReader<'a> {
@@ -544,6 +598,12 @@ impl<'a> PropertyReader<'a> {
                 Some("LinearColor") if size >= 16 => {
                     Value::Color([r.f32()?, r.f32()?, r.f32()?, r.f32()?])
                 }
+                Some(kind @ ("Vector" | "Rotator")) => match floats::<3>(&mut r, size)? {
+                    Some(v) if kind == "Vector" => Value::Vector(v),
+                    Some(v) => Value::Rotator(v),
+                    None => Value::Other,
+                },
+                Some("Quat") => floats::<4>(&mut r, size)?.map_or(Value::Other, Value::Quat),
                 Some(native) if native_size(native).is_some() => Value::Other,
                 _ => match self.read_at(start, end, depth + 1) {
                     Ok((props, _)) => Value::Struct(props),
