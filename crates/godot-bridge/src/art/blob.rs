@@ -36,6 +36,9 @@ pub struct Surface {
     pub positions: Vec<[f32; 3]>,
     pub normals: Option<Vec<[f32; 3]>>,
     pub uvs: Option<Vec<[f32; 2]>>,
+    /// Tangent and sign of the binormal (Godot's `ARRAY_TANGENT`), when the
+    /// mesh has normals and UVs. See [`MeshBlob::surfaces`].
+    pub tangents: Option<Vec<[f32; 4]>>,
     pub indices: Vec<i32>,
 }
 
@@ -222,6 +225,7 @@ impl MeshBlob {
                 positions: Vec::new(),
                 normals: self.normals.as_ref().map(|_| Vec::new()),
                 uvs: self.uvs.as_ref().map(|_| Vec::new()),
+                tangents: None,
                 indices: Vec::with_capacity(triangles.len()),
             };
             let mut used = Vec::new();
@@ -242,6 +246,7 @@ impl MeshBlob {
                 }
                 surface.indices.push(*slot as i32);
             }
+            surface.tangents = tangents(&surface, mirrored);
             if !mirrored {
                 for triangle in surface.indices.as_chunks_mut::<3>().0 {
                     triangle.swap(1, 2);
@@ -254,4 +259,87 @@ impl MeshBlob {
         }
         surfaces
     }
+}
+
+fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Per-vertex tangents for normal mapping, so that Unreal's normal maps (green
+/// points toward increasing V, which is down in the image) read correctly in
+/// Godot without touching a pixel. The tangent follows increasing U; Godot's
+/// binormal is `cross(normal, tangent) * w`, and `w` is chosen so that it points
+/// along increasing V. An instance that mirrors turns `cross` around, so `w`
+/// is turned around once more for it.
+fn tangents(surface: &Surface, mirrored: bool) -> Option<Vec<[f32; 4]>> {
+    let (normals, uvs) = (surface.normals.as_ref()?, surface.uvs.as_ref()?);
+    let n = surface.positions.len();
+    let mut tangent = vec![[0.0f32; 3]; n];
+    let mut bitangent = vec![[0.0f32; 3]; n];
+    for t in surface.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+        let e1 = sub3(surface.positions[b], surface.positions[a]);
+        let e2 = sub3(surface.positions[c], surface.positions[a]);
+        let (du1, dv1) = (uvs[b][0] - uvs[a][0], uvs[b][1] - uvs[a][1]);
+        let (du2, dv2) = (uvs[c][0] - uvs[a][0], uvs[c][1] - uvs[a][1]);
+        let det = du1 * dv2 - du2 * dv1;
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let r = 1.0 / det;
+        for &v in &[a, b, c] {
+            for k in 0..3 {
+                tangent[v][k] += (e1[k] * dv2 - e2[k] * dv1) * r;
+                bitangent[v][k] += (e2[k] * du1 - e1[k] * du2) * r;
+            }
+        }
+    }
+    Some(
+        (0..n)
+            .map(|v| {
+                let normal = normals[v];
+                let along = dot3(normal, tangent[v]);
+                let mut t = [
+                    tangent[v][0] - normal[0] * along,
+                    tangent[v][1] - normal[1] * along,
+                    tangent[v][2] - normal[2] * along,
+                ];
+                let length = dot3(t, t).sqrt();
+                if length > 1e-9 {
+                    t = [t[0] / length, t[1] / length, t[2] / length];
+                } else {
+                    // No usable UVs: any tangent perpendicular to the normal.
+                    let axis = if normal[0].abs() < 0.9 {
+                        [1.0, 0.0, 0.0]
+                    } else {
+                        [0.0, 1.0, 0.0]
+                    };
+                    t = cross3(normal, axis);
+                    let l = dot3(t, t).sqrt().max(1e-9);
+                    t = [t[0] / l, t[1] / l, t[2] / l];
+                }
+                let mut w = if dot3(cross3(normal, t), bitangent[v]) >= 0.0 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                if mirrored {
+                    w = -w;
+                }
+                [t[0], t[1], t[2], w]
+            })
+            .collect(),
+    )
 }

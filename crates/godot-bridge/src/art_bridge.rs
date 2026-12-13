@@ -8,7 +8,7 @@ use godot::prelude::*;
 use crate::art::blob::to_godot;
 use crate::art::container::Limits;
 use crate::art::error::ArtError;
-use crate::art::package::{Package, Selection, flip_green};
+use crate::art::package::{Package, Selection};
 
 /// One open art package. Every method returns a Dictionary with `ok`, and
 /// `error` when it is false, except the plain getters.
@@ -141,7 +141,7 @@ impl ArtPackage {
     }
 
     /// The surfaces of one mesh, in Godot's frame: { slots, surfaces: [{ slot,
-    /// vertices, normals, uvs, indices }] }. `mirrored` keeps the stored winding
+    /// vertices, normals, uvs, tangents, indices }] }. `mirrored` keeps the stored winding
     /// for instances whose transform mirrors.
     #[func]
     fn mesh_surfaces(&mut self, id: GString, mirrored: bool) -> VarDictionary {
@@ -170,12 +170,15 @@ impl ArtPackage {
                     .flatten()
                     .map(|&[u, v]| Vector2::new(u, v))
                     .collect();
+                let tangents: PackedFloat32Array =
+                    s.tangents.iter().flatten().flatten().copied().collect();
                 let indices: PackedInt32Array = s.indices.iter().copied().collect();
                 vdict! {
                     "slot" => i64::from(s.slot),
                     "vertices" => &vertices,
                     "normals" => &normals,
                     "uvs" => &uvs,
+                    "tangents" => &tangents,
                     "indices" => &indices,
                 }
                 .to_variant()
@@ -215,13 +218,5 @@ impl ArtPackage {
                 .to_variant()
             })
             .collect()
-    }
-
-    /// Inverts the green channel of RGBA8 pixels (Unreal normal maps to Godot's).
-    #[func]
-    fn flip_green(data: PackedByteArray) -> PackedByteArray {
-        let mut bytes = data.to_vec();
-        flip_green(&mut bytes);
-        PackedByteArray::from(bytes.as_slice())
     }
 }

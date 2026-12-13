@@ -37,4 +37,18 @@ run --import
 run --script res://tests/smoke.gd
 rg -qx 'SMOKE OK' "$log" || { echo "the smoke test did not finish" >&2; exit 1; }
 
+# The optional art loader (docs/ART_PACKAGE.md, "Godot loader"): against a tiny
+# synthetic package built by the test itself, then against the real local
+# package of Town05, which prints SKIPPED when it is not there (it never is in a
+# clean checkout). No art package may be found by accident in either run.
+mkdir -p "$scratch/art"
+export SMOKE_ART_DIR=$scratch/art
+export CARSYM_ART_PACKAGE=$scratch/art/absent.carsymart
+run --script res://tests/art_smoke.gd
+rg -qx 'ART SMOKE OK' "$log" || { echo "the art smoke test did not finish" >&2; exit 1; }
+unset CARSYM_ART_PACKAGE
+export SMOKE_TOWN05=$PWD/assets/maps/town05/town05.carsymmap
+run --script res://tests/art_real.gd
+rg -q '^(ART REAL OK|SKIPPED art_real)' "$log" || { echo "the real art test did not finish" >&2; exit 1; }
+
 GODOT=$godot cargo test --locked -p integration-tests --test equivalence --test replay -- --ignored

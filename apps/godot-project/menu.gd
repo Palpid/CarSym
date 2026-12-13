@@ -5,16 +5,22 @@ signal drive_requested(map_id: String, vehicle_id: String, spawn_point: String)
 signal install_requested(path: String)
 signal replay_requested(recording: String)
 signal quit_requested
+## The selected map changed (or the list was filled): `art` may now be available.
+signal map_selected(map_id: String)
 
 ## Display names; an id without one is shown as it is.
 const MAP_NAMES := {"carsym-circuit": "Circuito CarSym"}
 const VEHICLE_NAMES := {"sedan": "Berlina", "compact": "Compacto", "van": "Furgoneta"}
 ## Header of the hand-picked vehicles; the catalogue rows follow, one header per class.
 const BASIC_GROUP := "Vehículos básicos"
+## What the optional art package can be shown as: the value and its label.
+const ART_QUALITIES := ["off", "low", "full"]
+const ART_LABELS := ["Desactivado", "Bajo", "Completo"]
 
 var map_option := OptionButton.new()
 var vehicle_option := OptionButton.new()
 var spawn_option := OptionButton.new()
+var art_option := OptionButton.new()
 var drive_button := Button.new()
 var recording_option := OptionButton.new()
 var replay_button := Button.new()
@@ -23,6 +29,10 @@ var quit_button := Button.new()
 var file_dialog := FileDialog.new()
 
 var _status := Label.new()
+## Only visible when an art package for the selected map exists.
+var _art_box := VBoxContainer.new()
+var _art_title := Label.new()
+var _art_note := Label.new()
 var _maps: Array = []
 
 
@@ -48,6 +58,8 @@ func _init() -> void:
 	column.add_child(vehicle_option)
 	column.add_child(_label("Punto de salida", 18))
 	column.add_child(spawn_option)
+	_build_art_row()
+	column.add_child(_art_box)
 	drive_button.text = "Conducir"
 	column.add_child(drive_button)
 	column.add_child(_label("Grabaciones", 18))
@@ -69,7 +81,11 @@ func _init() -> void:
 	file_dialog.size = Vector2i(900, 560)
 	add_child(file_dialog)
 
-	map_option.item_selected.connect(func(_index: int) -> void: _show_spawn_points())
+	map_option.item_selected.connect(
+		func(_index: int) -> void:
+			_show_spawn_points()
+			map_selected.emit(map_id())
+	)
 	drive_button.pressed.connect(_request_drive)
 	install_button.pressed.connect(func() -> void: file_dialog.popup_centered())
 	quit_button.pressed.connect(func() -> void: quit_requested.emit())
@@ -101,6 +117,7 @@ func show_catalog(catalog: Dictionary, select_map: String) -> void:
 	_show_vehicles(catalog.vehicles, vehicle)
 	_show_spawn_points()
 	show_status("", false)
+	map_selected.emit(map_id())
 
 
 ## The hand-picked vehicles first, then the catalogue rows under a header per
@@ -134,6 +151,29 @@ func _show_vehicles(vehicles: Array, selected_id: String) -> void:
 			if not vehicle_option.is_item_separator(index):
 				vehicle_option.select(index)
 				break
+
+
+## Shows (or hides, with an empty `path`) the art option of the selected map.
+## `credits` and `notice` are the texts the loader owns, shown as they are.
+func show_art(map_name: String, path: String, credits: String, notice: String) -> void:
+	_art_box.visible = not path.is_empty()
+	if path.is_empty():
+		art_option.select(0)
+		return
+	_art_title.text = "Arte de %s (experimental)" % map_name
+	_art_note.text = "%s\n%s" % [credits, notice]
+	art_option.tooltip_text = path
+
+
+## `off`, `low` or `full`; `off` whenever the option is hidden.
+func art_quality() -> String:
+	if not _art_box.visible:
+		return "off"
+	return ART_QUALITIES[art_option.selected]
+
+
+func art_visible() -> bool:
+	return _art_box.visible
 
 
 ## The ids of the vehicles that can be chosen, in the order shown.
@@ -197,6 +237,22 @@ func _show_spawn_points() -> void:
 
 func _request_drive() -> void:
 	drive_requested.emit(map_id(), vehicle_id(), spawn_point())
+
+
+func _build_art_row() -> void:
+	_art_box.visible = false
+	_art_box.add_theme_constant_override("separation", 4)
+	_art_title.add_theme_font_size_override("font_size", 18)
+	_art_box.add_child(_art_title)
+	for label: String in ART_LABELS:
+		art_option.add_item(label)
+	art_option.select(0)
+	_art_box.add_child(art_option)
+	_art_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_art_note.custom_minimum_size = Vector2(560.0, 0.0)
+	_art_note.add_theme_font_size_override("font_size", 13)
+	_art_note.modulate = Color(0.85, 0.85, 0.7)
+	_art_box.add_child(_art_note)
 
 
 func _label(text: String, size: int) -> Label:

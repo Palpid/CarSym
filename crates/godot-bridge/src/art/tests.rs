@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use super::blob::{self, to_godot};
 use super::container::{Container, Limits, valid_name};
 use super::error::ArtError;
-use super::package::{Package, Selection, flip_green};
+use super::package::{Package, Selection};
 use super::transform::{apply, godot_matrix, is_mirrored};
 use crate::frame::sim_to_godot;
 
@@ -542,14 +542,92 @@ fn surfaces_split_by_slot_and_only_keep_their_vertices() {
     assert_eq!(plain[0].indices[..3], [0, 2, 1]);
 }
 
+/// A quad in the XY plane facing +Z (project frame) with U along +X and V along -Y
+/// (the editor's image origin is at the top left), as a one-slot blob.
+fn quad() -> blob::MeshBlob {
+    blob::MeshBlob {
+        positions: vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+        uvs: Some(vec![[0., 1.], [1., 1.], [1., 0.], [0., 0.]]),
+        normals: Some(vec![[0., 0., 1.]; 4]),
+        indices: vec![0, 1, 2, 0, 2, 3],
+        ranges: vec![blob::Range {
+            slot: 0,
+            first: 0,
+            count: 6,
+        }],
+        bbox_min: [0.; 3],
+        bbox_max: [1., 1., 0.],
+    }
+}
+
+fn mul(matrix: &[f32; 12], v: [f32; 3]) -> [f32; 3] {
+    // Directions: the matrix without its translation.
+    let m = |r: usize| matrix[r * 4] * v[0] + matrix[r * 4 + 1] * v[1] + matrix[r * 4 + 2] * v[2];
+    [m(0), m(1), m(2)]
+}
+
 #[test]
-fn flipping_green_inverts_only_that_channel() {
-    let mut pixels = [10u8, 20, 30, 40, 255, 0, 128, 255];
-    flip_green(&mut pixels);
-    assert_eq!(pixels, [10, 235, 30, 40, 255, 255, 128, 255]);
-    let mut odd = [1u8, 2, 3];
-    flip_green(&mut odd);
-    assert_eq!(odd, [1, 2, 3], "a partial pixel is left alone");
+fn tangents_follow_u_and_the_binormal_follows_v_even_when_mirrored() {
+    let q = unit([0.3, -0.5, 0.2, 0.8]);
+    for scale in [
+        [1.0, 1.0, 1.0],
+        [1.5, 1.5, 1.5],
+        [-1.5, 1.5, 1.5],
+        [1.0, -1.0, 1.0],
+    ] {
+        let mirrored = is_mirrored(scale);
+        let matrix = godot_matrix([0.0, 0.0, 0.0], q, scale);
+        let surface = &quad().surfaces(mirrored)[0];
+        let tangents = surface
+            .tangents
+            .as_ref()
+            .expect("normals and UVs give tangents");
+        let (normal, tangent) = (
+            mul(&matrix, surface.normals.as_ref().unwrap()[0]),
+            mul(&matrix, [tangents[0][0], tangents[0][1], tangents[0][2]]),
+        );
+        // Where increasing V goes in the world: the quad's -Y axis (project frame), transformed.
+        let towards_v = mul(&matrix, to_godot([0.0, -1.0, 0.0]));
+        let towards_u = mul(&matrix, to_godot([1.0, 0.0, 0.0]));
+        let unit3 = |v: [f32; 3]| {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            [v[0] / l, v[1] / l, v[2] / l]
+        };
+        let d = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        assert!(
+            d(unit3(tangent), unit3(towards_u)) > 0.99,
+            "tangent along U, {scale:?}"
+        );
+        // What the shader does: binormal = cross(normal, tangent) * w, from transformed vectors.
+        let c = [
+            normal[1] * tangent[2] - normal[2] * tangent[1],
+            normal[2] * tangent[0] - normal[0] * tangent[2],
+            normal[0] * tangent[1] - normal[1] * tangent[0],
+        ];
+        let binormal = [
+            c[0] * tangents[0][3],
+            c[1] * tangents[0][3],
+            c[2] * tangents[0][3],
+        ];
+        assert!(
+            d(unit3(binormal), unit3(towards_v)) > 0.99,
+            "binormal along V, {scale:?}"
+        );
+    }
+}
+
+#[test]
+fn a_mesh_without_uvs_or_normals_has_no_tangents() {
+    let mut no_uvs = quad();
+    no_uvs.uvs = None;
+    assert!(no_uvs.surfaces(false)[0].tangents.is_none());
+    let mut flat = quad();
+    flat.uvs = Some(vec![[0.0, 0.0]; 4]);
+    let tangents = flat.surfaces(false)[0].tangents.clone().unwrap();
+    assert!(
+        tangents.iter().all(|t| t.iter().all(|c| c.is_finite())),
+        "degenerate UVs stay finite"
+    );
 }
 
 // ---- package ---------------------------------------------------------------

@@ -462,11 +462,3 @@ impl<R: Read + Seek> Package<R> {
         }))
     }
 }
-
-/// Inverts the green channel of RGBA8 pixels in place: Unreal normal maps point
-/// the green axis down, Godot's up.
-pub fn flip_green(rgba: &mut [u8]) {
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        pixel[1] = 255 - pixel[1];
-    }
-}

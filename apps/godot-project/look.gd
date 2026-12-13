@@ -73,6 +73,7 @@ static func ground(height: float) -> MeshInstance3D:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(4000.0, 4000.0)
 	var instance := MeshInstance3D.new()
+	instance.name = "Ground"
 	instance.mesh = plane
 	instance.material_override = _grainy(GRASS, 24.0)
 	instance.position.y = height

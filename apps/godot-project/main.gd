@@ -36,6 +36,10 @@ const ACTIONS := {
 	"menu": [[KEY_ESCAPE], JOY_BUTTON_BACK, -1, 0.0],
 }
 
+## The optional art of the map (docs/ART_PACKAGE.md, "Godot loader"): the script
+## is loaded only when a package is found, so that without one nothing changes.
+const ART_LOADER := "res://art_loader.gd"
+
 var bridge := SimBridge.new()
 var gear := 1
 var menu: Menu
@@ -62,6 +66,13 @@ var _traffic_count := TRAFFIC_DEFAULT
 var _traffic_note := ""
 ## Set by a failure; only a reset clears it.
 var _failed := false
+## The art of the map: the package found for the selected map, what the player
+## chose, the node that draws it and why it could not be drawn.
+var _art_path := ""
+var _art_quality := "off"
+var _art: Node3D
+var _art_note := ""
+var _ground_height := 0.0
 
 
 func _ready() -> void:
@@ -81,6 +92,7 @@ func _ready() -> void:
 	layer.add_child(menu)
 	menu.drive_requested.connect(start_drive)
 	menu.install_requested.connect(install_map)
+	menu.map_selected.connect(_refresh_art)
 	menu.replay_requested.connect(start_replay)
 	menu.quit_requested.connect(func() -> void: get_tree().quit())
 	open_menu()
@@ -123,6 +135,7 @@ func _process(delta: float) -> void:
 func open_menu() -> void:
 	bridge.stop()
 	_clear_stage()
+	_clear_art()
 	_traffic_on = false
 	_traffic_note = ""
 	_hud.visible = false
@@ -144,6 +157,7 @@ func install_map(path: String) -> bool:
 
 func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> bool:
 	_replay = ""
+	_art_quality = menu.art_quality()
 	_traffic_on = false
 	_traffic_note = ""
 	_world = {
@@ -162,6 +176,7 @@ func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> boo
 
 func start_replay(recording: String) -> bool:
 	_replay = recording
+	_art_quality = "off"
 	_traffic_on = false
 	_traffic_note = ""
 	if not reset():
@@ -201,6 +216,7 @@ func reset() -> bool:
 		_traffic_on = false
 		_world.erase("recording")
 	drive(0.0, 0.0, 0.0, 0.0)
+	_update_art()
 	return true
 
 
@@ -225,6 +241,10 @@ func drive(delta: float, throttle: float, brake: float, steer: float) -> Diction
 		if _note:
 			_hud.text += "\n" + _note
 		_hud.text += "\n" + traffic_text()
+		if _art != null:
+			_hud.text += "\n" + _art.hud_text()
+		elif _art_note:
+			_hud.text += "\n" + _art_note
 	# A frame that takes no time, as after a reset, snaps the camera into place.
 	_place_camera(1.0 - exp(-6.0 * delta) if delta > 0.0 else 1.0)
 	return frame
@@ -374,6 +394,65 @@ func hud_text() -> String:
 	return _hud.text
 
 
+func art() -> Node3D:
+	return _art
+
+
+## Offers the art of the selected map when this machine has its package.
+func _refresh_art(map_id: String) -> void:
+	_art_path = ""
+	var script := _art_script()
+	if script != null and not map_id.is_empty():
+		_art_path = script.find_package(map_id)
+	var credits := ""
+	var notice := ""
+	if script != null:
+		credits = script.CREDITS
+		notice = script.NOTICE
+	menu.show_art(map_id.capitalize().replace(" ", ""), _art_path, credits, notice)
+
+
+## The loader script, or null when the extension has no art support.
+func _art_script() -> Script:
+	if not ClassDB.class_exists("ArtPackage"):
+		return null
+	return load(ART_LOADER)
+
+
+func _clear_art() -> void:
+	if _art != null:
+		_art.free()
+	_art = null
+	_art_note = ""
+
+
+## Draws the art around the car when the player chose it. The loader keeps
+## working over the next frames, so this never waits for it. A reset keeps what
+## was built; a different choice starts again.
+func _update_art() -> void:
+	if _replay or _art_quality == "off" or _art_path.is_empty() or _failed:
+		_clear_art()
+		return
+	if _art != null and _art.quality == _art_quality:
+		_art.cover_ground(_stage_root)
+		return
+	_clear_art()
+	var loader := _art_script().new() as Node3D
+	var opened: Dictionary = loader.open(_art_path)
+	var wanted: String = _world.map.package
+	if not opened.ok:
+		_art_note = "Arte no disponible: " + opened.error
+	elif opened.map != wanted:
+		_art_note = "Arte no disponible: el paquete es de otro mapa"
+	if _art_note:
+		loader.free()
+		return
+	_art = loader
+	add_child(_art)
+	_art.start(_art_quality, Vector2(_car.position.x, -_car.position.z), _ground_height)
+	_art.cover_ground(_stage_root)
+
+
 func _refresh_catalog(select: String) -> void:
 	var catalog := bridge.catalog()
 	if not catalog.ok:
@@ -447,6 +526,7 @@ func _build_stage(stage: Dictionary) -> void:
 	_clear_stage()
 	_stage_root = Node3D.new()
 	add_child(_stage_root)
+	_ground_height = stage.ground_height
 
 	_road = Look.road_mesh(stage.road)
 	_stage_root.add_child(_road)
