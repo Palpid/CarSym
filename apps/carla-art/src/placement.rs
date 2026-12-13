@@ -35,6 +35,10 @@ impl Kind {
     }
 }
 
+/// Largest absolute scale component (and the inverse of the smallest) of a
+/// placement; `verify` applies the same limit.
+pub const MAX_SCALE: f64 = 1000.0;
+
 /// A placed instance of a mesh, before the mesh has an id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placement {
@@ -60,6 +64,9 @@ pub struct Resolved {
     pub skips: BTreeMap<&'static str, u64>,
     /// Blueprint actors whose class package was not found, by package.
     pub missing_blueprints: BTreeMap<String, u64>,
+    /// Mesh components that name no mesh, by the class of their actor
+    /// (original names: local diagnostics only).
+    pub no_mesh_actors: BTreeMap<String, u64>,
     /// Parent classes of placed Blueprints whose package was not found.
     pub missing_parents: BTreeSet<String>,
     /// Mesh components seen, by kind (before any drop).
@@ -326,6 +333,7 @@ fn place_component(scope: &mut Scope<'_>, comp: &Component, li: usize, out: &mut
         }
         MeshRef::Absent | MeshRef::Null => {
             bump(&mut out.skips, "no_mesh");
+            *out.no_mesh_actors.entry(actor.class.clone()).or_default() += 1;
             return;
         }
     };
@@ -338,6 +346,15 @@ fn place_component(scope: &mut Scope<'_>, comp: &Component, li: usize, out: &mut
     };
     let materials = merged.props.override_materials.clone().unwrap_or_default();
     let emit = |xf: Xf, out: &mut Resolved| match xf.project() {
+        Ok(projected)
+            if projected
+                .scale
+                .iter()
+                .any(|v| v.abs() > MAX_SCALE || v.abs() < 1.0 / MAX_SCALE) =>
+        {
+            // A sky dome or a placeholder, not something that stands in the map.
+            bump(&mut out.skips, "scale_out_of_range");
+        }
         Ok(projected) => {
             if projected.shear > SHEAR_TOLERANCE {
                 out.sheared += 1;

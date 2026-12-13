@@ -192,6 +192,8 @@ pub struct Counts {
     pub levels_unread: u64,
     /// Levels of the map left out of the placements by [`LevelSet`].
     pub levels_not_placed: u64,
+    /// Meshes read by the second stream (see [`PassData::late_meshes`]).
+    pub meshes_read_late: u64,
     pub blueprints_unread: u64,
 }
 
@@ -225,6 +227,10 @@ pub struct PassData {
     pub blueprints: BTreeMap<String, Blueprint>,
     /// Blueprint classes placed by a level (and their parents).
     pub wanted_blueprints: BTreeSet<String>,
+    /// Meshes a level or a Blueprint places that were seen before the level
+    /// or Blueprint that needs them, so their geometry was not read; [`read_late`]
+    /// reads them with a second stream of the tarball.
+    pub late_meshes: BTreeSet<String>,
 }
 
 /// `Static/Foo/Bar.uasset` is the package `/Game/Carla/Static/Foo/Bar`.
@@ -521,6 +527,36 @@ impl Pass<'_> {
         }
     }
 
+    /// Reads a mesh of [`PassData::late_meshes`] on the second stream.
+    fn late_mesh<R: Read>(
+        &mut self,
+        reader: &mut TarReader<R>,
+        entry: &TarEntry,
+        package_name: String,
+    ) -> Result<(), PassError> {
+        let size = usize::try_from(entry.size).unwrap_or(usize::MAX);
+        let mut bytes = read_exact_data(reader, size.min(1 << 16))?;
+        let header = Summary::parse(&bytes).ok().map(|s| s.total_header_size);
+        let parsed = match header {
+            Some(header) if header <= self.options.limits.max_header && header <= size => {
+                if header > bytes.len() {
+                    bytes.extend(read_exact_data(reader, header - bytes.len())?);
+                }
+                Package::parse(&bytes[..header.max(1).min(bytes.len())]).ok()
+            }
+            _ => None,
+        };
+        let Some(package) = parsed else {
+            self.data.counts.unparsed += 1;
+            return Ok(());
+        };
+        self.data.late_meshes.remove(&package_name);
+        self.data.mesh_deferred.remove(&package_name);
+        self.data.counts.meshes_deferred = self.data.counts.meshes_deferred.saturating_sub(1);
+        self.data.counts.meshes_read_late += 1;
+        self.mesh(reader, entry, &package, bytes, package_name, size)
+    }
+
     fn skip_mesh(&mut self, package_name: String, reason: &'static str, detail: String) {
         bump(&mut self.data.counts.mesh_skips, reason);
         self.data
@@ -655,8 +691,25 @@ impl Pass<'_> {
 }
 
 /// Runs the pass over a tar stream. The cache directory is created and any
-/// `*.png` files of an earlier run in it are removed first.
+/// `*.png` files of an earlier run in it are removed first. A mesh that a level
+/// or Blueprint places but that was seen before it is a typed error
+/// ([`PassError::LevelAfterMesh`]); [`run_lenient`] and [`read_late`] read such
+/// meshes with a second stream instead.
 pub fn run<R: Read>(reader: &mut TarReader<R>, options: &Options) -> Result<PassData, PassError> {
+    let data = run_lenient(reader, options)?;
+    if data.late_meshes.is_empty() {
+        Ok(data)
+    } else {
+        Err(PassError::LevelAfterMesh(data.late_meshes.len()))
+    }
+}
+
+/// Like [`run`], but the meshes that were needed too late are listed in
+/// [`PassData::late_meshes`] instead of being an error.
+pub fn run_lenient<R: Read>(
+    reader: &mut TarReader<R>,
+    options: &Options,
+) -> Result<PassData, PassError> {
     fs::create_dir_all(&options.cache_dir)?;
     clear_cache(&options.cache_dir)?;
     let mut pass = Pass {
@@ -667,16 +720,50 @@ pub fn run<R: Read>(reader: &mut TarReader<R>, options: &Options) -> Result<Pass
     while let Some(entry) = reader.next_entry()? {
         pass.entry(reader, &entry)?;
     }
-    // A level that came after the meshes it places: those meshes were not read.
-    let late = pass
+    // A level or Blueprint that came after the meshes it places: those meshes
+    // were not read.
+    pass.data.late_meshes = pass
         .data
         .mesh_deferred
         .intersection(&pass.data.level_meshes)
-        .count();
-    if late > 0 {
-        return Err(PassError::LevelAfterMesh(late));
-    }
+        .cloned()
+        .collect();
     Ok(pass.data)
+}
+
+/// Reads the geometry of the meshes in `data.late_meshes` from a second stream
+/// of the same tarball and adds it to `data`; everything else is skipped. Ends
+/// with [`PassError::LevelAfterMesh`] if some of them were not found.
+pub fn read_late<R: Read>(
+    reader: &mut TarReader<R>,
+    options: &Options,
+    data: &mut PassData,
+) -> Result<(), PassError> {
+    let mut pass = Pass {
+        options,
+        data: std::mem::take(data),
+        map_lower: options.map.to_ascii_lowercase(),
+    };
+    let result = (|| -> Result<(), PassError> {
+        while let Some(entry) = reader.next_entry()? {
+            if entry.kind != TarEntryKind::File || !entry.path.ends_with(".uasset") {
+                continue;
+            }
+            let package_name = package_path(&entry.path);
+            if !pass.data.late_meshes.contains(&package_name) {
+                continue;
+            }
+            pass.late_mesh(reader, &entry, package_name)?;
+        }
+        Ok(())
+    })();
+    *data = pass.data;
+    result?;
+    if data.late_meshes.is_empty() {
+        Ok(())
+    } else {
+        Err(PassError::LevelAfterMesh(data.late_meshes.len()))
+    }
 }
 
 /// Removes the spilled PNGs and mesh blobs (and nothing else) from `dir`.

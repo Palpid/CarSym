@@ -1,6 +1,6 @@
 # Art package (`.carsymart`)
 
-An optional package, separate from the map package (`.carsymmap`), that carries the art of one map: the **textures and materials** (stage 1) and the **static meshes** (stage 2, format version 2). Vehicles are not included (H3-10). The simulation, the server, the CLI and the MCP server never need it; only a presentation layer reads it, and a map works without it. It is made offline by `apps/carla-art` from the CARLA content tarball and is never committed: every package is `pending_verification` and `ships_in_distribution: false` until a person has reviewed it (`assets/assets-manifest.json`, record `carla-art-package-format`).
+An optional package, separate from the map package (`.carsymmap`), that carries the art of one map: the **textures and materials** (stage 1), the **static meshes** (stage 2) and **where each mesh stands in the map** (the placements, stage 3, format version 3). Vehicles are not included (H3-10). The simulation, the server, the CLI and the MCP server never need it; only a presentation layer reads it, and a map works without it. It is made offline by `apps/carla-art` from the CARLA content tarball and is never committed: every package is `pending_verification` and `ships_in_distribution: false` until a person has reviewed it (`assets/assets-manifest.json`, record `carla-art-package-format`).
 
 ## Container
 
@@ -19,8 +19,9 @@ An uncompressed POSIX ustar archive, the same family as `.carsymmap` (`crates/si
 | `materials.json` | `schema_version`, `materials[]` and `textures[]` (below). |
 | `meshes.json` | `schema_version` and `meshes[]`: the slot table of every mesh (see "Meshes"). |
 | `meshes/gNNNN.msh` | One compact blob per mesh (see "Mesh blobs"). |
+| `placements.json` | `schema_version`, the frame convention, `levels[]` and `placements[]`: where each mesh instance stands (see "Placements"). |
 | `textures/tNNNN.png` | The source PNG of each texture, byte for byte as stored in the content package (not re-encoded, not resized). Identical images are stored once. |
-| `MANIFEST.json` | `schema_version` (2), `format: "carsymart"`, `stage` (`textures_materials_meshes`), `map`, `source` (tarball name, SHA-256 and size), `licence`, `redistribution: "pending_verification"`, `ships_in_distribution: false`, `counts` (materials, textures, texture bytes, meshes, vertices, triangles, mesh bytes), and `files[]` with `path`, `bytes` and `sha256` for every other entry. |
+| `MANIFEST.json` | `schema_version` (3), `format: "carsymart"`, `stage` (`textures_materials_meshes_placements`), `map`, `source` (tarball name, SHA-256 and size), `licence`, `redistribution: "pending_verification"`, `ships_in_distribution: false`, `counts` (materials, textures, texture bytes, meshes, vertices, triangles, mesh bytes, placements), and `files[]` with `path`, `bytes` and `sha256` for every other entry. |
 
 `materials.json`:
 
@@ -51,7 +52,7 @@ An uncompressed POSIX ustar archive, the same family as `.carsymmap` (`crates/si
 
 ## Meshes
 
-**Format version.** `schema_version` is 2 in `MANIFEST.json`, `materials.json` and `meshes.json`. Version 1 was the stage 1 package (textures and materials only). The format is unpublished, so `carla-art verify` does not read version 1: it stops with the typed error `package format version 1 is not supported (this tool reads version 2); extract the package again`.
+**Format version.** `schema_version` is 3 in `MANIFEST.json`, `materials.json`, `meshes.json` and `placements.json`. Version 1 was the stage 1 package (textures and materials only) and version 2 added the meshes without placements. The format is unpublished and no package of version 1 or 2 was ever distributed, so there is **no migration**: `carla-art verify` stops on either with the typed error `package format version 2 is not supported (this tool reads version 3); extract the package again`, and the package is rebuilt from the tarball (a version 3 package holds everything a version 2 package held (the same mesh blobs byte for byte, the same materials and slot tables apart from the version number) plus `placements.json`).
 
 `meshes.json`:
 
@@ -104,13 +105,45 @@ The blob ends exactly after the indices (no trailing data). The size is about 26
 
 **Typed skips.** A mesh is never lost silently. The extraction counts the meshes it could not read, by reason, and the local mapping lists each skipped mesh of the closure with its reason and the error text (`skipped_meshes`): `no_source` (a package with no source model, for example merged HLOD stubs or meshes that carry render data instead), `unsupported_layout` (an attribute type or layout the reader does not know, a polygon above 512 sides), `truncated_source`, `inconsistent_source` (an index or size that does not fit), `bad_bulk_data` (bad zlib or chunk container), `bad_package`, `bad_text`, `limit` (a count above the reader's limits), `too_large` (package above 256 MiB), `unencodable` (no triangles, a slot that does not exist, a non-finite UV or normal), `not_a_mesh`. Meshes the levels place that the deny-list excludes, or that are not in the tarball, are counted separately. Polygons with more than three sides are not an error: the editor either stores the triangulation or only the perimeter contour of each polygon, which is triangulated by ear clipping (winding kept; up to 512 sides); the number of meshes with such polygons is reported (`meshes_with_ngons`).
 
-**Placements are not stored.** The package holds each mesh once, at its own origin. The position of each instance in the map is not extracted yet; see "Placements (design note)".
+**Placements** are in their own entry, `placements.json` (next section): the package holds each mesh once, at its own origin, and a placement says where an instance of it stands in the map.
 
-## Placements (design note)
+## Placements
 
-Not built. Where the placements are, from `T05_Buildings.umap` and `T05_Props.umap` (the sublevels of Town05, probed with the existing reader, not stored): a sublevel lists its actors as exports. `StaticMeshActor` (194 in the buildings level, 372 in the props level) owns a `StaticMeshComponent` export whose tagged properties give the mesh (`StaticMesh`, an import of the mesh package, the one already used for the closure), `RelativeLocation`, `RelativeRotation` and `RelativeScale3D` (struct properties with a binary form that the property reader currently skips by size), and `AttachParent` (an export index) when it hangs from another component. Besides those: Blueprint actors (`BP_Block05_1_C`, `BP_TerracedHouse_1_C`, `BP_Lights_C`, ...; hundreds), whose meshes are components defined in the Blueprint class package (a different `.uasset` under `Blueprints/` or `Static/`) and only overridden in the level; `InstancedStaticMeshComponent` (48 and 23) with per-instance transforms in the export's bulk data; `FoliageInstancedStaticMeshComponent` (the foliage actor); and `SplineComponent`/`BP_RepSpline_C` actors that repeat a mesh along a spline. The big `Town05.umap` (43 MB) and `T05_Layout.umap` (35 MB) hold the road and terrain pieces.
+`placements.json`, written by the same extraction (format version 3):
 
-What it would take: (1) decode `FVector`, `FRotator` and `FQuat` structs in the property reader and compose the `AttachParent` chain into one world matrix per component (about a day, plain actors cover most of the buildings and props); (2) convert Unreal's cm/Z-up/left-handed transform to the project frame (rotation as pitch, yaw, roll about Y, Z, X; the same Y negation as the geometry; the mirrored scale needs a determinant check); (3) read Blueprint class templates for the `_C` actors and merge the instance overrides (2-3 days, the largest part); (4) read the per-instance arrays of the instanced and foliage components (1-2 days); (5) write `placements.json` (mesh id, translation, rotation quaternion, scale) as a new entry, and cross-check against the OpenDRIVE objects and the road geometry (a building must not sit on a lane). Estimated 4-7 days, with the Blueprint templates the main risk. The alternative that costs nothing is to place props from the `.xodr` objects, which only covers road furniture.
+```json
+{
+  "schema_version": 3,
+  "frame": "project frame: metres, Z up, right-handed. A placement maps a point p of the mesh blob to position + R(rotation) * (scale * p) ...",
+  "levels": [ { "id": "l01", "placements": 766 } ],
+  "placements": [
+    {
+      "mesh": "g0001", "level": "l01", "kind": "static_actor",
+      "position": [10.0, -4.0, 0.5], "rotation": [0.0, 0.0, -0.707107, 0.707107], "scale": [2.0, 2.0, 2.0],
+      "materials": ["m0003", null]
+    }
+  ]
+}
+```
+
+- **Frame.** The project frame of the mesh blobs (metres, Z up, right-handed), which is also the frame of the OpenDRIVE road network (CARLA's conversion negates the editor's Y to get the `.xodr` Y, as the mesh frame does): a placement's `(x, y)` is directly comparable with the roads of the map package. A mesh point `p` goes to `position + R(rotation) * (scale * p)`: scale per axis first, then the rotation, then the translation. `rotation` is a unit quaternion `[x, y, z, w]` with `w >= 0` (a rotation about Z of +90 degrees in the editor, which turns the editor's X toward its Y, is a rotation of -90 degrees about Z here, because the Y axis was mirrored). A **negative scale component is a mirror** (the editor has actors with `RelativeScale3D (-1, 1, 1)`): the consumer must turn the triangle winding around for such an instance (Godot does this itself for a negative determinant). The numbers are rounded to 0.1 mm (position) and 6 decimals (rotation, scale), so two runs give the same bytes.
+- `mesh` is an id of `meshes.json`; `level` an id of `levels[]` (generated, `l01`, `l02`, ...; the original level names are only in the local mapping); `kind` is `static_actor` (a mesh component of a static mesh actor), `instanced` (an instance of an instanced mesh component of an ordinary actor), `blueprint` (a mesh component, plain or instanced, of a Blueprint actor) or `foliage` (an instance of the foliage actor).
+- `materials`, only when present: the material id (`materials.json`) of each slot that the component overrides (`OverrideMaterials`), `null` where the slot keeps the mesh's own material or the override material was not extracted. The material closure of the package includes these overrides.
+- Placements are in a fixed order: levels by package name, components by export index, instances in stored order. A mesh that is not in the package (denied, not in the tarball, or unreadable) drops its placements, and they are counted.
+
+**How a placement is found** (`level.rs`, `blueprint.rs`, `placement.rs`, `xform.rs`; clean-room, from the bytes of the levels):
+
+1. A level is read whole: the actors (exports whose owner is the level) and their components (exports whose class ends in `Component`) with the tagged properties that place them: `StaticMesh`, `RelativeLocation`, `RelativeRotation` (a `FRotator`: pitch, yaw, roll in degrees), `RelativeScale3D`, `AttachParent` and `OverrideMaterials`. `Vector`, `Rotator` and `Quat` structs are decoded by the property reader (32-bit or 64-bit floats, by size).
+2. **World transform.** A component's transform is scale, then rotation, then translation, composed child first up its `AttachParent` chain to the root component of the actor (`world = relative * parent`, editor row-vector matrices, so a non-uniform scale under a rotation is exact, not approximated). Only after the whole chain is composed is the result converted once to the project frame, by conjugating the matrix with the Y mirror (and centimetres to metres). A matrix that shears is kept as the closest rotation and scale and counted (`sheared`).
+3. **Instanced components** (`InstancedStaticMeshComponent`, `HierarchicalInstancedStaticMeshComponent`, the foliage component): after the tagged properties, the export holds 12 bytes, the element size (64), the count and one `FMatrix` of 16 `f32` per instance (rows: the three scaled axes, then the translation). Each instance is `instance * component world`. Any other layout, a count above 1 048 576, a truncated bulk or a matrix that is not affine or not finite is a typed skip (`instance_layout`, `instance_limit`, `instance_truncated`, `instance_matrix`).
+4. **Blueprint actors.** The class of the actor is an import of a Blueprint package. The pass reads the component templates of every non-denied Blueprint package (`BlueprintGeneratedClass`; the components named `*_GEN_VARIABLE`, the simple construction script nodes and the parent class). A component that a level does not override takes the template's mesh, relative transform and material overrides, field by field, looking first in the actor's class and then in its parent classes (the inheritable component handler of a child class holds only the changed fields). The meshes of the templates of every class a level places join the closure of the map, so their geometry is read. The attachment is the level component's `AttachParent`; if the level does not say, the template's attachment, then the simple construction script's, then the root of the actor.
+5. **Levels.** CARLA ships Town05 twice: the streaming levels of `Town05_Opt` (buildings, props, walls, layout, foliage, ... in separate sublevels) and the unified `Town05` level, which holds nearly the same actors (about 10 600 of the roughly 12 000 placements of each coincide). Placing both would put every mesh there twice, so only one set is placed: `--levels streaming` (default, the `Town05_Opt` levels, which also keep the layers separate for a loader), `--levels full` (the unified level), or `--levels all` (both, duplicated). The meshes of every level stay in the package whichever set is placed. No streaming level of Town05 carries a transform (counted: `level_transforms`), so the sublevels share the world frame.
+
+**Typed skips** (all counted, none silent): `no_mesh` (the component names no mesh, even through its template: a pure scene component or a mesh set by a construction script), `engine_mesh` (a mesh from the engine's content, such as a cube), `blueprint_not_found` and `blueprint_denied` (the class package is not in the tarball or is excluded by the deny-list), `generated_by_construction_script` (an instanced component of a Blueprint with no stored instances: a spline or a row generated when the actor is spawned), `instanced_without_instances`, `attach_cycle`, `attach_outside_level`, `component_without_actor`, `hlod_proxy`, `bad_transform` (a non-finite or zero-length axis), `scale_out_of_range` (a scale above 1 000 or below 0.001 per axis: the sky dome, scaled a million times), `unreadable_export`, and the four instance layout reasons above. Landscape components are counted by class and not placed (terrain is not a static mesh). Placements whose mesh is not in the package are dropped with their own reasons: `mesh_denied`, `mesh_not_in_tarball`, `mesh_skipped_<reason>` (the mesh was read but could not be packed), `mesh_rejected` (the sanity gate).
+
+**Sanity gate** (`verify`): `placements.json` parses; every `mesh` is a mesh id and every `level` a level id; the `kind` is one of the four; every number is finite; each position coordinate is within 100 000 m; each scale component has an absolute value between 0.001 and 1 000; the rotation has unit length (1e-4); every material id exists; the count in `MANIFEST.json` and the count of each level agree. Failures are summarised by reason, as for the meshes.
+
+**Order of the stream.** The levels come before the meshes in the pinned tarball, and the Blueprint packages that the levels place come before some meshes and after others. A mesh that a level or Blueprint places but that was seen first was not read; `extract` then makes **one second stream** of the tarball (decompress and skip) that reads only those meshes, checks that the tarball hash is the same, and ends with the same package a single stream would give. The count is in the report (`meshes read by the second stream`). `--all-meshes` reads every mesh in the first stream instead.
 
 ## Names and provenance
 
@@ -174,6 +207,15 @@ CUE4Parse was not used: it cannot read uncooked textures (see `docs/CARLA_IMPORT
 - Whether a given texture was made by CARLA cannot be decided here: the packages carry no author. The deny-list is a heuristic on names, not a legal finding.
 - Meshes are level of detail 0 and UV0 only, the geometry of the editor source (no engine processing); skinned meshes, landscape, foliage instances, splines, HLOD and Blueprint-built actors are not meshes of this package, and no placement is stored (see "Placements (design note)").
 - A mesh whose shape is a logo under a harmless name is not detectable by the deny-list (names only).
+
+**Placements, what is not covered** (each is a counted skip, so a loader can see how much is missing):
+
+- Blueprint actors whose components are added by a construction script (`K2Node_AddComponent`, as in `MultipleFloorBuilding`) and spline-generated meshes without instance data are not placed (`no_mesh`, `generated_by_construction_script`): the script is not executed.
+- Landscape (terrain) components are counted and not placed; terrain is not a static mesh. The loader needs its own ground.
+- Foliage placements are in the package as the kind `foliage` (5 277 on the pinned tarball) with their own instances; the foliage type's own cull distances, wind and density settings are not read.
+- Mesh LOD 0 only, as before. The sublevel streaming transform is assumed identity (none of the ten levels has one; the count is reported and a non-identity transform would be a typed skip to add).
+- The unified `Town05` level is not placed by default (see "Levels"); `--levels all` duplicates every mesh.
+- Mesh instances that overlap each other were not removed: placements are what the editor holds. Two components of the same actor commonly share a position.
 
 ## Mesh source layout
 

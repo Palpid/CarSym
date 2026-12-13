@@ -279,6 +279,19 @@ fn run_pass(files: &[(String, Vec<u8>)], label: &str) -> carla_art::PassData {
     data
 }
 
+fn run_pass_lenient(files: &[(String, Vec<u8>)], label: &str) -> carla_art::PassData {
+    let borrowed: Vec<(&str, Vec<u8>)> =
+        files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+    let options = Options {
+        map: "Town05".into(),
+        cache_dir: temp_dir(label).join("cache"),
+        limits: carla_art::Limits::default(),
+        all_meshes: false,
+        level_set: Default::default(),
+    };
+    pass::run_lenient(&mut TarReader::new(&tar(&borrowed)[..]), &options).unwrap()
+}
+
 fn package(files: &[(String, Vec<u8>)], label: &str) -> (Vec<u8>, carla_art::Summary) {
     let data = run_pass(files, label);
     let selection = select(&data);
@@ -445,6 +458,102 @@ fn two_extractions_are_byte_identical() {
     let (a, _) = package(&content(level_default()), "det-a");
     let (b, _) = package(&content(level_default()), "det-b");
     assert_eq!(a, b);
+}
+
+fn gzip(bytes: &[u8], path: &Path) -> bool {
+    use std::io::Write;
+    let Ok(mut child) = std::process::Command::new("gzip")
+        .arg("-c")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::fs::File::create(path).unwrap())
+        .spawn()
+    else {
+        return false;
+    };
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    child.wait().unwrap().success()
+}
+
+fn extract_gz(files: &[(String, Vec<u8>)], label: &str) -> Option<(Vec<u8>, carla_art::Report)> {
+    let dir = temp_dir(label);
+    let borrowed: Vec<(&str, Vec<u8>)> =
+        files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+    let tarball = dir.join("content.tar.gz");
+    if !gzip(&tar(&borrowed), &tarball) {
+        eprintln!("SKIPPED: the system gzip is not available");
+        return None;
+    }
+    let job = carla_art::ExtractJob {
+        tarball,
+        out: dir.join("out.carsymart"),
+        mapping: dir.join("map.json"),
+        options: Options {
+            map: "Town05".into(),
+            cache_dir: dir.join("cache"),
+            limits: carla_art::Limits::default(),
+            all_meshes: false,
+            level_set: Default::default(),
+        },
+        max_texture_bytes: 1 << 30,
+    };
+    let report = carla_art::extract(&job).unwrap();
+    Some((std::fs::read(&job.out).unwrap(), report))
+}
+
+#[test]
+fn a_mesh_needed_by_a_blueprint_that_comes_later_is_read_by_a_second_stream() {
+    // The Blueprint package, which is the only one that names the lamp mesh,
+    // comes after the mesh in the tarball: one stream cannot know it is needed.
+    let mut late = content(level_default());
+    let bp = late.remove(1);
+    late.push(bp);
+    let data = run_pass_lenient(&late, "late-one-stream");
+    assert_eq!(
+        data.late_meshes.len(),
+        1,
+        "the lamp mesh was seen too early"
+    );
+    let error = pass::run(
+        &mut TarReader::new(
+            &tar(&late
+                .iter()
+                .map(|(n, d)| (n.as_str(), d.clone()))
+                .collect::<Vec<_>>())[..],
+        ),
+        &Options {
+            map: "Town05".into(),
+            cache_dir: temp_dir("late-strict").join("cache"),
+            limits: carla_art::Limits::default(),
+            all_meshes: false,
+            level_set: Default::default(),
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, pass::PassError::LevelAfterMesh(1)),
+        "{error}"
+    );
+    let (early_bytes, _) = package(&content(level_default()), "late-reference");
+    let Some((late_bytes, report)) = extract_gz(&late, "late-two-streams") else {
+        return;
+    };
+    assert_eq!(report.data.counts.meshes_read_late, 1);
+    assert!(report.data.late_meshes.is_empty());
+    assert_eq!(report.summary.placements.placements, 6);
+    // The order of the tarball does not change the package (the tarball hash
+    // and size differ, so compare the placements and the meshes).
+    for name in [
+        "placements.json",
+        "meshes.json",
+        "meshes/g0001.msh",
+        "meshes/g0002.msh",
+    ] {
+        assert_eq!(
+            entry(&late_bytes, name),
+            entry(&early_bytes, name),
+            "{name}"
+        );
+    }
 }
 
 #[test]

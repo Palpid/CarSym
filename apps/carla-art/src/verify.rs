@@ -323,8 +323,7 @@ fn check_meshes(
 
 /// Position limit of a placement, in metres.
 const MAX_POSITION: f64 = 100_000.0;
-/// Per-axis scale of a placement must lie in `[1 / MAX_SCALE, MAX_SCALE]`.
-const MAX_SCALE: f64 = 1_000.0;
+use crate::placement::MAX_SCALE;
 
 #[derive(Debug, Deserialize)]
 struct PlacementLevel {

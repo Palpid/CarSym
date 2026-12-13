@@ -24,6 +24,17 @@ Convert a complete, authorised CARLA map (first target: Town05) into an installa
 
 - [ ] H3-10 Vehicle art (meshes, textures, materials of vehicles): excluded from H3-9 on purpose (the deny-list drops every vehicle folder, 2 545 packages, and every maker or model word). Vehicle brand names, logos, plates and liveries are third-party trademarks (the catalogue keeps only generic names, blueprint ids as provenance); vehicle meshes need a separate owner decision on trademark exposure, a generic-livery policy and a review of the CARLA reply before any extraction. Placements of the map meshes (design note in docs/ART_PACKAGE.md) are a separate follow-up too.
 
+- [x] H3-11 Placements of the Town05 meshes (format version 3 of the art package): `placements.json` with the generated mesh id, position (m), rotation (quaternion), scale and override material ids in the project frame. Evidence: two full real extractions byte-identical (SHA-256 `bb264e5d0f5bd5c83519c8e9c341c5b2a4951a0e74ad9048b59e14971314de49`, 694 613 504 bytes), 12 380 placements (5 002 Blueprint, 2 101 static actor, 5 277 foliage, 0 instanced), `carla-art verify` ok, median 14.1 m to the nearest OpenDRIVE road centreline, assembled render in `target/tmp/an/`; commits `feat(carla-art): read where Town05 places its meshes...` and the follow-ups of this task; details in `docs/CARLA_IMPORT.md` (stage 3) and `docs/TEST_REPORT.md`.
+  - [x] static mesh actors with the attachment chain composed
+  - [x] instanced components (per-instance matrices) and foliage
+  - [x] Blueprint actors through class templates and parent classes
+  - [x] typed counted skips; `verify` placements gate; fixtures, corrupt-input, determinism tests; docs and manifest hash
+  - [ ] Blueprint components added by construction scripts (`MultipleFloorBuilding`, street lights with `no_mesh`: 64 components) are not placed
+  - [ ] spline-generated meshes without stored instances (24 `instanced_without_instances`) are not placed
+  - [ ] terrain (Landscape: 42 components) is not placed; a loader needs its own ground
+  - [ ] sublevel streaming transforms are assumed identity (none present in Town05)
+  - [ ] foliage type settings (cull distance, density) and a Godot-side loader are not done
+
 ## Known risks
 Large Maps exceed the 4 MiB limit; signals/objects are ignored by the importer (synthetic signals remain); highways with banking are rejected.
 

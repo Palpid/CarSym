@@ -50,6 +50,8 @@ pub enum ArtError {
     Build(#[from] BuildError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("the tarball changed between the two streams (SHA-256 differs)")]
+    TarballChanged,
 }
 
 /// Everything `extract` needs.
@@ -76,9 +78,24 @@ pub fn extract(job: &ExtractJob) -> Result<Report, ArtError> {
     let options = job.options.clone();
     let (data, tarball_sha256, tarball_size) =
         with_tar_gz(BufReader::with_capacity(1 << 20, file), |reader| {
-            pass::run(reader, &options)
+            pass::run_lenient(reader, &options)
         })?;
     let mut data = data?;
+    if !data.late_meshes.is_empty() && !options.all_meshes {
+        // Meshes needed by a level or Blueprint that the stream had passed
+        // already: read them with a second stream (decompress and skip).
+        let file = File::open(&job.tarball)?;
+        let (late, second_sha256, _) =
+            with_tar_gz(BufReader::with_capacity(1 << 20, file), |reader| {
+                pass::read_late(reader, &options, &mut data)
+            })?;
+        if second_sha256 != tarball_sha256 {
+            return Err(ArtError::TarballChanged);
+        }
+        late?;
+    } else if !data.late_meshes.is_empty() {
+        return Err(PassError::LevelAfterMesh(data.late_meshes.len()).into());
+    }
     data.tarball_sha256 = tarball_sha256;
     data.tarball_size = tarball_size;
     let selection = select(&data);

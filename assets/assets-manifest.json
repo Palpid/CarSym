@@ -4,10 +4,10 @@
     {
       "asset_id": "carla-art-package-format",
       "kind": "art_extract",
-      "source": "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz (21562285126 bytes), streamed by carla-art; the tarball, the extracted textures, materials and meshes and the id mapping stay in data/raw/ and are not versioned; this record covers only the specification of the art package format (version 2), not any texture, material or mesh",
+      "source": "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz (21562285126 bytes), streamed by carla-art; the tarball, the extracted textures, materials, meshes and placements and the id mapping stay in data/raw/ and are not versioned; this record covers only the specification of the art package format (version 3), not any texture, material or mesh",
       "source_sha256": "9287d628547d4e925d25de72b97b61dc0f9173725286bf018449edb3eeecba8b",
       "derived_file": "docs/ART_PACKAGE.md",
-      "derived_sha256": "e073c0d70930da224c45cf243409b1be0b9c46177c7deb068dd54550a10bc73b",
+      "derived_sha256": "4ff4887ffeeb331fa30bf7f116e0dab360dca992f0d4029dd2bc9348c9880ce0",
       "licence": "MIT AND CC-BY-4.0",
       "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
       "third_party_content": "unknown",

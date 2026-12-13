@@ -153,12 +153,13 @@ fn run_extract(args: Vec<String>) -> ExitCode {
             );
             let pl = &p.placements;
             println!(
-                "levels read {} (unread {}, left out by --levels {}), blueprints read {} (unread {}); streaming-level transforms ignored {}",
+                "levels read {} (unread {}, left out by --levels {}), blueprints read {} (unread {}); meshes read by the second stream {}; streaming-level transforms ignored {}",
                 c.levels_read,
                 c.levels_unread,
                 c.levels_not_placed,
                 c.blueprints,
                 c.blueprints_unread,
+                c.meshes_read_late,
                 pl.level_transforms
             );
             println!(
@@ -611,6 +612,7 @@ fn run_probe_placements(args: Vec<String>) -> ExitCode {
     println!("skips {:?}", resolved.skips);
     println!("missing blueprints {:#?}", resolved.missing_blueprints);
     println!("missing parents {:#?}", resolved.missing_parents);
+    println!("no mesh by actor class {:#?}", resolved.no_mesh_actors);
     println!("other components {:?}", resolved.other_components);
     println!(
         "defaulted to root {} sheared {} level transforms {}",

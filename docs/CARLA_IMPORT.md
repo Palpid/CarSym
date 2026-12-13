@@ -225,3 +225,26 @@ All 303 PNG files decode with Pillow, and their sizes equal the ones in `materia
 **Placements.** Not extracted (the package holds each mesh once). How they are stored and what it takes is in `docs/ART_PACKAGE.md`, "Placements (design note)": actors and components of the sublevels with `RelativeLocation/Rotation/Scale3D` structs, an `AttachParent` chain, Blueprint actors whose meshes live in the Blueprint class, and instanced and foliage components with per-instance arrays; about 4 to 7 days, Blueprint templates being the risk.
 
 **Open points.** The textures stay unresized (436 MB package). Only UV0 and level of detail 0 are carried. 221 slots have no material (they render with a default). The 23 level-placed meshes excluded by the deny-list leave holes in the map (not extracted, so a presentation layer must tolerate absent meshes). Whether a mesh is CARLA-made is not decidable here; the package stays `pending_verification`. Vehicles are a separate decision (H3-10).
+
+## Art extractor, stage 3: placements (H3-11, built)
+
+`carla-art extract` now also writes `placements.json` (format version 3): where every mesh of the package stands in Town05, in the project frame, with its override materials. Layout, conventions, the typed skips and the `verify` gate are in `docs/ART_PACKAGE.md` ("Placements"); this section is the result on the pinned tarball.
+
+**Approach.** The levels (`.umap`) and every Blueprint package placed by them are read whole (they are small: 557 Blueprints, ten levels, all under the 256 MiB and 64 MiB limits), decoded to actors, components, relative transforms, attachment and `OverrideMaterials`; the world transform is composed up the attachment chain in the editor frame and converted once to the project frame. Instanced components are read from their bulk `FMatrix` data. Blueprint components take their mesh and relative transform from the Blueprint's `_GEN_VARIABLE` templates, searching the class and then its parent classes. Everything is clean-room, from the bytes.
+
+**Result** (two full extractions at once on the same disk, 46.7 min wall each, identical SHA-256 `bb264e5d0f5bd5c83519c8e9c341c5b2a4951a0e74ad9048b59e14971314de49`, 694 613 504 bytes; `placements.json` is 1 917 663 bytes):
+
+| | |
+|---|---|
+| Placements written | **12 380**: 5 002 from Blueprint actors (street lights, props, the wall splines of `BP_RepSpline`), 2 101 static mesh actors, 5 277 foliage instances; 0 of the kind `instanced` (the level's own instanced meshes are all in Blueprint actors or foliage) |
+| By level | 766 buildings, 4 979 foliage, 643 ground, 2 335 layout, 593 props, 726 street lights, 2 338 walls, and 0 in the others |
+| Distinct meshes placed | 1 630 of the 1 676 in the package |
+| Dropped (mesh not in the package) | 44, all `mesh_denied` |
+| Components not placed, by reason | `engine_mesh` 66, `no_mesh` 64, `instanced_without_instances` 24, `blueprint_denied` 8, `scale_out_of_range` 1 (the sky dome) |
+| Not placed by class | 42 landscape components and 1 gizmo (terrain); 3 Blueprint classes not found in the tarball |
+| Transform checks | 0 sheared matrices, 0 components attached to the actor root by default, 0 level transforms |
+| Second stream | 21 meshes were needed by a Blueprint that comes after them in the tarball; a second decompression of the tarball read them |
+
+**Sanity against the OpenDRIVE roads** (`data/raw/carla/Town05.xodr`, centrelines sampled every 2 m, independent Python reader of the package): placements span x -516..546 m, y -407..574 m, z -67..79 m; the road network spans x -271..202 m, y -200..199 m, so 69.9 % of the placements are inside the road box (the rest is foliage and the outer wall ring). Distance to the nearest road centreline: 27.7 % within 5 m, 60.4 % within 20 m, 77.9 % within 50 m, 96.6 % within 200 m, median 14.1 m. The 872 meshes from the buildings folder: 87.8 % within 30 m and all within 60 m of a road, only 0.3 % on a road (under 4 m). The 4 166 meshes at least 5 m high and 6 m wide (buildings by size, mixing trunks of the wall ring and tall props): 25.9 % within 30 m, 64.6 % within 120 m, 1.6 % on a road. **The overlap with roads is a plausibility check, not proof**: foliage and the outer wall ring are far from roads by design. The top-down plot (`target/tmp/an/placements_over_roads.png`) shows the street lights and walls following the carriageways and the buildings in the blocks between them; an assembled render of a 330 m window (`target/tmp/an/assembled_scene.png`, 5 013 placements, 2.3 million triangles) shows a coherent town with the asymmetric buildings upright and in their blocks.
+
+**What the first runs found** (kept as the record): (1) the first full run stopped with `21 meshes placed by a level of the map were seen before that level and not read`, the ordering risk named at design time; it is now a second stream (`read_late`), with a fixture that puts the Blueprint last. (2) With both `Town05` and `Town05_Opt` the placements doubled (10 621 of about 12 000 coincide), hence `--levels`. (3) `verify` rejected 1 of 12 381 placements: the sky dome, at z -73 000 m with a scale of 10^6; it is now a typed skip. (4) 236 `no_mesh` skips on the samples turned out to be Blueprints whose parent class was missing from the sample; the full run has 64, the construction-script Blueprints.
