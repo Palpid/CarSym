@@ -48,6 +48,8 @@ static var MAX_DECODERS := (
 )
 const GREY := Color(0.62, 0.62, 0.60)
 const GROUND_COLOR := Color(0.33, 0.36, 0.29)
+## How far the road of the simulation is drawn below the road of the art, in metres.
+const ROAD_LOWERING := 0.05
 
 var package := ArtPackage.new()
 var quality := "low"
@@ -242,6 +244,20 @@ func quality_label() -> String:
 	return "baja" if quality == "low" else "completa"
 
 
+## The art has road and pavement meshes of its own at the height of the road of
+## the simulation; the latter goes a few centimetres down so that the two do not
+## flicker where they overlap. Only its drawing moves, never the road itself.
+func lower_road(road: MeshInstance3D) -> void:
+	var mesh := road.mesh as ArrayMesh
+	if mesh == null:
+		return
+	for index in mesh.get_surface_count():
+		var material := mesh.surface_get_material(index) as BaseMaterial3D
+		if material != null:
+			material.grow = true
+			material.grow_amount = -ROAD_LOWERING
+
+
 ## Hides the ground of the simulation, which the ground of the art replaces.
 func cover_ground(stage_root: Node3D) -> void:
 	var ground := stage_root.get_node_or_null("Ground")
@@ -256,7 +272,8 @@ func cover_ground(stage_root: Node3D) -> void:
 func _add_ground(height: float) -> void:
 	var low: Vector3 = _info.bounds_min
 	var high: Vector3 = _info.bounds_max
-	var margin := 300.0
+	# Far enough that the camera never sees the edge of it.
+	var margin := 1500.0
 	var size := Vector2(high.x - low.x + 2.0 * margin, high.z - low.z + 2.0 * margin)
 	var plane := PlaneMesh.new()
 	plane.size = size

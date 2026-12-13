@@ -435,6 +435,7 @@ func _update_art() -> void:
 		return
 	if _art != null and _art.quality == _art_quality:
 		_art.cover_ground(_stage_root)
+		_art.lower_road(_road)
 		return
 	_clear_art()
 	var loader := _art_script().new() as Node3D
@@ -451,6 +452,7 @@ func _update_art() -> void:
 	add_child(_art)
 	_art.start(_art_quality, Vector2(_car.position.x, -_car.position.z), _ground_height)
 	_art.cover_ground(_stage_root)
+	_art.lower_road(_road)
 
 
 func _refresh_catalog(select: String) -> void:
