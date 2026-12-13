@@ -14,6 +14,9 @@ It fails when:
   record is `restricted`, `pending_verification` or has unknown third-party content;
 * any text of the manifest looks like a quoted letter (the authorizations are
   kept outside the repository and never pasted);
+* the export could carry local art: `data/raw/` is not git-ignored, the export preset does not
+  exclude `*.carsymart`, a link or art package sits inside apps/godot-project, or
+  ci/package-linux.sh names `data/raw` or loses its filter on CARLA and town file names;
 * a user-facing field names a vehicle maker or model (same word list as
   crates/sim-assets/tests/catalogue.rs).
 
@@ -25,6 +28,7 @@ is known, not legal advice (docs/ASSETS_MANIFEST.md).
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -32,6 +36,8 @@ from pathlib import Path
 SCHEMA_VERSION = 1
 MANIFEST = "assets/assets-manifest.json"
 PACKAGE_SCRIPT = "ci/package-linux.sh"
+EXPORT_PRESETS = "apps/godot-project/export_presets.cfg"
+GODOT_PROJECT = "apps/godot-project"
 BRANDS_FILE = "crates/sim-assets/tests/catalogue.rs"
 
 FIELDS = [
@@ -145,6 +151,45 @@ def shipped_files(root, problems):
                 relative = target.relative_to(root.resolve()).as_posix()
                 shipped[relative] = f"embedded by {source.relative_to(root).as_posix()}"
     return shipped
+
+
+def export_problems(root):
+    """What could let local art (data/raw, the art package) into a distribution.
+
+    The export is a copy of apps/godot-project (ci/package-linux.sh), so the art
+    package, which is read from outside the project at run time, can only get in
+    through a link or a copy placed there, or through a script that names data/raw.
+    """
+    problems = []
+    ignore = root / ".gitignore"
+    lines = ignore.read_text().splitlines() if ignore.is_file() else []
+    if "/data/raw/" not in (line.strip() for line in lines):
+        problems.append(".gitignore: `/data/raw/` is not ignored (local art and extracts live there)")
+    presets = root / EXPORT_PRESETS
+    text = presets.read_text() if presets.is_file() else ""
+    filters = re.findall(r'^exclude_filter="([^"]*)"', text, re.M)
+    if not filters or not all("*.carsymart" in f for f in filters):
+        problems.append(f"{EXPORT_PRESETS}: every exclude_filter must exclude *.carsymart")
+    project = root / GODOT_PROJECT
+    for current, directories, names in os.walk(project):
+        directories[:] = [d for d in directories if d not in (".godot", "bin")]
+        for name in directories + names:
+            file = Path(current) / name
+            relative = file.relative_to(root).as_posix()
+            if file.is_symlink():
+                problems.append(f"{relative}: a link inside {GODOT_PROJECT} would be exported")
+            elif name.endswith(".carsymart"):
+                problems.append(f"{relative}: an art package inside {GODOT_PROJECT} would be exported")
+    script = root / PACKAGE_SCRIPT
+    code = [line for line in script.read_text().splitlines() if not line.lstrip().startswith("#")] \
+        if script.is_file() else []
+    for line in code:
+        if "data/raw" in line or "carsymart" in line:
+            problems.append(f"{PACKAGE_SCRIPT}: `{line.strip()}` names local art or raw data")
+    forbidden = [line for line in code if line.startswith("forbidden=")]
+    if not any("carla" in line and "town" in line for line in forbidden):
+        problems.append(f"{PACKAGE_SCRIPT}: the `forbidden=` file-name filter must keep `carla` and `town`")
+    return problems
 
 
 def check_record(root, index, record, problems):
@@ -284,6 +329,8 @@ def check(root):
             problems.append(f"{relative}: the record says it ships but the distribution does not ship it")
     for relative in sorted(set(shipped) & set(excluded)):
         problems.append(f"{relative}: shipped but excluded from the manifest")
+
+    problems.extend(export_problems(root))
 
     # Brand names in what a person reads.
     words = brands(root, problems)

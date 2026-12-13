@@ -27,7 +27,10 @@ spec.loader.exec_module(checker)
 
 PACKAGE_SCRIPT = '''#!/usr/bin/env bash
 "$out/simctl" map pack assets/maps/demo "$out/maps/demo.carsymmap" >/dev/null
+forbidden=$(cd "$out" && fd --hidden --no-ignore -i '(^\\.env|\\.pem$|carla|town[0-9])' .)
 '''
+PRESETS = 'exclude_filter="tests/*, *.carsymart"\n'
+
 BRANDS = 'const BRANDS: &[&str] = &[\n    "acme",\n    "roadster9",\n];\n'
 
 
@@ -53,6 +56,9 @@ class Fixture:
         self.write("assets/other/notes.txt", "not shipped\n")
         self.write("crates/c/src/lib.rs", 'const V: &str = include_str!("../../../assets/vehicles/v.json");\n')
         self.write("ci/package-linux.sh", PACKAGE_SCRIPT)
+        self.write(".gitignore", "/target/\n/data/raw/\n")
+        self.write("apps/godot-project/export_presets.cfg", PRESETS)
+        self.write("apps/godot-project/main.gd", "extends Node\n")
         self.write("crates/sim-assets/tests/catalogue.rs", BRANDS)
         self.manifest = {
             "schema_version": 1,
@@ -240,6 +246,33 @@ class ManifestCheck(unittest.TestCase):
         self.fx.record("notes")["status"] = "open"
         self.fx.save()
         self.fails("`cleared` needs status `documented`")
+
+    def test_local_art_cannot_get_into_the_export(self):
+        # data/raw must stay git-ignored.
+        self.fx.write(".gitignore", "/target/\n")
+        self.fails("`/data/raw/` is not ignored")
+        self.fx.write(".gitignore", "/data/raw/\n")
+        self.assertEqual(self.fx.problems(), [])
+        # The export preset must keep excluding art packages.
+        self.fx.write("apps/godot-project/export_presets.cfg", 'exclude_filter="tests/*"\n')
+        self.fails("must exclude *.carsymart")
+        self.fx.write("apps/godot-project/export_presets.cfg", PRESETS)
+        # A link, or a copy of the package, inside the exported project.
+        (self.fx.root / "data" / "raw").mkdir(parents=True)
+        (self.fx.root / "data" / "raw" / "town.carsymart").write_text("x")
+        link = self.fx.root / "apps" / "godot-project" / "art"
+        link.symlink_to(self.fx.root / "data" / "raw")
+        self.fails("apps/godot-project/art", "a link")
+        link.unlink()
+        self.fx.write("apps/godot-project/town.carsymart", "x")
+        self.fails("an art package inside")
+        (self.fx.root / "apps/godot-project/town.carsymart").unlink()
+        self.assertEqual(self.fx.problems(), [])
+        # The packaging script must not name raw data or lose its file-name filter.
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT + 'cp -r data/raw "$out/"\n')
+        self.fails("names local art or raw data")
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT.replace("carla|", ""))
+        self.fails("keep `carla` and `town`")
 
     def test_the_command_line_exits_non_zero_on_a_failure(self):
         command = [sys.executable, "-I", str(CHECKER), "--root", str(self.fx.root)]
