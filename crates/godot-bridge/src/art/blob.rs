@@ -288,7 +288,7 @@ fn tangents(surface: &Surface, mirrored: bool) -> Option<Vec<[f32; 4]>> {
     let n = surface.positions.len();
     let mut tangent = vec![[0.0f32; 3]; n];
     let mut bitangent = vec![[0.0f32; 3]; n];
-    for t in surface.indices.chunks_exact(3) {
+    for t in surface.indices.as_chunks::<3>().0 {
         let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
         let e1 = sub3(surface.positions[b], surface.positions[a]);
         let e2 = sub3(surface.positions[c], surface.positions[a]);
