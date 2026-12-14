@@ -192,9 +192,21 @@ func _check_qualities() -> void:
 	check(material.albedo_texture.get_width() == 512, "512 px kept at full")
 	check(material.normal_enabled and material.normal_texture != null, "and its normal map")
 	var pixel := material.normal_texture.get_image().get_pixel(0, 0)
-	check(absf(pixel.g - 0.25) < 0.01 and absf(pixel.r - 0.5) < 0.01, "the normal map is untouched (tangents do the flip): %s" % pixel)
+	# The fixture's PNG is (0.5, 0.25, 1.0); the loader swaps red and blue back (the CARLA PNGs are
+	# BGR, docs/CITY_VISUALS.md "Channel order"), and the tangents do the green flip.
+	check(absf(pixel.g - 0.25) < 0.01 and absf(pixel.r - 1.0) < 0.01 and absf(pixel.b - 0.5) < 0.01, "the normal map has red and blue swapped, green untouched: %s" % pixel)
 	check(stats.texture_bytes > 0, "texture bytes are counted")
 	full.free()
+
+	# With the swap off (a package that was written right) the pixels are as stored.
+	Loader.swap_red_blue = false
+	var plain := _loader(path)
+	plain.start("full", Vector2.ZERO, 0.0, {"compress": false})
+	check(plain.build_blocking(20.0), "the unswapped load finishes")
+	var kept: Color = plain._material("m0001").normal_texture.get_image().get_pixel(0, 0)
+	check(absf(kept.r - 0.5) < 0.01 and absf(kept.b - 1.0) < 0.01, "CARSYM_ART_SWAP_RB=0: the normal map is as stored: %s" % kept)
+	plain.free()
+	Loader.swap_red_blue = true
 
 	# A budget of nothing: every texture is skipped, the flat colours stay.
 	var starved := _loader(path)

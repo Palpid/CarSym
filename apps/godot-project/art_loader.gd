@@ -56,6 +56,12 @@ const GREY := Color(0.62, 0.62, 0.60)
 const GROUND_COLOR := Color(0.33, 0.36, 0.29)
 ## How far the road of the simulation is drawn below the road of the art, in metres.
 const ROAD_LOWERING := 0.05
+## The PNGs of a `.carsymart` hold their red and blue channels the wrong way round (measured on
+## Town05, docs/CITY_VISUALS.md, "Channel order": the 120 normal maps average R 244, G 127, B 133, the
+## ORM maps R 60, G 160, B 227, and 64 of 141 colour textures are blue-dominant against 11 warm ones),
+## so the loader swaps them back until the extractor writes them right. `CARSYM_ART_SWAP_RB=0` turns
+## the swap off for a package that no longer needs it.
+static var swap_red_blue := OS.get_environment("CARSYM_ART_SWAP_RB") != "0"
 
 ## What the texture threads run. It is not the node: a thread that runs a method
 ## of an object keeps that object locked (it "can't be freed") for as long as the
@@ -66,6 +72,7 @@ class Worker:
 
 	var path := ""
 	var compress := true
+	var swap_red_blue := true
 	var cancelled := false
 	var mutex := Mutex.new()
 	var decoded: Array = []
@@ -87,6 +94,8 @@ class Worker:
 				if side > job.max_side and not cancelled:
 					var shrink := float(job.max_side) / float(side)
 					image.resize(maxi(1, roundi(width * shrink)), maxi(1, roundi(height * shrink)), Image.INTERPOLATE_TRILINEAR)
+				if swap_red_blue and not cancelled:
+					_swap_red_blue(image)
 				if not cancelled:
 					image.generate_mipmaps()
 				if compress and not cancelled:
@@ -99,6 +108,22 @@ class Worker:
 			"ms": (Time.get_ticks_usec() - began) / 1000.0,
 		})
 		mutex.unlock()
+
+
+	## Red and blue change places (after the shrink, so that a 1024 px texture costs about 90 ms and a
+	## 256 px one 6 ms). Grey images have nothing to swap.
+	static func _swap_red_blue(image: Image) -> void:
+		if image.get_format() != Image.FORMAT_RGB8 and image.get_format() != Image.FORMAT_RGBA8:
+			if image.get_format() == Image.FORMAT_L8 or image.get_format() == Image.FORMAT_LA8:
+				return
+			image.convert(Image.FORMAT_RGBA8)
+		var step := 4 if image.get_format() == Image.FORMAT_RGBA8 else 3
+		var bytes := image.get_data()
+		for i in range(0, bytes.size() - 2, step):
+			var red := bytes[i]
+			bytes[i] = bytes[i + 2]
+			bytes[i + 2] = red
+		image.set_data(image.get_width(), image.get_height(), false, image.get_format(), bytes)
 
 
 var package := ArtPackage.new()
@@ -209,6 +234,7 @@ func start(wanted_quality: String, center: Vector2, ground_height: float, overri
 	_worker = Worker.new()
 	_worker.path = _path
 	_worker.compress = _config.compress
+	_worker.swap_red_blue = swap_red_blue
 	_stats.groups = _groups.size()
 	for group: Dictionary in _groups:
 		_stats.instances += group.count

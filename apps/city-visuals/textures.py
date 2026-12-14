@@ -60,6 +60,11 @@ def cc0(zips, out):
         print("texture", name, colour.size)
 
 
+def swap_red_blue(image):
+    r, g, b = image.convert("RGB").split()
+    return Image.merge("RGB", (b, g, r))
+
+
 def carla(package, out):
     sets = json.loads((ROOT / "assets/city-visuals/carla-texture-ids.json").read_text())["sets"]
     tar = tarfile.open(package, "r:")
@@ -70,16 +75,19 @@ def carla(package, out):
         return Image.open(io.BytesIO(tar.extractfile(f"textures/{texture}.png").read())).copy()
 
     for entry in sets:
-        colour = load(entry["base_color"])
-        if entry.get("swap_red_blue"):
-            r, g, b = colour.convert("RGB").split()
-            colour = Image.merge("RGB", (b, g, r))
+        # The PNGs of the art package hold red and blue the wrong way round (docs/CITY_VISUALS.md,
+        # "Channel order"): every map of a set is swapped back, colour, normal and ORM alike.
+        colour = swap_red_blue(load(entry["base_color"])) if entry.get("swap_red_blue") else load(entry["base_color"])
         name = entry["name"]
         normal = load(entry.get("normal"))
         if normal:  # Unreal stores DirectX-style normals (green down), OSM2World wants OpenGL-style
+            if entry.get("swap_red_blue"):
+                normal = swap_red_blue(normal)
             r, g, b = normal.convert("RGB").split()
             normal = Image.merge("RGB", (r, g.point(lambda v: 255 - v), b))
         orm_source = load(entry.get("orm"))
+        if orm_source and entry.get("swap_red_blue"):
+            orm_source = swap_red_blue(orm_source)
         save_jpeg(colour, Path(out) / name / f"{name}_Color.jpg")
         if normal:
             save_jpeg(normal, Path(out) / name / f"{name}_Normal.jpg")

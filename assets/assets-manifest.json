@@ -112,7 +112,7 @@
       "source": "texture ids inside the local CARLA art package data/raw/carla-content/art/town05.carsymart (4 tileable sets: brick, asphalt, wall, sidewalk); the file lists ids only and holds no CARLA bytes; the converted textures and every city glb built with them (preset local-carla) stay below data/raw/city/",
       "source_sha256": null,
       "derived_file": "assets/city-visuals/carla-texture-ids.json",
-      "derived_sha256": "7e3fda19841f022db34b9db69082ace26cc7d1dcb1583d048e5078d18cf5501e",
+      "derived_sha256": "e727845263c1668db0833f69d895dd9b9fa06f39e2b02a79a42621132016fc0c",
       "licence": "CC-BY-4.0",
       "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
       "third_party_content": "unknown",
