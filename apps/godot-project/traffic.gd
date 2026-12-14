@@ -10,6 +10,12 @@ const PAINT := [
 	Color(0.12, 0.28, 0.55), Color(0.78, 0.74, 0.60), Color(0.30, 0.45, 0.30),
 	Color(0.55, 0.57, 0.60), Color(0.85, 0.55, 0.10),
 ]
+## Wheels are drawn (and turned) only this near the player: they are five times the work of a body.
+const ART_WHEEL_RANGE := 90.0
+## Bodies are real models only this near the player (about 35 000 triangles each, no level of
+## detail); farther vehicles keep their box.
+const ART_BODY_RANGE := 120.0
+const MAX_STEER := 0.6
 ## Signal state of the bridge -> lamp that lights.
 const GREEN := 0
 const AMBER := 1
@@ -32,6 +38,15 @@ var _signal_total := 0
 var _lamp_colors := PackedColorArray()
 var _plan_source := ""
 var _max_vehicles := 0
+## The vehicle art (H3-13): the loader, the models the traffic draws from, the MultiMeshes of
+## each model built so far, which model each vehicle takes and the motion seen per vehicle.
+var _art: Node3D
+var _palette: Array = []
+var _art_parts := {}
+var _art_choice := {}
+var _art_motion := {}
+var _art_active := false
+var _eye := Vector3.ZERO
 ## One transform (12 floats) and one colour (4) per vehicle, sent whole.
 var _buffer := PackedFloat32Array()
 
@@ -88,6 +103,20 @@ func show_frame(frame: Dictionary) -> void:
 	_vehicles.multimesh.buffer = _buffer
 	_vehicles.multimesh.visible_instance_count = _count
 	_show_signals(frame.signal_states)
+	if _art != null:
+		_show_art(ids, positions, yaws, lengths, widths)
+
+
+## Draws the vehicles with the real models of `art` (a `vehicle_art.gd` loader) once
+## they are built, instead of the boxes; the models of the palette are the ones to ask for.
+func use_art(art: Node3D) -> void:
+	_art = art
+	_palette = art.traffic_palette()
+
+
+## Where the player is: wheels are drawn only around it.
+func set_viewpoint(point: Vector3) -> void:
+	_eye = point
 
 
 func vehicle_count() -> int:
@@ -244,3 +273,203 @@ func _instances(multi: MultiMesh, shaded: bool) -> MultiMeshInstance3D:
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
 	return instance
+
+
+# --- Vehicle art ------------------------------------------------------------
+
+
+## The models drawn now, with how many bodies and wheels each has: { model: [bodies, wheels] }.
+func art_counts() -> Dictionary:
+	var counts := {}
+	for model: String in _art_parts:
+		var parts: Dictionary = _art_parts[model]
+		counts[model] = [parts.body.multimesh.visible_instance_count, parts.wheel_count]
+	return counts
+
+
+## True while the models are what is drawn (the boxes are hidden).
+func art_drawn() -> bool:
+	return _art_active
+
+
+## Where instance `k` of a part of a model was last drawn (`part` 0 is the body, 1 and up the
+## wheels in the order of the package). Read back from what was sent: a headless run keeps no
+## instance data to ask.
+func art_pose(model_id: String, part: int, k: int) -> Transform3D:
+	var sent: Array = _art_parts[model_id].sent
+	var b: PackedFloat32Array = sent[part]
+	var o := k * 12
+	return Transform3D(
+		Basis(Vector3(b[o], b[o + 4], b[o + 8]), Vector3(b[o + 1], b[o + 5], b[o + 9]), Vector3(b[o + 2], b[o + 6], b[o + 10])),
+		Vector3(b[o + 3], b[o + 7], b[o + 11])
+	)
+
+
+func _art_model_of(id: int, length: float, width: float) -> String:
+	if _art_choice.has(id):
+		return _art_choice[id]
+	if _art_choice.size() > 8192:
+		_art_choice.clear()
+	var model: String = _art.best_match(Vector3(length, 0.0, width), id, _palette)
+	_art_choice[id] = model
+	return model
+
+
+## One `MultiMesh` per part of a model (the body and each wheel), built once and shared by all
+## the vehicles of that model; its mesh is the one the loader built, not a copy.
+func _art_parts_of(model_id: String) -> Dictionary:
+	if _art_parts.has(model_id):
+		return _art_parts[model_id]
+	var model: Dictionary = _art.model(model_id)
+	var parts := {"model": model, "body": _art_instances(model.body, true), "wheels": [], "wheel_count": 0, "sent": []}
+	for wheel: Dictionary in model.wheels:
+		parts.wheels.append(_art_instances(wheel.mesh, false))
+	for node: MultiMeshInstance3D in [parts.body] + parts.wheels:
+		add_child(node)
+	_art_parts[model_id] = parts
+	return parts
+
+
+func _art_instances(mesh: Mesh, shadows: bool) -> MultiMeshInstance3D:
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.mesh = mesh
+	multi.instance_count = 16
+	multi.visible_instance_count = 0
+	var instance := _instances(multi, true)
+	# The materials are the mesh's own (shared with the loader), not one for all.
+	instance.material_override = null
+	instance.cast_shadow = (
+		GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	)
+	return instance
+
+
+## Sets the instances of one part: `buffer` holds `count` transforms of 12 floats.
+func _art_flush(instance: MultiMeshInstance3D, buffer: PackedFloat32Array, count: int) -> void:
+	var multi := instance.multimesh
+	if count > multi.instance_count:
+		multi.instance_count = maxi(count * 2, 16)
+	buffer.resize(multi.instance_count * 12)
+	multi.buffer = buffer
+	multi.visible_instance_count = count
+
+
+func _show_art(ids: PackedInt64Array, positions: PackedVector3Array, yaws: PackedFloat32Array, lengths: PackedFloat32Array, widths: PackedFloat32Array) -> void:
+	# Which vehicles take which model, only among the models that are built.
+	var by_model := {}
+	var drawn := false
+	var body_range_squared := ART_BODY_RANGE * ART_BODY_RANGE
+	for i in _count:
+		var from_eye := positions[i] - _eye
+		if from_eye.x * from_eye.x + from_eye.z * from_eye.z > body_range_squared:
+			continue
+		var model := _art_model_of(ids[i], lengths[i], widths[i])
+		if model.is_empty() or not _art.has_model(model):
+			continue
+		drawn = true
+		if not by_model.has(model):
+			by_model[model] = PackedInt32Array()
+		by_model[model].append(i)
+		# The box of this vehicle is not drawn: its instance collapses to nothing.
+		var o := i * 16
+		_buffer[o] = 0.0
+		_buffer[o + 2] = 0.0
+		_buffer[o + 8] = 0.0
+		_buffer[o + 10] = 0.0
+		_buffer[o + 5] = 0.0
+	_art_active = drawn
+	if drawn:
+		_vehicles.multimesh.buffer = _buffer
+	var motion := {}
+	var range_squared := ART_WHEEL_RANGE * ART_WHEEL_RANGE
+	for model_id: String in _art_parts:
+		_art_parts[model_id].body.multimesh.visible_instance_count = 0
+		_art_parts[model_id].wheel_count = 0
+		for wheel_node: MultiMeshInstance3D in _art_parts[model_id].wheels:
+			wheel_node.multimesh.visible_instance_count = 0
+	for model_id: String in by_model:
+		var parts := _art_parts_of(model_id)
+		var model: Dictionary = parts.model
+		var members: PackedInt32Array = by_model[model_id]
+		var body := PackedFloat32Array()
+		body.resize(members.size() * 12)
+		var wheel_buffers := []
+		for wheel in model.wheels:
+			var buffer := PackedFloat32Array()
+			buffer.resize(members.size() * 12)
+			wheel_buffers.append(buffer)
+		var near := 0
+		var lift: float = -model.contact
+		for k in members.size():
+			var i := members[k]
+			var at := positions[i]
+			var yaw := yaws[i]
+			var c := cos(yaw)
+			var s := sin(yaw)
+			var o := k * 12
+			body[o] = c
+			body[o + 1] = 0.0
+			body[o + 2] = s
+			body[o + 3] = at.x
+			body[o + 4] = 0.0
+			body[o + 5] = 1.0
+			body[o + 6] = 0.0
+			body[o + 7] = at.y + lift
+			body[o + 8] = -s
+			body[o + 9] = 0.0
+			body[o + 10] = c
+			body[o + 11] = at.z
+			var dx := at.x - _eye.x
+			var dz := at.z - _eye.z
+			if dx * dx + dz * dz > range_squared:
+				continue
+			# Rolling and steering are read off the motion, not asked of the simulation.
+			var state: Array = _art_motion.get(ids[i], [at.x, at.z, yaw, 0.0, 0.0])
+			var last_x: float = state[0]
+			var last_z: float = state[1]
+			var last_yaw: float = state[2]
+			var roll: float = state[3]
+			var steer: float = state[4]
+			var travel := (at.x - last_x) * c - (at.z - last_z) * s
+			if absf(travel) > 10.0:
+				travel = 0.0
+			if absf(travel) > 0.005:
+				var turn := wrapf(yaw - last_yaw, -PI, PI)
+				var target := clampf(atan(model.wheelbase * turn / travel), -MAX_STEER, MAX_STEER)
+				steer = lerpf(steer, target, 0.5)
+			motion[ids[i]] = [at.x, at.z, yaw, roll, steer]
+			var base := near * 12
+			for w in model.wheels.size():
+				var wheel: Dictionary = model.wheels[w]
+				var spin := fposmod(roll - travel / wheel.radius, TAU)
+				if w == 0:
+					motion[ids[i]][3] = spin
+				var phi := yaw + (steer if wheel.steered else 0.0)
+				var cp := cos(phi)
+				var sp := sin(phi)
+				var ct := cos(spin)
+				var st := sin(spin)
+				var p: Vector3 = wheel.position
+				var buffer: PackedFloat32Array = wheel_buffers[w]
+				buffer[base] = cp * ct
+				buffer[base + 1] = -cp * st
+				buffer[base + 2] = sp
+				buffer[base + 3] = at.x + c * p.x + s * p.z
+				buffer[base + 4] = st
+				buffer[base + 5] = ct
+				buffer[base + 6] = 0.0
+				buffer[base + 7] = at.y + lift + p.y
+				buffer[base + 8] = -sp * ct
+				buffer[base + 9] = sp * st
+				buffer[base + 10] = cp
+				buffer[base + 11] = at.z - s * p.x + c * p.z
+			near += 1
+		_art_flush(parts.body, body, members.size())
+		parts.sent = [body]
+		for w in model.wheels.size():
+			_art_flush(parts.wheels[w], wheel_buffers[w], near)
+			parts.sent.append(wheel_buffers[w])
+		parts.wheel_count = near * model.wheels.size()
+	_art_motion = motion

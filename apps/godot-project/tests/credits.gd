@@ -50,6 +50,8 @@ func _run() -> void:
 		"CARLA Simulator, CVC/UAB, https://carla.org", "OpenStreetMap contributors", "ODbL", "solo local", "pendiente de verificación", "THIRD_PARTY_NOTICES",
 		# The OSM city (H3-15): the tool, the textures of both styles and that nothing is distributed.
 		"Edificios de OSM", "OSM2World", "ambientCG", "Estilo CARLA (local)", "solo uso personal local",
+		# The vehicle art (H3-13): local only, and the manufacturers' marks are not covered.
+		"Vehículos de CARLA", "marcas y los diseños de los fabricantes", "no están cubiertos por el permiso",
 	]:
 		check(needle in text, "the screen says: " + needle)
 	# Esc closes it (the "menu" action), and the menu is still there.
@@ -76,7 +78,7 @@ func _run() -> void:
 	check(not screen.visible, "closing twice is harmless")
 	# Credits and notices nowhere else: not in the menu body, not in the HUD.
 	var body := _all_text(menu, screen)
-	for forbidden in ["CARLA", "CVC", "OpenStreetMap", "pendiente", "ODbL", "carla.org"]:
+	for forbidden in ["CARLA", "CVC", "OpenStreetMap", "pendiente", "ODbL", "carla.org", "fabricantes"]:
 		check(not (forbidden in body), "not in the menu body: " + forbidden)
 	check(not ("CARLA" in main.hud_text() or "CVC" in main.hud_text()), "nor in the HUD")
 	check(not ("CARLA" in main.loading_screen().texts()), "nor on the loading screen")

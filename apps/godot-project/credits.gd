@@ -10,6 +10,7 @@ const CARLA_NAME := "CARLA Simulator, CVC/UAB, https://carla.org"
 const OSM := "© OpenStreetMap contributors, ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/"
 const OSM2WORLD := "OSM2World (MIT, https://github.com/tordanik/OSM2World)"
 const AMBIENTCG := "ambientCG (CC0 1.0, https://ambientcg.com)"
+const VEHICLE_NOTICE := "Experimental: vehículos de CARLA, solo uso personal local, no se distribuyen; las marcas y los diseños de los fabricantes no están cubiertos por el permiso del proyecto CARLA."
 const CITY_NOTICE := "Experimental: edificios de OSM, solo local, no se distribuyen."
 const CITY_CARLA := "Estilo CARLA (local): texturas de %s, solo uso personal local." % CARLA_NAME
 
@@ -26,6 +27,7 @@ static func screen_text() -> String:
 		"CARLA",
 		"Mapas, catálogo de vehículos y arte derivados de %s (código MIT, activos CC-BY), con la autorización del equipo del proyecto CARLA." % CARLA_NAME,
 		"El arte de CARLA (paquete .carsymart) es solo local y está pendiente de verificación: no se distribuye.",
+		"Vehículos de CARLA (experimental, solo uso personal local): no se distribuyen. Las marcas y los diseños de los fabricantes no están cubiertos por el permiso del proyecto CARLA.",
 		"",
 		"OpenStreetMap",
 		"Mapa del Eixample: %s." % OSM,

@@ -44,6 +44,8 @@ rg -qx 'SMOKE OK' "$log" || { echo "the smoke test did not finish" >&2; exit 1; 
 mkdir -p "$scratch/art"
 export SMOKE_ART_DIR=$scratch/art
 export CARSYM_ART_PACKAGE=$scratch/art/absent.carsymart
+# Nor a vehicle package (docs/ART_PACKAGE.md, "Godot loader for vehicles"): none found by accident.
+export CARSYM_VEHICLE_ART_PACKAGE=$scratch/art/absent-vehicles.carsymart
 run --script res://tests/art_smoke.gd
 rg -qx 'ART SMOKE OK' "$log" || { echo "the art smoke test did not finish" >&2; exit 1; }
 # The credits screen, and leaving the art while it loads (the loading screen, the
@@ -56,6 +58,14 @@ run --script res://tests/art_loading.gd
 rg -q '^ART LOADING OK' "$log" || { echo "the art loading test did not finish" >&2; exit 1; }
 run --script res://tests/art_real.gd
 rg -q '^(ART REAL OK|SKIPPED art_real)' "$log" || { echo "the real art test did not finish" >&2; exit 1; }
+
+# The optional vehicle art (H3-13, a local-only package): against a tiny synthetic vehicle package
+# built by the test itself (reader, loader, the player's car, the traffic, the menu option, the
+# loading screen, a drive byte-identical to one without art, the fallbacks), then against the real
+# local package, which prints SKIPPED when data/raw has none. The real one is looked up by the test
+# itself (it clears the variable above for that part only).
+run --script res://tests/vehicle_art.gd
+rg -qx 'VEHICLE ART OK' "$log" || { echo "the vehicle art test did not finish" >&2; exit 1; }
 
 # The optional OSM city (docs/CITY_VISUALS.md, "Godot node"): against tiny synthetic glb files and map
 # packages built by the test itself (frame alignment and its refusal, safe freeing while loading, the

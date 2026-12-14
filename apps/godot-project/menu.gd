@@ -16,12 +16,15 @@ const BASIC_GROUP := "Vehículos básicos"
 ## What the optional art package can be shown as: the value and its label.
 const ART_QUALITIES := ["off", "low", "full"]
 const ART_LABELS := ["Desactivado", "Bajo", "Completo"]
+## The same choices for the vehicle art (H3-13), off by default.
+const VEHICLE_ART_TITLE := "Arte de vehículos (experimental)"
 
 var map_option := OptionButton.new()
 var vehicle_option := OptionButton.new()
 var spawn_option := OptionButton.new()
 var art_option := OptionButton.new()
 var city_option := OptionButton.new()
+var vehicle_art_option := OptionButton.new()
 var drive_button := Button.new()
 var recording_option := OptionButton.new()
 var replay_button := Button.new()
@@ -37,6 +40,8 @@ var _art_box := VBoxContainer.new()
 var _art_title := Label.new()
 ## Only visible when at least one city (OSM buildings) for the selected map exists.
 var _city_box := VBoxContainer.new()
+## Only visible when a vehicle package exists on this machine.
+var _vehicle_art_box := VBoxContainer.new()
 ## The preset id of every item of `city_option`; the first is "off".
 var _city_ids: Array = ["off"]
 var _maps: Array = []
@@ -73,6 +78,8 @@ func _init() -> void:
 	column.add_child(_art_box)
 	_build_city_row()
 	column.add_child(_city_box)
+	_build_vehicle_art_row()
+	column.add_child(_vehicle_art_box)
 	drive_button.text = "Conducir"
 	column.add_child(drive_button)
 	column.add_child(_label("Grabaciones", 18))
@@ -213,6 +220,27 @@ func city_visible() -> bool:
 	return _city_box.visible
 
 
+## Shows (or hides, with an empty `path`) the vehicle art option. Nothing about the
+## package, its credit or its notice is on screen; those are in the log and the credits screen.
+func show_vehicle_art(path: String) -> void:
+	_vehicle_art_box.visible = not path.is_empty()
+	if path.is_empty():
+		vehicle_art_option.select(0)
+		return
+	vehicle_art_option.tooltip_text = path
+
+
+## `off`, `low` or `full`; `off` whenever the option is hidden.
+func vehicle_art_quality() -> String:
+	if not _vehicle_art_box.visible:
+		return "off"
+	return ART_QUALITIES[vehicle_art_option.selected]
+
+
+func vehicle_art_visible() -> bool:
+	return _vehicle_art_box.visible
+
+
 ## `off`, `low` or `full`; `off` whenever the option is hidden.
 func art_quality() -> String:
 	if not _art_box.visible:
@@ -300,6 +328,19 @@ func _build_art_row() -> void:
 		art_option.add_item(label)
 	art_option.select(0)
 	_art_box.add_child(art_option)
+
+
+func _build_vehicle_art_row() -> void:
+	_vehicle_art_box.visible = false
+	_vehicle_art_box.add_theme_constant_override("separation", 4)
+	var title := Label.new()
+	title.text = VEHICLE_ART_TITLE
+	title.add_theme_font_size_override("font_size", 18)
+	_vehicle_art_box.add_child(title)
+	for label: String in ART_LABELS:
+		vehicle_art_option.add_item(label)
+	vehicle_art_option.select(0)
+	_vehicle_art_box.add_child(vehicle_art_option)
 
 
 func _build_city_row() -> void:

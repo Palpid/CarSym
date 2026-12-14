@@ -5,6 +5,19 @@ extends Node3D
 const Look := preload("res://look.gd")
 
 var _front_wheels: Array[Node3D] = []
+## The box placeholders (chassis and tyres), hidden once the art of the vehicle is drawn.
+var _placeholders: Array[Node3D] = []
+## The vehicle art (H3-13): the loader, the model asked for, what was built from it.
+var _art: Node3D
+var _art_model_id := ""
+var _art_root: Node3D
+## One entry per wheel of the art: { pivot (steers), spin (rolls), radius, steered }.
+var _art_wheels: Array = []
+var _art_roll := 0.0
+var _last_position := Vector3.ZERO
+var _has_last := false
+var _sim_contact := 0.0
+var _art_model := {}
 var _cabin: MeshInstance3D
 var _interior: Node3D
 var _steering_wheel: MeshInstance3D
@@ -15,7 +28,8 @@ func build(stage: Dictionary) -> void:
 	var size: Vector3 = stage.chassis_size
 	var chassis := BoxMesh.new()
 	chassis.size = size
-	Look.add_mesh(self, chassis, Color(0.75, 0.08, 0.08), Vector3.ZERO)
+	_placeholders.append(Look.add_mesh(self, chassis, Color(0.75, 0.08, 0.08), Vector3.ZERO))
+	_sim_contact = stage.wheel_positions[0].y - stage.wheel_radius
 	# Cosmetic cabin, so that front and rear can be told apart.
 	var cabin := BoxMesh.new()
 	cabin.size = Vector3(size.x * 0.45, size.y * 0.6, size.z * 0.9)
@@ -35,13 +49,108 @@ func show_state(actor: Dictionary) -> void:
 	for wheel in _front_wheels:
 		wheel.rotation.y = actor.steer_angle
 	_steering_wheel.rotation.x = -actor.steer_angle * 4.0
+	if _art != null:
+		_show_art(actor)
 
 
 func set_interior(inside: bool) -> void:
-	_cabin.visible = not inside
-	_interior.visible = inside
+	var drawn := _art_root != null
+	_cabin.visible = not inside and not drawn
+	_interior.visible = inside and not drawn
+	if drawn:
+		_place_art_camera()
 	if inside:
 		_driver_camera.make_current()
+
+
+## Draws the real vehicle `model_id` of the art loader `art` instead of the boxes once its
+## model is built (see `vehicle_art.gd`). Presentation only: the wheels turn with the way
+## the car actually moved and steer with the angle the simulation reports.
+func use_art(art: Node3D, model_id: String) -> void:
+	_art = art
+	_art_model_id = model_id
+
+
+func art_applied() -> bool:
+	return _art_root != null
+
+
+func art_model_id() -> String:
+	return _art_model_id
+
+
+## The nodes that spin, steer, and the roll angle, for tests.
+func art_wheels() -> Array:
+	return _art_wheels
+
+
+func _show_art(actor: Dictionary) -> void:
+	if _art_root == null:
+		if not _art.has_model(_art_model_id):
+			return
+		_apply_art(_art.model(_art_model_id))
+	var travel := (position - _last_position).dot(basis.x) if _has_last else 0.0
+	_last_position = position
+	_has_last = true
+	# A jump (a reset) is not rolling.
+	if absf(travel) > 10.0:
+		travel = 0.0
+	for wheel: Dictionary in _art_wheels:
+		wheel.roll = fposmod(wheel.roll - travel / wheel.radius, TAU)
+		wheel.spin.rotation.z = wheel.roll
+		if wheel.steered:
+			wheel.pivot.rotation.y = actor.steer_angle
+
+
+func _apply_art(model: Dictionary) -> void:
+	_art_root = Node3D.new()
+	_art_root.name = "ArtVehicle"
+	# The tyres touch the ground where the simulation's do.
+	_art_root.position.y = _sim_contact - model.contact
+	add_child(_art_root)
+	var body := MeshInstance3D.new()
+	body.mesh = model.body
+	_art_root.add_child(body)
+	for wheel: Dictionary in model.wheels:
+		var pivot := Node3D.new()
+		pivot.position = wheel.position
+		_art_root.add_child(pivot)
+		var spin := Node3D.new()
+		pivot.add_child(spin)
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = wheel.mesh
+		spin.add_child(mesh)
+		_art_wheels.append({
+			"pivot": pivot, "spin": spin, "radius": wheel.radius, "steered": wheel.steered, "roll": 0.0,
+			"role": wheel.role,
+		})
+	for node in _placeholders:
+		node.visible = false
+	_cabin.visible = false
+	_interior.visible = false
+	_art_model = model
+	_place_art_camera()
+
+
+## The driver's eyes in a real car: a little behind the front axle, at the left,
+## a bit above the seat.
+func _place_art_camera() -> void:
+	if _art_root == null:
+		return
+	var front := -1.0e9
+	var rear := 1.0e9
+	var half_track := 0.0
+	for wheel: Dictionary in _art_model.wheels:
+		front = maxf(front, wheel.position.x)
+		rear = minf(rear, wheel.position.x)
+		half_track = maxf(half_track, absf(wheel.position.z))
+	var wheelbase := front - rear
+	var ground: float = _art_root.position.y + _art_model.contact
+	_driver_camera.position = Vector3(
+		front - wheelbase * 0.55,
+		minf(ground + 1.2, _art_root.position.y + _art_model.size.y * 0.5 - 0.25),
+		-maxf(half_track, 0.3) * 0.4
+	)
 
 
 func _build_wheels(stage: Dictionary) -> void:
@@ -56,6 +165,7 @@ func _build_wheels(stage: Dictionary) -> void:
 		add_child(wheel)
 		var mesh := Look.add_mesh(wheel, tyre, Color(0.05, 0.05, 0.05), Vector3.ZERO)
 		mesh.rotation.x = PI / 2.0
+		_placeholders.append(wheel)
 		if index < 2:
 			_front_wheels.append(wheel)
 

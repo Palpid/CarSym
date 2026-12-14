@@ -43,6 +43,8 @@ const ACTIONS := {
 ## The optional art of the map (docs/ART_PACKAGE.md, "Godot loader"): the script
 ## is loaded only when a package is found, so that without one nothing changes.
 const ART_LOADER := "res://art_loader.gd"
+## The optional vehicle art (H3-13, a local-only package): same idea, one more loader.
+const VEHICLE_ART_LOADER := "res://vehicle_art.gd"
 ## While the loading screen is up nothing else needs the frame, so the loader may take more of it.
 const LOADING_BUDGET_MS := 30.0
 ## No progress for this long, or this long in all, and the drive goes on without art.
@@ -83,6 +85,14 @@ var _art_path := ""
 var _art_quality := "off"
 var _art: Node3D
 var _art_note := ""
+## The vehicle art: the package found on this machine, what the player chose, the loader
+## that builds the models, the chassis of the stage (to pick a model of the right size) and
+## why it could not be drawn.
+var _vehicle_art_path := ""
+var _vehicle_art_quality := "off"
+var _vehicle_art: Node3D
+var _vehicle_art_note := ""
+var _chassis_size := Vector3.ZERO
 ## The city (OSM buildings) of the map, same idea: the files found for the selected
 ## map (preset -> path), what the player chose, the node that draws it and why it could not be drawn.
 var _city_found := {}
@@ -135,6 +145,7 @@ func _ready() -> void:
 	menu.install_requested.connect(install_map)
 	menu.map_selected.connect(_refresh_art)
 	menu.map_selected.connect(_refresh_city)
+	menu.map_selected.connect(_refresh_vehicle_art)
 	menu.replay_requested.connect(start_replay)
 	menu.quit_requested.connect(func() -> void: get_tree().quit())
 	open_menu()
@@ -192,6 +203,7 @@ func open_menu() -> void:
 	_clear_stage()
 	_clear_art()
 	_clear_city()
+	_clear_vehicle_art()
 	_traffic_on = false
 	_traffic_note = ""
 	_hud.visible = false
@@ -215,6 +227,7 @@ func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> boo
 	_replay = ""
 	_art_quality = menu.art_quality()
 	_city_preset = menu.city_preset()
+	_vehicle_art_quality = menu.vehicle_art_quality()
 	_traffic_on = false
 	_traffic_note = ""
 	_world = {
@@ -235,6 +248,7 @@ func start_replay(recording: String) -> bool:
 	_replay = recording
 	_art_quality = "off"
 	_city_preset = "off"
+	_vehicle_art_quality = "off"
 	_traffic_on = false
 	_traffic_note = ""
 	if not reset():
@@ -276,6 +290,7 @@ func reset() -> bool:
 	drive(0.0, 0.0, 0.0, 0.0)
 	_update_art()
 	_update_city()
+	_update_vehicle_art()
 	return true
 
 
@@ -422,6 +437,12 @@ func _enable_traffic() -> bool:
 	_stage_root.add_child(_traffic)
 	_traffic.setup(info)
 	_traffic_note = ""
+	if _vehicle_art != null:
+		# The loader of this drive draws the new traffic too, asking for the palette it needs.
+		_vehicle_art.request(_vehicle_art.traffic_palette())
+		_traffic.use_art(_vehicle_art)
+		if not _loading and not _vehicle_art.is_ready():
+			_begin_loading(_world.map.package, _vehicle_art, "vehículos")
 	_draw_traffic()
 	return true
 
@@ -429,6 +450,7 @@ func _enable_traffic() -> bool:
 func _draw_traffic() -> void:
 	var reading := bridge.traffic()
 	if reading.ok:
+		_traffic.set_viewpoint(_car.position)
 		_traffic.show_frame(reading)
 		_demand = reading
 	else:
@@ -614,6 +636,77 @@ func _update_city() -> void:
 		_begin_loading(wanted, _city, "edificios")
 
 
+# --- The vehicle art ------------------------------------------------------------
+
+
+func vehicle_art() -> Node3D:
+	return _vehicle_art
+
+
+## Why the last vehicle art could not be drawn; never on screen, only in the log and here.
+func vehicle_art_note() -> String:
+	return _vehicle_art_note
+
+
+## Offers the vehicle art when this machine has its (local-only) package.
+func _refresh_vehicle_art(_map_id: String = "") -> void:
+	_vehicle_art_path = ""
+	if ClassDB.class_exists("ArtPackage"):
+		_vehicle_art_path = load(VEHICLE_ART_LOADER).find_vehicle_package()
+	menu.show_vehicle_art(_vehicle_art_path)
+
+
+func _clear_vehicle_art() -> void:
+	if _vehicle_art != null:
+		_vehicle_art.cancel()
+		if _vehicle_art.get_parent() != null:
+			_vehicle_art.get_parent().remove_child(_vehicle_art)
+		_vehicle_art.queue_free()
+	_vehicle_art = null
+	_vehicle_art_note = ""
+
+
+## The model of the package that stands for the player's vehicle: the one of that id when the
+## package has it, else the four-wheeled one closest in size to the chassis of the simulation.
+func _player_model() -> String:
+	var id: String = _world.vehicle
+	if _vehicle_art.has_vehicle(id) and id in _vehicle_art.four_wheeled():
+		return id
+	return _vehicle_art.best_match(_chassis_size)
+
+
+## Draws the real vehicle models when the player chose them. The loader is built once per
+## drive; every reset asks it for the models it needs (the player's and, with traffic, the
+## palette) and hands it to the car and the traffic. New models bring the loading screen back.
+func _update_vehicle_art() -> void:
+	if _replay or _vehicle_art_quality == "off" or _vehicle_art_path.is_empty() or _failed:
+		_clear_vehicle_art()
+		return
+	if _vehicle_art != null and _vehicle_art.quality != _vehicle_art_quality:
+		_clear_vehicle_art()
+	if _vehicle_art == null:
+		var loader := load(VEHICLE_ART_LOADER).new() as Node3D
+		var opened: Dictionary = loader.open(_vehicle_art_path)
+		if not opened.ok:
+			_vehicle_art_note = "Arte de vehículos no disponible: " + opened.error
+			push_warning(_vehicle_art_note)
+			loader.free()
+			return
+		_vehicle_art = loader
+		add_child(_vehicle_art)
+		_vehicle_art.begin(_vehicle_art_quality)
+	var model := _player_model()
+	var wanted := [model]
+	if _traffic != null:
+		wanted.append_array(_vehicle_art.traffic_palette())
+	_vehicle_art.request(wanted)
+	_car.use_art(_vehicle_art, model)
+	if _traffic != null:
+		_traffic.use_art(_vehicle_art)
+	if not _loading and not _vehicle_art.is_ready():
+		_begin_loading(_world.map.package, _vehicle_art, "vehículos")
+
+
 # --- Loading screen -----------------------------------------------------------
 
 
@@ -703,14 +796,19 @@ func _give_up_loading(message: String) -> void:
 	var elapsed := Time.get_ticks_msec() - _loading_started_ms
 	var what := _loading_what
 	var was_city := _loading_target == _city
+	var was_vehicles := _loading_target == _vehicle_art
 	push_warning("%s: loading gave up after %d ms at %d %%" % [what, elapsed, floori(_loading_last_progress * 100.0)])
 	if was_city:
 		_city_preset = "off"
+	elif was_vehicles:
+		_vehicle_art_quality = "off"
 	else:
 		_art_quality = "off"
 	reset()
 	if was_city:
 		_city_note = message
+	elif was_vehicles:
+		_vehicle_art_note = message
 	else:
 		_art_note = message
 	_loading_report = {"result": "timeout", "ms": elapsed, "what": what}
@@ -722,6 +820,8 @@ func _failed_message(stalled: bool) -> String:
 	if _loading_target == _city:
 		return "La carga de los edificios no avanza; se conduce sin ellos." if stalled \
 			else "No se pudo cargar la ciudad; se conduce sin ella."
+	if _loading_target == _vehicle_art:
+		return "La carga de los vehículos no avanza; se conduce con los vehículos básicos."
 	return "La carga del arte no avanza; se conduce sin arte."
 
 
@@ -731,8 +831,14 @@ func _finish_loading() -> void:
 	var report := _loading_report
 	var finished := _loading_target
 	_end_loading()
+	# What is still being built is what the screen waits for next: the city, then the vehicles.
+	var next: Array = []
 	if _city != null and not _city.is_ready() and not _city.has_failed() and finished != _city:
-		_begin_loading(_world.map.package, _city, "edificios")
+		next = [_city, "edificios"]
+	elif _vehicle_art != null and not _vehicle_art.is_ready() and not _vehicle_art.has_failed() and finished != _vehicle_art:
+		next = [_vehicle_art, "vehículos"]
+	if not next.is_empty():
+		_begin_loading(_world.map.package, next[0], next[1])
 		_loading_report = report
 
 
@@ -830,6 +936,7 @@ func _build_stage(stage: Dictionary) -> void:
 	_stage_root = Node3D.new()
 	add_child(_stage_root)
 	_ground_height = stage.ground_height
+	_chassis_size = stage.chassis_size
 
 	_road = Look.road_mesh(stage.road)
 	_stage_root.add_child(_road)

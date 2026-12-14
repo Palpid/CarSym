@@ -1,6 +1,7 @@
 extends RefCounted
-## Builds a tiny synthetic art package (format version 3) for the tests, with
-## no CARLA bytes: a tetrahedron, three textures and a few placements.
+## Builds tiny synthetic art packages for the tests, with no CARLA bytes: a map package
+## (format version 3: a tetrahedron, three textures and a few placements) and a vehicle
+## package (format version 4: three vehicles made of tetrahedra).
 
 const SQRT_HALF := 0.70710678
 
@@ -159,6 +160,97 @@ static func package(map: String, version: int = 3) -> PackedByteArray:
 		"schema_version": version, "format": "carsymart", "stage": "textures_materials_meshes_placements",
 		"map": map, "licence": "CC-BY-4.0 (synthetic)", "redistribution": "pending_verification",
 		"ships_in_distribution": false, "files": records,
+	}
+	files.append(["MANIFEST.json", _json(manifest)])
+	return tar(files)
+
+
+## A tetrahedron mesh entry of `meshes.json` of a vehicle package.
+static func _vehicle_mesh(id: String, slots: Array) -> Dictionary:
+	return {
+		"id": id, "file": "meshes/%s.msh" % id, "vertices": 4, "triangles": 4, "bytes": 0,
+		"sha256": "", "bbox_min": [0, 0, 0], "bbox_max": [1, 1, 1], "slots": slots,
+	}
+
+
+static func _wheel(role: String, mesh: String, x: float, y: float, steered: bool) -> Dictionary:
+	return {
+		"wheel": role, "mesh": mesh, "position": [x, y, -0.35], "radius_m": 0.33, "width_m": 0.22,
+		"steered": steered,
+	}
+
+
+## The archive of a vehicle package (format version 4, `kind: "vehicles"`): a car (`test-car`,
+## 4.2 m), a larger car (`test-large`, 5.2 m) and a bike (`test-bike`), their parts all
+## tetrahedra, one textured material and one slot with no material at all.
+static func vehicles_package(version: int = 4) -> PackedByteArray:
+	var materials := {
+		"schema_version": version, "kind": "vehicles",
+		"materials": [
+			{
+				"id": "m0001", "blend_mode": "opaque", "two_sided": false,
+				"base_color_factor": [1.0, 1.0, 1.0, 1.0], "roughness": null, "metallic": null,
+				"textures": {"base_color": "t0001", "normal": "t0002"},
+			},
+			{
+				"id": "m0002", "blend_mode": "translucent", "two_sided": true,
+				"base_color_factor": [0.1, 0.1, 0.1, 0.5], "roughness": 0.2, "metallic": 0.0,
+				"textures": {},
+			},
+		],
+		"textures": [
+			{"id": "t0001", "file": "textures/t0001.png", "width": 64, "height": 64, "bytes": 0, "sha256": ""},
+			{"id": "t0002", "file": "textures/t0002.png", "width": 16, "height": 16, "bytes": 0, "sha256": ""},
+		],
+	}
+	var meshes := []
+	# test-car: v0001 body, v0002-v0005 wheels; test-large: v0006, v0007-v0010; test-bike: v0011-v0013.
+	for index in range(1, 14):
+		var id := "v%04d" % index
+		meshes.append(_vehicle_mesh(id, ["m0001", "m0002"] if id in ["v0001", "v0006", "v0011"] else ["m0002", null]))
+	var vehicles := [
+		{
+			"id": "test-car", "wheel_count": 4, "body": "v0001", "size_m": [4.2, 1.8, 1.4],
+			"wheels": [
+				_wheel("FL", "v0002", 1.3, 0.8, true), _wheel("FR", "v0003", 1.3, -0.8, true),
+				_wheel("RL", "v0004", -1.3, 0.8, false), _wheel("RR", "v0005", -1.3, -0.8, false),
+			],
+		},
+		{
+			"id": "test-large", "wheel_count": 4, "body": "v0006", "size_m": [5.2, 1.95, 1.5],
+			"wheels": [
+				_wheel("FL", "v0007", 1.6, 0.9, true), _wheel("FR", "v0008", 1.6, -0.9, true),
+				# The rear wheels say they steer too (some blueprints do); only the front ones may.
+				_wheel("RL", "v0009", -1.6, 0.9, true), _wheel("RR", "v0010", -1.6, -0.9, true),
+			],
+		},
+		{
+			"id": "test-bike", "wheel_count": 2, "body": "v0011", "size_m": [1.8, 1.1, 0.5],
+			"wheels": [_wheel("F", "v0012", 0.7, 0.0, true), _wheel("R", "v0013", -0.7, 0.0, false)],
+		},
+	]
+	var table := {
+		"schema_version": version, "kind": "vehicles", "frame": "vehicle frame", "vehicles": vehicles,
+	}
+	var files := [
+		["LICENSES", "Attribution: CARLA Simulator, CVC/UAB, https://carla.org\nLOCAL USE ONLY\n".to_utf8_buffer()],
+		["materials.json", _json(materials)],
+		["meshes.json", _json({"schema_version": version, "kind": "vehicles", "meshes": meshes})],
+		["vehicles.json", _json(table)],
+		["textures/t0001.png", png(64, Color(0.2, 0.3, 0.9))],
+		["textures/t0002.png", png(16, Color(0.5, 0.5, 1.0))],
+	]
+	for mesh: Dictionary in meshes:
+		files.append([mesh.file, tetra()])
+	var records := []
+	for file: Array in files:
+		var data: PackedByteArray = file[1]
+		records.append({"path": file[0], "bytes": data.size(), "sha256": _sha256(data)})
+	var manifest := {
+		"schema_version": version, "format": "carsymart", "kind": "vehicles", "stage": "vehicles",
+		"licence": "LOCAL USE ONLY (synthetic)", "redistribution": "restricted",
+		"ships_in_distribution": false, "third_party_content": "yes_trademarks",
+		"licence_scope": "local_use_only", "files": records,
 	}
 	files.append(["MANIFEST.json", _json(manifest)])
 	return tar(files)
