@@ -96,8 +96,6 @@ var _loading_report := {}
 ## fallback message stays; variables so that tests and measurements can change them.
 var loading_budget_ms := LOADING_BUDGET_MS
 var loading_message_ms := LOADING_MESSAGE_MS
-## Texture decoders while the screen is up: every core but one (the game itself runs later).
-var loading_decoders := clampi(OS.get_processor_count() - 1, 2, 8)
 ## F1: the help and the full traffic lines in the HUD.
 var _details := false
 
@@ -545,7 +543,6 @@ func _begin_loading(map_id: String) -> void:
 	_loading_report = {}
 	# Nothing else needs the frame: a bigger budget loads faster.
 	_art.frame_budget_ms = loading_budget_ms
-	_art.max_decoders = loading_decoders
 	_loading_screen.begin(Menu.map_title(map_id))
 	_loading_screen.show_progress(0.0, _loading_status(0.0))
 
@@ -574,7 +571,6 @@ func _process_loading() -> void:
 		}
 		print("art: loading screen up for %d ms" % _loading_report.ms)
 		_art.frame_budget_ms = _art.FRAME_BUDGET_MS
-		_art.max_decoders = _art.MAX_DECODERS
 		_end_loading()
 		return
 	var fraction: float = _art.ready_progress()

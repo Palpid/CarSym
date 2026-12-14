@@ -105,7 +105,7 @@ var package := ArtPackage.new()
 var quality := "low"
 ## Time a frame may spend on the work; the game raises it while its loading screen is up.
 var frame_budget_ms := FRAME_BUDGET_MS
-## Decoders running at once; the game raises it while its loading screen is up.
+## Decoders running at once.
 var max_decoders := MAX_DECODERS
 
 var _path := ""

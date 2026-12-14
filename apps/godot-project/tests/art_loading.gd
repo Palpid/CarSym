@@ -216,8 +216,10 @@ func _check_screen_and_pause(main: Node3D) -> void:
 	var tick: int = main.drive(0.0, 0.0, 0.0, 0.0).tick
 	var last := -1.0
 	var steps := 0
-	while not art.is_ready() and steps < 400:
+	var deadline := Time.get_ticks_msec() + 30000
+	while not art.is_ready() and Time.get_ticks_msec() < deadline:
 		art.step(0.5)
+		OS.delay_msec(1)
 		main._process(DT)
 		check(art.ready_progress() >= last, "progress never goes down")
 		last = art.ready_progress()
@@ -298,7 +300,10 @@ func _check_real() -> void:
 	main.set_process(true)
 	await process_frame
 	check(main.install_map(town05), "installs Town05")
-	for entry: Array in [["low", 1, 5.0], ["low", 1, 5.0], ["low", 1, 30.0], ["full", 2, 5.0], ["full", 2, 30.0]]:
+	var plan := [["low", 1, 5.0], ["low", 1, 5.0], ["low", 1, 30.0], ["full", 2, 5.0], ["full", 2, 30.0]]
+	if OS.get_environment("SMOKE_REAL_ONLY_FULL") != "":
+		plan = [["full", 2, 30.0]]
+	for entry: Array in plan:
 		await _measure_real(main, entry[0], entry[1], entry[2])
 	# Cancel in the middle of the full load, then once more: a new drive loads again.
 	for attempt in 2:
@@ -324,8 +329,6 @@ func _check_real() -> void:
 func _measure_real(main: Node3D, quality: String, index: int, budget_ms: float) -> void:
 	main.open_menu()
 	main.loading_budget_ms = budget_ms
-	if OS.get_environment("SMOKE_DECODERS").is_valid_int():
-		main.loading_decoders = OS.get_environment("SMOKE_DECODERS").to_int()
 	main.menu.art_option.select(index)
 	var started := Time.get_ticks_msec()
 	main.menu.drive_button.pressed.emit()
