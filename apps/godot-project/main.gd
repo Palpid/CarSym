@@ -7,6 +7,7 @@ const Menu := preload("res://menu.gd")
 const Look := preload("res://look.gd")
 const Car := preload("res://car.gd")
 const Traffic := preload("res://traffic.gd")
+const LoadingScreen := preload("res://loading_screen.gd")
 
 const SEED := 1
 const CHASE_DISTANCE := 9.0
@@ -14,8 +15,9 @@ const CHASE_HEIGHT := 3.5
 ## Vehicles asked for when traffic is switched on, and the step of [ and ].
 const TRAFFIC_DEFAULT := 40
 const TRAFFIC_STEP := 10
+## Shown only with F1 (`set_details`); the drive HUD is the speed line and what must be said.
 const HELP := (
-	"W/S/A/D o flechas · E marcha atrás · C cámara · G grabar · R reiniciar · Esc menú\n"
+	"W/S/A/D o flechas · E marcha atrás · C cámara · G grabar · R reiniciar · Esc menú · F1 ocultar ayuda\n"
 	+ "T tráfico y semáforos (reinicia el recorrido, sin grabación) · [ ] menos/más coches\n"
 	+ "Mando: gatillos y stick · Y marcha · RB cámara · X grabar · Start reiniciar · Back menú"
 )
@@ -34,11 +36,19 @@ const ACTIONS := {
 	"traffic_more": [[KEY_BRACKETRIGHT, KEY_KP_ADD, KEY_EQUAL], -1, -1, 0.0],
 	"traffic_less": [[KEY_BRACKETLEFT, KEY_KP_SUBTRACT, KEY_MINUS], -1, -1, 0.0],
 	"menu": [[KEY_ESCAPE], JOY_BUTTON_BACK, -1, 0.0],
+	"details": [[KEY_F1], -1, -1, 0.0],
 }
 
 ## The optional art of the map (docs/ART_PACKAGE.md, "Godot loader"): the script
 ## is loaded only when a package is found, so that without one nothing changes.
 const ART_LOADER := "res://art_loader.gd"
+## While the loading screen is up nothing else needs the frame, so the loader may take more of it.
+const LOADING_BUDGET_MS := 30.0
+## No progress for this long, or this long in all, and the drive goes on without art.
+const LOADING_STALL_MS := 30000
+const LOADING_TIMEOUT_MS := 180000
+## How long the fallback message stays on the loading screen.
+const LOADING_MESSAGE_MS := 3000
 
 var bridge := SimBridge.new()
 var gear := 1
@@ -73,6 +83,23 @@ var _art_quality := "off"
 var _art: Node3D
 var _art_note := ""
 var _ground_height := 0.0
+## The loading screen of the art, shown from the start of a drive until the art
+## is ready (or fails, stalls or is cancelled). The simulation is not stepped meanwhile.
+var _loading_screen: Control
+var _loading := false
+var _loading_started_ms := 0
+var _loading_progress_ms := 0
+var _loading_last_progress := 0.0
+var _loading_message_until_ms := 0
+var _loading_report := {}
+## The loader's frame budget while the loading screen is up, and how long the
+## fallback message stays; variables so that tests and measurements can change them.
+var loading_budget_ms := LOADING_BUDGET_MS
+var loading_message_ms := LOADING_MESSAGE_MS
+## Texture decoders while the screen is up: every core but one (the game itself runs later).
+var loading_decoders := clampi(OS.get_processor_count() - 1, 2, 8)
+## F1: the help and the full traffic lines in the HUD.
+var _details := false
 
 
 func _ready() -> void:
@@ -90,6 +117,12 @@ func _ready() -> void:
 	layer.add_child(_hud)
 	menu = Menu.new()
 	layer.add_child(menu)
+	# Above the HUD and the menu: nothing of the world shows through it.
+	var loading_layer := CanvasLayer.new()
+	loading_layer.layer = 10
+	add_child(loading_layer)
+	_loading_screen = LoadingScreen.new()
+	loading_layer.add_child(_loading_screen)
 	menu.drive_requested.connect(start_drive)
 	menu.install_requested.connect(install_map)
 	menu.map_selected.connect(_refresh_art)
@@ -101,9 +134,14 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if menu.visible:
 		return
+	if _loading:
+		_process_loading()
+		return
 	if Input.is_action_just_pressed("menu"):
 		open_menu()
 		return
+	if Input.is_action_just_pressed("details"):
+		set_details(not _details)
 	if Input.is_action_just_pressed("reset"):
 		reset()
 	if Input.is_action_just_pressed("camera"):
@@ -133,6 +171,7 @@ func _process(delta: float) -> void:
 
 ## Shows the menu with what the core offers; any running world ends.
 func open_menu() -> void:
+	_end_loading()
 	bridge.stop()
 	_clear_stage()
 	_clear_art()
@@ -235,16 +274,14 @@ func drive(delta: float, throttle: float, brake: float, steer: float) -> Diction
 		var state := "Marcha " + ("D" if gear > 0 else "R")
 		if frame.has("replay"):
 			state = _replay_state(frame)
-		_hud.text = "%d km/h   %s   Choques %d\n%s" % [
-			roundi(actor.speed * 3.6), state, frame.collisions, HELP
-		]
+		_hud.text = "%d km/h   %s   Choques %d" % [roundi(actor.speed * 3.6), state, frame.collisions]
+		if _details:
+			_hud.text += "\n" + HELP
 		if _note:
 			_hud.text += "\n" + _note
-		_hud.text += "\n" + traffic_text()
-		if _art != null:
-			_hud.text += "\n" + _art.hud_text()
-		elif _art_note:
-			_hud.text += "\n" + _art_note
+		var traffic := traffic_text() if _details else traffic_summary()
+		if not traffic.is_empty():
+			_hud.text += "\n" + traffic
 	# A frame that takes no time, as after a reset, snaps the camera into place.
 	_place_camera(1.0 - exp(-6.0 * delta) if delta > 0.0 else 1.0)
 	return frame
@@ -293,6 +330,25 @@ func traffic_on() -> bool:
 
 func traffic_count() -> int:
 	return _traffic_count
+
+
+## The one line of traffic that the drive HUD keeps: how many vehicles, and that
+## the signal plans are made up; or only the core's refusal. Empty with no traffic.
+func traffic_summary() -> String:
+	if _traffic == null:
+		return _traffic_note
+	var text := "Tráfico: %d coches · planes de semáforos SINTÉTICOS (inventados)" % _traffic.vehicle_count()
+	return text + ("\n" + _traffic_note if _traffic_note else "")
+
+
+## F1: shows or hides the help and the full traffic lines.
+func set_details(on: bool) -> void:
+	_details = on
+	_show_traffic_note()
+
+
+func details() -> bool:
+	return _details
 
 
 ## The HUD lines about traffic: how many, the signal mode, and that the signal
@@ -404,12 +460,7 @@ func _refresh_art(map_id: String) -> void:
 	var script := _art_script()
 	if script != null and not map_id.is_empty():
 		_art_path = script.find_package(map_id)
-	var credits := ""
-	var notice := ""
-	if script != null:
-		credits = script.CREDITS
-		notice = script.NOTICE
-	menu.show_art(map_id.capitalize().replace(" ", ""), _art_path, credits, notice)
+	menu.show_art(Menu.map_title(map_id), _art_path)
 
 
 ## The loader script, or null when the extension has no art support.
@@ -419,16 +470,27 @@ func _art_script() -> Script:
 	return load(ART_LOADER)
 
 
+## Why the last art could not be drawn; never on screen, only in the log and here.
+func art_note() -> String:
+	return _art_note
+
+
+## Stops the art and takes it out. The loader is told to stop and joins its
+## threads first (`cancel`), leaves the tree, and is freed once the frame is over:
+## never `free()` from inside a callback of the tree.
 func _clear_art() -> void:
 	if _art != null:
-		_art.free()
+		_art.cancel()
+		if _art.get_parent() != null:
+			_art.get_parent().remove_child(_art)
+		_art.queue_free()
 	_art = null
 	_art_note = ""
 
 
-## Draws the art around the car when the player chose it. The loader keeps
-## working over the next frames, so this never waits for it. A reset keeps what
-## was built; a different choice starts again.
+## Draws the art around the car when the player chose it. A new loader brings up
+## the loading screen and the world stays paused until the art is ready; a reset
+## keeps what was built, a different choice starts again.
 func _update_art() -> void:
 	if _replay or _art_quality == "off" or _art_path.is_empty() or _failed:
 		_clear_art()
@@ -446,6 +508,7 @@ func _update_art() -> void:
 	elif opened.map != wanted:
 		_art_note = "Arte no disponible: el paquete es de otro mapa"
 	if _art_note:
+		push_warning(_art_note)
 		loader.free()
 		return
 	_art = loader
@@ -453,6 +516,116 @@ func _update_art() -> void:
 	_art.start(_art_quality, Vector2(_car.position.x, -_car.position.z), _ground_height)
 	_art.cover_ground(_stage_root)
 	_art.lower_road(_road)
+	_begin_loading(wanted)
+
+
+# --- Loading screen -----------------------------------------------------------
+
+
+func is_loading() -> bool:
+	return _loading
+
+
+func loading_screen() -> Control:
+	return _loading_screen
+
+
+## What the last loading screen did, for tests and the log: `result` (ready,
+## cancelled, timeout), `ms` and the art's `ready_ms`.
+func loading_report() -> Dictionary:
+	return _loading_report
+
+
+func _begin_loading(map_id: String) -> void:
+	_loading = true
+	_loading_started_ms = Time.get_ticks_msec()
+	_loading_progress_ms = _loading_started_ms
+	_loading_last_progress = 0.0
+	_loading_message_until_ms = 0
+	_loading_report = {}
+	# Nothing else needs the frame: a bigger budget loads faster.
+	_art.frame_budget_ms = loading_budget_ms
+	_art.max_decoders = loading_decoders
+	_loading_screen.begin(Menu.map_title(map_id))
+	_loading_screen.show_progress(0.0, _loading_status(0.0))
+
+
+func _loading_status(fraction: float) -> String:
+	return "Cargando arte de %s… %d %%" % [Menu.map_title(_world.map.package), floori(fraction * 100.0)]
+
+
+## One frame of loading: no input reaches the simulation, which is not stepped.
+func _process_loading() -> void:
+	if _loading_message_until_ms > 0:
+		# A fallback message is being read; then the drive goes on without art.
+		if Time.get_ticks_msec() >= _loading_message_until_ms:
+			_end_loading()
+		return
+	if Input.is_action_just_pressed("menu") or _loading_screen.take_cancel():
+		_cancel_loading()
+		return
+	if _art == null:
+		_end_loading()
+		return
+	var now := Time.get_ticks_msec()
+	if _art.is_ready():
+		_loading_report = {
+			"result": "ready", "ms": now - _loading_started_ms, "ready_ms": _art.stats().ready_ms,
+		}
+		print("art: loading screen up for %d ms" % _loading_report.ms)
+		_art.frame_budget_ms = _art.FRAME_BUDGET_MS
+		_art.max_decoders = _art.MAX_DECODERS
+		_end_loading()
+		return
+	var fraction: float = _art.ready_progress()
+	if fraction > _loading_last_progress:
+		_loading_last_progress = fraction
+		_loading_progress_ms = now
+	if now - _loading_progress_ms > loading_stall_ms() or now - _loading_started_ms > loading_timeout_ms():
+		_give_up_loading()
+		return
+	_loading_screen.show_progress(fraction, _loading_status(fraction))
+
+
+## Esc or the Cancel button: the art stops and the menu comes back.
+func _cancel_loading() -> void:
+	var elapsed := Time.get_ticks_msec() - _loading_started_ms
+	open_menu()
+	_loading_report = {"result": "cancelled", "ms": elapsed}
+	menu.show_status("Carga del arte cancelada.", false)
+
+
+## The art stalled or took too long: it is dropped, the world starts again
+## without it (nothing has moved) and the screen says so for a few seconds.
+func _give_up_loading() -> void:
+	var elapsed := Time.get_ticks_msec() - _loading_started_ms
+	var message := "La carga del arte no avanza; se conduce sin arte."
+	push_warning("art: loading gave up after %d ms at %d %%" % [elapsed, floori(_loading_last_progress * 100.0)])
+	_art_quality = "off"
+	reset()
+	_art_note = message
+	_loading_report = {"result": "timeout", "ms": elapsed}
+	_loading_screen.show_message(message)
+	_loading_message_until_ms = Time.get_ticks_msec() + loading_message_ms
+
+
+func _end_loading() -> void:
+	_loading = false
+	_loading_message_until_ms = 0
+	_loading_screen.end()
+
+
+func loading_stall_ms() -> int:
+	return _env_ms("CARSYM_ART_STALL_S", LOADING_STALL_MS)
+
+
+func loading_timeout_ms() -> int:
+	return _env_ms("CARSYM_ART_TIMEOUT_S", LOADING_TIMEOUT_MS)
+
+
+func _env_ms(name: String, default_ms: int) -> int:
+	var given := OS.get_environment(name)
+	return int(given.to_float() * 1000.0) if given.is_valid_float() else default_ms
 
 
 func _refresh_catalog(select: String) -> void:

@@ -25,15 +25,21 @@ var drive_button := Button.new()
 var recording_option := OptionButton.new()
 var replay_button := Button.new()
 var install_button := Button.new()
+var credits_button := Button.new()
 var quit_button := Button.new()
 var file_dialog := FileDialog.new()
 
+var _credits_screen := preload("res://credits_screen.gd").new()
 var _status := Label.new()
 ## Only visible when an art package for the selected map exists.
 var _art_box := VBoxContainer.new()
 var _art_title := Label.new()
-var _art_note := Label.new()
 var _maps: Array = []
+
+
+## The name shown for a map id (menu and loading screen).
+static func map_title(id: String) -> String:
+	return MAP_NAMES.get(id, id.capitalize().replace(" ", ""))
 
 
 func _init() -> void:
@@ -68,12 +74,18 @@ func _init() -> void:
 	column.add_child(replay_button)
 	install_button.text = "Instalar mapa desde archivo…"
 	column.add_child(install_button)
+	credits_button.text = "Créditos"
+	column.add_child(credits_button)
 	quit_button.text = "Salir"
 	column.add_child(quit_button)
+	var hint := _label("Al conducir, F1 muestra la ayuda y los detalles.", 13)
+	hint.modulate = Color(0.7, 0.7, 0.75)
+	column.add_child(hint)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(560.0, 60.0)
 	column.add_child(_status)
 
+	add_child(_credits_screen)
 	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	file_dialog.title = "Instalar un mapa"
@@ -88,6 +100,8 @@ func _init() -> void:
 	)
 	drive_button.pressed.connect(_request_drive)
 	install_button.pressed.connect(func() -> void: file_dialog.popup_centered())
+	credits_button.pressed.connect(func() -> void: _credits_screen.open())
+	_credits_screen.closed.connect(func() -> void: take_focus())
 	quit_button.pressed.connect(func() -> void: quit_requested.emit())
 	replay_button.pressed.connect(
 		func() -> void:
@@ -154,14 +168,13 @@ func _show_vehicles(vehicles: Array, selected_id: String) -> void:
 
 
 ## Shows (or hides, with an empty `path`) the art option of the selected map.
-## `credits` and `notice` are the texts the loader owns, shown as they are.
-func show_art(map_name: String, path: String, credits: String, notice: String) -> void:
+## The credit and the notice are not shown on screen, only logged by the loader.
+func show_art(map_name: String, path: String) -> void:
 	_art_box.visible = not path.is_empty()
 	if path.is_empty():
 		art_option.select(0)
 		return
 	_art_title.text = "Arte de %s (experimental)" % map_name
-	_art_note.text = "%s\n%s" % [credits, notice]
 	art_option.tooltip_text = path
 
 
@@ -200,6 +213,10 @@ func show_status(message: String, is_error: bool) -> void:
 
 func status() -> String:
 	return _status.text
+
+
+func credits_screen() -> Control:
+	return _credits_screen
 
 
 func take_focus() -> void:
@@ -248,11 +265,6 @@ func _build_art_row() -> void:
 		art_option.add_item(label)
 	art_option.select(0)
 	_art_box.add_child(art_option)
-	_art_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_art_note.custom_minimum_size = Vector2(560.0, 0.0)
-	_art_note.add_theme_font_size_override("font_size", 13)
-	_art_note.modulate = Color(0.85, 0.85, 0.7)
-	_art_box.add_child(_art_note)
 
 
 func _label(text: String, size: int) -> Label:

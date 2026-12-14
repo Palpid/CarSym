@@ -380,7 +380,10 @@ func _check_recording(main: Node3D) -> void:
 func _check_traffic(main: Node3D) -> void:
 	main.reset()
 	check(not main.traffic_on() and main.traffic_view() == null, "no traffic at first")
-	check(main.hud_text().contains("Tráfico: desactivado"), "HUD: " + main.hud_text())
+	check(not main.hud_text().contains("Tráfico"), "the plain HUD says nothing of traffic: " + main.hud_text())
+	check(not main.hud_text().contains("Mando"), "nor does it show the help: " + main.hud_text())
+	main.set_details(true)
+	check(main.hud_text().contains("Tráfico: desactivado") and main.hud_text().contains("Esc menú"), "F1 details: " + main.hud_text())
 	main.drive(DT, 1.0, 0.0, 0.0)
 	await _tap(main, KEY_T)
 	check(main.traffic_on(), "T switches traffic on")
@@ -391,6 +394,10 @@ func _check_traffic(main: Node3D) -> void:
 	for i in 300:
 		main.drive(DT, 0.0, 0.0, 0.0)
 	_compare_with_core(main, 40)
+	main.set_details(false)
+	var short: String = main.hud_text()
+	check(short.contains("SINTÉTICOS") and short.split("\n").size() == 2, "the plain HUD keeps one traffic line, synthetic plans said: " + short)
+	main.set_details(true)
 	var hud: String = main.hud_text()
 	check(hud.contains("Tráfico: %d coches" % view.vehicle_count()), "HUD count: " + hud)
 	check(hud.contains("modo synthetic"), "HUD signal mode: " + hud)

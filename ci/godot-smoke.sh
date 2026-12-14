@@ -46,8 +46,14 @@ export SMOKE_ART_DIR=$scratch/art
 export CARSYM_ART_PACKAGE=$scratch/art/absent.carsymart
 run --script res://tests/art_smoke.gd
 rg -qx 'ART SMOKE OK' "$log" || { echo "the art smoke test did not finish" >&2; exit 1; }
+# The credits screen, and leaving the art while it loads (the loading screen, the
+# "locked object" regression, the cancel, the fallback, determinism).
+run --script res://tests/credits.gd
+rg -qx 'CREDITS OK' "$log" || { echo "the credits test did not finish" >&2; exit 1; }
 unset CARSYM_ART_PACKAGE
 export SMOKE_TOWN05=$PWD/assets/maps/town05/town05.carsymmap
+run --script res://tests/art_loading.gd
+rg -q '^ART LOADING OK' "$log" || { echo "the art loading test did not finish" >&2; exit 1; }
 run --script res://tests/art_real.gd
 rg -q '^(ART REAL OK|SKIPPED art_real)' "$log" || { echo "the real art test did not finish" >&2; exit 1; }
 

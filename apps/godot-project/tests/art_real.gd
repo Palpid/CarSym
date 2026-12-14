@@ -111,5 +111,4 @@ func _measure(main: Node3D, quality: String, path: String) -> void:
 		+ "%.0f MiB of textures, static memory %.0f MiB, %.2f ms per frame afterwards (headless, no GPU)"
 		% [stats.texture_bytes / 1048576.0, OS.get_static_memory_usage() / 1048576.0, steady_ms]
 	)
-	main.art().free()
-	main._art = null
+	main._clear_art()

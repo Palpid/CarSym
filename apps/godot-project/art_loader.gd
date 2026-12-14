@@ -11,6 +11,11 @@ extends Node3D
 
 signal finished
 
+## Textures and groups count as "ready" (what the loading screen waits for) once
+## every mesh group is built and every texture wanted by a group whose cell lies
+## within this many metres of the centre has arrived. The rest keeps streaming.
+const NEAR_RADIUS := 120.0
+
 ## Where the package may be, in this order: the environment variable, the
 ## command line (`-- --art-package=PATH`), the data directory of the player and,
 ## in a checkout, `data/raw`.
@@ -19,9 +24,10 @@ const ENV_RADIUS := "CARSYM_ART_RADIUS"
 const CLI_PACKAGE := "--art-package="
 const EXTENSION := ".carsymart"
 
-## What "Arte de CARLA" says wherever the art is shown.
-const CREDITS := "Arte: CARLA Simulator, CVC/UAB, https://carla.org"
-const NOTICE := "Experimental: pendiente de verificación, solo local, no se distribuye."
+## What the log says when the art is loaded (never shown on screen).
+const Credits := preload("res://credits.gd")
+const CREDITS := Credits.CARLA
+const NOTICE := Credits.ART_NOTICE
 
 ## Per quality: radius around the spawn point in metres (0 for the whole map),
 ## the longest side of a texture, which texture slots are read, the budget of
@@ -51,8 +57,56 @@ const GROUND_COLOR := Color(0.33, 0.36, 0.29)
 ## How far the road of the simulation is drawn below the road of the art, in metres.
 const ROAD_LOWERING := 0.05
 
+## What the texture threads run. It is not the node: a thread that runs a method
+## of an object keeps that object locked (it "can't be freed") for as long as the
+## call lasts, which made leaving the menu while loading fail. Everything the
+## threads share lives here, behind its mutex.
+class Worker:
+	extends RefCounted
+
+	var path := ""
+	var compress := true
+	var cancelled := false
+	var mutex := Mutex.new()
+	var decoded: Array = []
+
+	## Worker thread: only files and images here, nothing of the scene tree.
+	func decode(job: Dictionary) -> void:
+		var began := Time.get_ticks_usec()
+		var image: Image = null
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file != null and not cancelled:
+			file.seek(job.offset)
+			var bytes := file.get_buffer(job.size)
+			var loaded := Image.new()
+			if not cancelled and loaded.load_png_from_buffer(bytes) == OK and loaded.get_width() > 0:
+				image = loaded
+				var width := image.get_width()
+				var height := image.get_height()
+				var side := maxi(width, height)
+				if side > job.max_side and not cancelled:
+					var shrink := float(job.max_side) / float(side)
+					image.resize(maxi(1, roundi(width * shrink)), maxi(1, roundi(height * shrink)), Image.INTERPOLATE_TRILINEAR)
+				if not cancelled:
+					image.generate_mipmaps()
+				if compress and not cancelled:
+					# Block compression is a quarter to an eighth of the memory. When this
+					# build cannot do it, the image stays as it is.
+					image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL if job.normal else Image.COMPRESS_SOURCE_GENERIC)
+		mutex.lock()
+		decoded.append({
+			"serial": job.serial, "key": job.key, "image": image, "estimate": job.estimate,
+			"ms": (Time.get_ticks_usec() - began) / 1000.0,
+		})
+		mutex.unlock()
+
+
 var package := ArtPackage.new()
 var quality := "low"
+## Time a frame may spend on the work; the game raises it while its loading screen is up.
+var frame_budget_ms := FRAME_BUDGET_MS
+## Decoders running at once; the game raises it while its loading screen is up.
+var max_decoders := MAX_DECODERS
 
 var _path := ""
 var _info := {}
@@ -71,19 +125,25 @@ var _resolved := {}
 var _ready_textures := {}
 var _queue: Array = []
 var _in_flight := 0
-var _mutex := Mutex.new()
-var _decoded: Array = []
+var _worker: Worker
 var _threads := {}
 var _serial := 0
 var _texture_bytes := 0
 var _started_ms := 0
 var _done := false
 var _running := false
+var _cancelled := false
+## Ready: every group built and the near textures there (see NEAR_RADIUS).
+var _art_ready := false
+var _near_keys := {}
+var _near_resolved := 0
+var _building_near := false
+var _ready_high := 0.0
 var _config := {}
 var _stats := {
 	"groups": 0, "instances": 0, "meshes": 0, "surfaces": 0, "materials": 0,
 	"textures_requested": 0, "textures_loaded": 0, "textures_failed": 0,
-	"textures_skipped": 0, "texture_bytes": 0, "load_ms": 0, "build_ms": 0,
+	"textures_skipped": 0, "texture_bytes": 0, "load_ms": 0, "ready_ms": 0, "build_ms": 0,
 	"main_mesh_ms": 0.0, "main_texture_ms": 0.0, "worker_ms": 0.0, "worst_step_ms": 0.0,
 }
 
@@ -139,10 +199,16 @@ func start(wanted_quality: String, center: Vector2, ground_height: float, overri
 	if from_env.is_valid_float():
 		radius = from_env.to_float()
 	_started_ms = Time.get_ticks_msec()
+	print("art: %s (quality %s)" % [log_text(), quality])
 	_groups = package.groups(center.x, center.y, radius if radius > 0.0 else -1.0, CELL)
 	_next_group = 0
 	_done = false
+	_art_ready = false
+	_cancelled = false
 	_running = true
+	_worker = Worker.new()
+	_worker.path = _path
+	_worker.compress = _config.compress
 	_stats.groups = _groups.size()
 	for group: Dictionary in _groups:
 		_stats.instances += group.count
@@ -154,18 +220,35 @@ func _ready() -> void:
 	set_process(_running)
 
 
-## Leaving the scene (the menu) ends the work: no new decoder starts, and the
-## running ones are joined, which takes a fraction of a second at most.
+## Leaving the scene ends the work (see `cancel`).
 func _exit_tree() -> void:
+	cancel()
+
+
+## Stops the work for good: no new decoder starts, the running ones are told to
+## stop and joined (they check between the steps of a texture, so it takes a
+## fraction of a second at most), and what they produced is dropped. Safe to call
+## twice, from `_process` and from `_exit_tree`; afterwards the node can be freed.
+func cancel() -> void:
 	_running = false
+	_cancelled = true
 	_queue.clear()
+	if _worker != null:
+		_worker.cancelled = true
 	for thread: Thread in _threads.values():
-		thread.wait_to_finish()
+		if thread.is_started():
+			thread.wait_to_finish()
 	_threads.clear()
+	_in_flight = 0
+	if _worker != null:
+		_worker.mutex.lock()
+		_worker.decoded.clear()
+		_worker.mutex.unlock()
+	set_process(false)
 
 
 func _process(_delta: float) -> void:
-	step(FRAME_BUDGET_MS)
+	step(frame_budget_ms)
 
 
 ## Does a little of the work, at most about `budget_ms` of the main thread.
@@ -186,6 +269,9 @@ func step(budget_ms: float) -> bool:
 	_pump_decoders()
 	_stats.worst_step_ms = maxf(_stats.worst_step_ms, (Time.get_ticks_usec() - step_from) / 1000.0)
 	_stats.build_ms = Time.get_ticks_msec() - _started_ms
+	if not _art_ready and _next_group >= _groups.size() and _near_resolved >= _near_keys.size():
+		_art_ready = true
+		_stats.ready_ms = Time.get_ticks_msec() - _started_ms
 	if _next_group >= _groups.size() and _queue.is_empty() and _in_flight == 0 and _resolved.size() >= _requested.size():
 		_done = true
 		_running = false
@@ -214,6 +300,28 @@ func is_running() -> bool:
 	return _running
 
 
+func is_cancelled() -> bool:
+	return _cancelled
+
+
+## True once every group is built and the textures near the centre are there; the
+## game keeps its loading screen up until then.
+func is_ready() -> bool:
+	return _art_ready
+
+
+## 0 to 1 towards `is_ready`: groups built plus near textures arrived. It never
+## goes down (the near textures are only known as their groups are built) and is
+## 1 only when `is_ready`.
+func ready_progress() -> float:
+	if _art_ready:
+		return 1.0
+	var total := _groups.size() + _near_keys.size()
+	if total > 0:
+		_ready_high = maxf(_ready_high, minf(float(_next_group + _near_resolved) / float(total), 0.99))
+	return _ready_high
+
+
 func built_groups() -> Array:
 	return _built
 
@@ -234,10 +342,10 @@ func progress() -> float:
 	return float(_next_group + _resolved.size()) / float(total)
 
 
-## The HUD line while the art is shown.
-func hud_text() -> String:
-	var state := "completo" if _done else "cargando %d %%" % roundi(progress() * 100.0)
-	return "%s (calidad %s, %s)\n%s" % [CREDITS, quality_label(), state, NOTICE]
+## The credit and the notice, for the log only: they are never drawn on screen
+## (not in the menu, the loading screen or the HUD).
+func log_text() -> String:
+	return "%s | %s" % [CREDITS, NOTICE]
 
 
 func quality_label() -> String:
@@ -297,8 +405,8 @@ func _ground_material() -> StandardMaterial3D:
 
 
 func _build_group(group: Dictionary) -> void:
+	_building_near = group.distance <= NEAR_RADIUS
 	var mesh := _mesh_for(group)
-
 	if mesh == null:
 		return
 	var multi := MultiMesh.new()
@@ -420,6 +528,8 @@ func _want(material: BaseMaterial3D, slots: Dictionary, slot: String, property: 
 			_waiting[key].append([material, property])
 		return
 	_requested[key] = true
+	if _building_near:
+		_near_keys[key] = true
 	_waiting[key] = [[material, property]]
 	_stats.textures_requested += 1
 	_queue.append({"key": key, "id": id, "normal": property == "normal_texture"})
@@ -428,6 +538,8 @@ func _want(material: BaseMaterial3D, slots: Dictionary, slot: String, property: 
 ## Gives the texture to every material that was waiting for it.
 func _resolve(key: String, texture: Texture2D) -> void:
 	_resolved[key] = true
+	if _near_keys.has(key):
+		_near_resolved += 1
 	if texture != null:
 		_ready_textures[key] = texture
 		for entry: Array in _waiting[key]:
@@ -441,7 +553,7 @@ func _resolve(key: String, texture: Texture2D) -> void:
 
 func _pump_decoders() -> void:
 	var budget_bytes: int = _config.budget_mib * 1048576
-	while _in_flight < MAX_DECODERS and not _queue.is_empty():
+	while _in_flight < max_decoders and not _queue.is_empty():
 		var job: Dictionary = _queue.pop_front()
 		var info: Dictionary = _textures.get(job.id, {})
 		if info.is_empty() or _texture_bytes >= budget_bytes:
@@ -461,7 +573,7 @@ func _pump_decoders() -> void:
 		var thread := Thread.new()
 		_threads[_serial] = thread
 		_serial += 1
-		thread.start(_decode.bind(job), Thread.PRIORITY_LOW)
+		thread.start(_worker.decode.bind(job), Thread.PRIORITY_LOW)
 
 
 ## What a texture will take once shrunk, with mipmaps and block compression
@@ -471,42 +583,12 @@ func _estimate(info: Dictionary, max_side: int) -> int:
 	return int(side * side * 4 / 3)
 
 
-## Worker thread: only files and images here, nothing of the scene tree.
-func _decode(job: Dictionary) -> void:
-	var began := Time.get_ticks_usec()
-	var image: Image = null
-	var file := FileAccess.open(_path, FileAccess.READ)
-	if file != null:
-		file.seek(job.offset)
-		var bytes := file.get_buffer(job.size)
-		var loaded := Image.new()
-		if loaded.load_png_from_buffer(bytes) == OK and loaded.get_width() > 0:
-			image = loaded
-			var width := image.get_width()
-			var height := image.get_height()
-			var side := maxi(width, height)
-			if side > job.max_side:
-				var shrink := float(job.max_side) / float(side)
-				image.resize(maxi(1, roundi(width * shrink)), maxi(1, roundi(height * shrink)), Image.INTERPOLATE_TRILINEAR)
-			image.generate_mipmaps()
-			if _config.compress:
-				# Block compression is a quarter to an eighth of the memory. When this
-				# build cannot do it, the image stays as it is.
-				image.compress(Image.COMPRESS_S3TC, Image.COMPRESS_SOURCE_NORMAL if job.normal else Image.COMPRESS_SOURCE_GENERIC)
-	_mutex.lock()
-	_decoded.append({
-		"serial": job.serial, "key": job.key, "image": image, "estimate": job.estimate,
-		"ms": (Time.get_ticks_usec() - began) / 1000.0,
-	})
-	_mutex.unlock()
-
-
 ## Main thread: turns finished images into textures, within the time limit.
 func _collect_textures(limit_usec: int) -> void:
 	while Time.get_ticks_usec() < limit_usec:
-		_mutex.lock()
-		var result: Variant = _decoded.pop_front()
-		_mutex.unlock()
+		_worker.mutex.lock()
+		var result: Variant = _worker.decoded.pop_front()
+		_worker.mutex.unlock()
 		if result == null:
 			return
 		_in_flight -= 1
