@@ -67,3 +67,61 @@ fn the_real_package_opens_decodes_and_groups() {
         assert!(package.texture_entry(&texture.id).unwrap().size > 8);
     }
 }
+
+/// The local vehicle package: the environment variable, then `vehicles.carsymart`, then the
+/// largest `vehicles*.carsymart` next to the map packages.
+fn vehicles_path() -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("CARSYM_VEHICLE_ART_PACKAGE") {
+        return Some(PathBuf::from(given)).filter(|p| p.is_file());
+    }
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/raw/carla-content/art");
+    let exact = dir.join("vehicles.carsymart");
+    if exact.is_file() {
+        return Some(exact);
+    }
+    std::fs::read_dir(&dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "carsymart")
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("vehicles") && !n.contains("dev"))
+        })
+        .max_by_key(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
+}
+
+#[test]
+fn the_real_vehicle_package_opens_and_every_part_decodes() {
+    let Some(path) = vehicles_path() else {
+        println!("SKIPPED: no vehicle package (data/raw/carla-content/art/vehicles.carsymart)");
+        return;
+    };
+    let started = Instant::now();
+    let mut package = Package::open(File::open(&path).unwrap(), Limits::default()).unwrap();
+    let opened = started.elapsed();
+    assert_eq!(package.kind().name(), "vehicles");
+    assert_eq!(package.redistribution(), "restricted");
+    assert!(package.placements.is_empty());
+    assert!(!package.vehicles.is_empty());
+    let started = Instant::now();
+    let vehicles = package.vehicles.clone();
+    let mut triangles = 0;
+    for vehicle in &vehicles {
+        let mut parts = vec![vehicle.body.clone()];
+        parts.extend(vehicle.wheels.iter().map(|w| w.mesh.clone()));
+        for id in parts {
+            let blob = package.mesh(&id).unwrap();
+            triangles += blob.indices.len() / 3;
+            for surface in blob.surfaces(false) {
+                assert!(!surface.positions.is_empty());
+            }
+        }
+    }
+    println!(
+        "vehicle package: opened in {opened:?}, {} vehicles ({triangles} triangles) decoded in {:?}",
+        vehicles.len(),
+        started.elapsed()
+    );
+}

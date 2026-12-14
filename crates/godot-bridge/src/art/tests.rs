@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use super::blob::{self, to_godot};
 use super::container::{Container, Limits, valid_name};
 use super::error::ArtError;
-use super::package::{Package, Selection};
+use super::package::{Kind, Package, Selection};
 use super::transform::{apply, godot_matrix, is_mirrored};
 use crate::frame::sim_to_godot;
 
@@ -779,4 +779,182 @@ fn the_transforms_of_a_group_are_those_of_its_placements() {
         [2.0, 2.0, 2.0],
     );
     assert_eq!(overridden.transforms, expected.to_vec());
+}
+
+// ---- vehicle packages ------------------------------------------------------
+
+/// A vehicle package (schema 4, `kind: "vehicles"`) with one four-wheeled car whose
+/// body and four wheels are the tetrahedron, and one two-wheeler.
+struct VehicleFixture {
+    schema: i64,
+    kind: &'static str,
+    vehicles: String,
+}
+
+fn wheel(role: &str, mesh: &str, x: f32, y: f32, steered: bool) -> String {
+    format!(
+        r#"{{"wheel":"{role}","mesh":"{mesh}","position":[{x},{y},-0.3],"radius_m":0.3,"width_m":0.2,"steered":{steered}}}"#
+    )
+}
+
+impl VehicleFixture {
+    fn new() -> Self {
+        let wheels = [
+            wheel("FL", "v0002", 1.2, 0.8, true),
+            wheel("FR", "v0003", 1.2, -0.8, true),
+            wheel("RL", "v0004", -1.2, 0.8, false),
+            wheel("RR", "v0005", -1.2, -0.8, false),
+        ]
+        .join(",");
+        let bike = [
+            wheel("F", "v0007", 0.6, 0.0, true),
+            wheel("R", "v0008", -0.6, 0.0, false),
+        ]
+        .join(",");
+        let vehicles = format!(
+            r#"[{{"id":"test-car","wheel_count":4,"body":"v0001","wheels":[{wheels}],"size_m":[4.0,1.8,1.4]}},
+ {{"id":"test-bike","wheel_count":2,"body":"v0006","wheels":[{bike}],"size_m":[1.8,0.5,1.1]}}]"#
+        );
+        Self {
+            schema: 4,
+            kind: "vehicles",
+            vehicles,
+        }
+    }
+
+    fn build(&self) -> Vec<u8> {
+        let v = self.schema;
+        let ids = ["v0001", "v0002", "v0003", "v0004", "v0005", "v0006", "v0007", "v0008"];
+        let meshes: Vec<String> = ids
+            .iter()
+            .map(|id| {
+                format!(
+                    r#"{{"id":"{id}","file":"meshes/{id}.msh","bbox_min":[0,0,0],"bbox_max":[1,1,1],"slots":["m0001",null]}}"#
+                )
+            })
+            .collect();
+        let meshes = format!(
+            r#"{{"schema_version":{v},"kind":"vehicles","meshes":[{}]}}"#,
+            meshes.join(",")
+        );
+        let materials = format!(
+            r#"{{"schema_version":{v},"kind":"vehicles","materials":[
+ {{"id":"m0001","blend_mode":"opaque","two_sided":false,"base_color_factor":[1,1,1,1],"roughness":null,"metallic":null,"textures":{{}}}}],
+ "textures":[]}}"#
+        );
+        let vehicles = format!(
+            r#"{{"schema_version":{v},"kind":"vehicles","frame":"vehicle frame","vehicles":{}}}"#,
+            self.vehicles
+        );
+        let mesh = tetra();
+        let licences = "Attribution: CARLA Simulator, CVC/UAB, https://carla.org\n";
+        let mut files: Vec<(String, &[u8])> = vec![
+            ("LICENSES".into(), licences.as_bytes()),
+            ("materials.json".into(), materials.as_bytes()),
+            ("meshes.json".into(), meshes.as_bytes()),
+            ("vehicles.json".into(), vehicles.as_bytes()),
+        ];
+        for id in ids {
+            files.push((format!("meshes/{id}.msh"), mesh.as_slice()));
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let records: Vec<String> = files
+            .iter()
+            .map(|(name, data)| {
+                format!(
+                    r#"{{"path":"{name}","bytes":{},"sha256":"{}"}}"#,
+                    data.len(),
+                    hex(data)
+                )
+            })
+            .collect();
+        let manifest = format!(
+            r#"{{"schema_version":{v},"format":"carsymart","kind":"{}","stage":"vehicles","licence":"LOCAL USE ONLY","redistribution":"restricted","files":[{}]}}"#,
+            self.kind,
+            records.join(",")
+        );
+        let mut entries: Vec<(&str, &[u8])> =
+            files.iter().map(|(n, d)| (n.as_str(), *d)).collect();
+        entries.push(("MANIFEST.json", manifest.as_bytes()));
+        tar(&entries)
+    }
+}
+
+#[test]
+fn a_vehicle_package_opens_with_its_vehicles_and_no_placements() {
+    let mut package = open(VehicleFixture::new().build()).unwrap();
+    assert_eq!(package.kind(), Kind::Vehicles);
+    assert_eq!(package.kind().name(), "vehicles");
+    assert_eq!(package.vehicles.len(), 2);
+    assert!(package.placements.is_empty());
+    assert!(package.bounds().is_none());
+    let car = &package.vehicles[0];
+    assert_eq!((car.id.as_str(), car.wheel_count, car.wheels.len()), ("test-car", 4, 4));
+    assert!(car.wheels[0].steered && !car.wheels[2].steered);
+    assert_eq!(car.size_m, [4.0, 1.8, 1.4]);
+    assert!(package.mesh("v0001").is_ok());
+    assert_eq!(package.redistribution(), "restricted");
+    assert_eq!(package.map(), "");
+    // A map package is still a map package.
+    let map = open(Fixture::new().build()).unwrap();
+    assert_eq!(map.kind(), Kind::Map);
+    assert!(map.vehicles.is_empty());
+}
+
+#[test]
+fn a_vehicle_package_is_not_read_with_the_wrong_version_or_kind() {
+    for schema in [1, 3, 5] {
+        let mut fixture = VehicleFixture::new();
+        fixture.schema = schema;
+        assert!(
+            matches!(open(fixture.build()), Err(ArtError::Version { found, expected: 4 }) if found == schema),
+            "schema {schema}"
+        );
+    }
+    let mut fixture = VehicleFixture::new();
+    fixture.kind = "ships";
+    assert!(matches!(open(fixture.build()), Err(ArtError::Json { .. })));
+}
+
+#[test]
+fn inconsistent_vehicle_tables_are_typed_errors() {
+    let car = VehicleFixture::new().vehicles;
+    let broken = [
+        // a mesh that is not in the package
+        car.replace("v0002", "v0999"),
+        // a mesh that serves two parts
+        car.replace(r#""mesh":"v0003""#, r#""mesh":"v0002""#),
+        // a role that is not one of the four, and a role twice
+        car.replace(r#""wheel":"FL""#, r#""wheel":"X""#),
+        car.replace(r#""wheel":"FR""#, r#""wheel":"FL""#),
+        // the wheel count does not fit the wheels
+        car.replace(r#""wheel_count":4"#, r#""wheel_count":3"#),
+        // numbers out of range
+        car.replace(r#""radius_m":0.3"#, r#""radius_m":-1"#),
+        car.replace("[4.0,1.8,1.4]", "[4.0,1.8,0.0]"),
+        // a vehicle twice
+        car.replace("test-bike", "test-car"),
+    ];
+    for (i, vehicles) in broken.into_iter().enumerate() {
+        let mut fixture = VehicleFixture::new();
+        fixture.vehicles = vehicles;
+        assert!(
+            matches!(
+                open(fixture.build()),
+                Err(ArtError::Unknown { .. } | ArtError::Inconsistent(_))
+            ),
+            "case {i}"
+        );
+    }
+    let mut fixture = VehicleFixture::new();
+    fixture.vehicles = "{not json".into();
+    assert!(matches!(open(fixture.build()), Err(ArtError::Json { .. })));
+}
+
+#[test]
+fn every_cut_of_a_vehicle_package_is_an_error_not_a_panic() {
+    let bytes = VehicleFixture::new().build();
+    for cut in (0..bytes.len()).step_by(257) {
+        let _ = open(bytes[..cut].to_vec());
+    }
 }

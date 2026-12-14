@@ -61,7 +61,9 @@ impl ArtPackage {
             },
         );
         let reply = vdict! {
+            "kind" => &GString::from(package.kind().name()),
             "map" => &GString::from(package.map()),
+            "vehicles" => package.vehicles.len() as i64,
             "licence" => &GString::from(package.licence()),
             "redistribution" => &GString::from(package.redistribution()),
             "attribution" => &GString::from(&attribution),
@@ -185,6 +187,45 @@ impl ArtPackage {
             })
             .collect();
         success(vdict! { "slots" => &slots, "surfaces" => &surfaces })
+    }
+
+    /// The vehicles of a vehicle package, in Godot's frame (+X forward, +Y up, -Z left): [{ id,
+    /// wheel_count, body, size, wheels: [{ role, mesh, position, radius, width, steered }] }].
+    /// `size` is (length, height, width). Empty for a map package.
+    #[func]
+    fn vehicles(&self) -> VarArray {
+        let Some(package) = &self.package else {
+            return VarArray::new();
+        };
+        package
+            .vehicles
+            .iter()
+            .map(|v| {
+                let wheels: VarArray = v
+                    .wheels
+                    .iter()
+                    .map(|w| {
+                        vdict! {
+                            "role" => &GString::from(&w.wheel),
+                            "mesh" => &GString::from(&w.mesh),
+                            "position" => vector(to_godot(w.position)),
+                            "radius" => w.radius_m,
+                            "width" => w.width_m,
+                            "steered" => w.steered,
+                        }
+                        .to_variant()
+                    })
+                    .collect();
+                vdict! {
+                    "id" => &GString::from(&v.id),
+                    "wheel_count" => i64::from(v.wheel_count),
+                    "body" => &GString::from(&v.body),
+                    "size" => Vector3::new(v.size_m[0], v.size_m[2], v.size_m[1]),
+                    "wheels" => &wheels,
+                }
+                .to_variant()
+            })
+            .collect()
     }
 
     /// The placements within `radius` metres of (`x`, `y`) of the project frame

@@ -12,12 +12,39 @@ use super::container::{Container, Entry, Limits, MANIFEST};
 use super::error::ArtError;
 use super::transform::{godot_matrix, is_mirrored};
 
-/// The only format version this reader understands.
+/// The format version of a map package (textures, materials, meshes, placements).
 pub const FORMAT_VERSION: i64 = 3;
+/// The format version of a vehicle package (`kind: "vehicles"`, local use only).
+pub const VEHICLES_VERSION: i64 = 4;
+
+/// What a package holds: the art of a map or the CARLA vehicles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Map,
+    Vehicles,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Map => "map",
+            Kind::Vehicles => "vehicles",
+        }
+    }
+
+    fn version(self) -> i64 {
+        match self {
+            Kind::Map => FORMAT_VERSION,
+            Kind::Vehicles => VEHICLES_VERSION,
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct Header {
     schema_version: i64,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,6 +57,7 @@ struct FileRecord {
 #[derive(Debug, Deserialize)]
 struct ManifestDoc {
     format: String,
+    #[serde(default)]
     map: String,
     #[serde(default)]
     licence: String,
@@ -82,6 +110,35 @@ pub struct MeshInfo {
 struct MeshesDoc {
     schema_version: i64,
     meshes: Vec<MeshInfo>,
+}
+
+/// One wheel of a vehicle: a mesh centred on its pivot, which is `position` in the body frame.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WheelInfo {
+    pub wheel: String,
+    pub mesh: String,
+    pub position: [f32; 3],
+    pub radius_m: f32,
+    pub width_m: f32,
+    #[serde(default)]
+    pub steered: bool,
+}
+
+/// One vehicle: a body mesh and 2 or 4 wheel meshes, in the vehicle frame
+/// (metres, X forward, Y left, Z up, origin at the centre of the whole bounding box).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Vehicle {
+    pub id: String,
+    pub wheel_count: u32,
+    pub body: String,
+    pub wheels: Vec<WheelInfo>,
+    pub size_m: [f32; 3],
+}
+
+#[derive(Debug, Deserialize)]
+struct VehiclesDoc {
+    schema_version: i64,
+    vehicles: Vec<Vehicle>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +207,8 @@ pub struct Package<R> {
     pub textures: Vec<Texture>,
     pub meshes: Vec<MeshInfo>,
     pub placements: Vec<Placement>,
+    pub vehicles: Vec<Vehicle>,
+    kind: Kind,
     mesh_index: HashMap<String, usize>,
     texture_index: HashMap<String, usize>,
 }
@@ -178,10 +237,16 @@ impl<R: Read + Seek> Package<R> {
         let mut container = Container::open(reader, limits)?;
         let manifest_bytes = container.read(MANIFEST)?;
         let version: Header = parse(MANIFEST, &manifest_bytes)?;
-        if version.schema_version != FORMAT_VERSION {
+        // A map package has no `kind`; a vehicle package says so and has its own version.
+        let kind = match version.kind.as_deref() {
+            None | Some("map") => Kind::Map,
+            Some("vehicles") => Kind::Vehicles,
+            Some(_) => return Err(json_error(MANIFEST, "unknown package kind")),
+        };
+        if version.schema_version != kind.version() {
             return Err(ArtError::Version {
                 found: version.schema_version,
-                expected: FORMAT_VERSION,
+                expected: kind.version(),
             });
         }
         let manifest: ManifestDoc = parse(MANIFEST, &manifest_bytes)?;
@@ -201,6 +266,8 @@ impl<R: Read + Seek> Package<R> {
             textures: Vec::new(),
             meshes: Vec::new(),
             placements: Vec::new(),
+            vehicles: Vec::new(),
+            kind,
             mesh_index: HashMap::new(),
             texture_index: HashMap::new(),
         };
@@ -222,13 +289,14 @@ impl<R: Read + Seek> Package<R> {
     }
 
     fn load_tables(&mut self) -> Result<(), ArtError> {
+        let expected = self.kind.version();
         let check = |entry: &str, found: i64| {
-            if found == FORMAT_VERSION {
+            if found == expected {
                 Ok(())
             } else {
                 Err(json_error(
                     entry,
-                    "the schema version of this table is not 3",
+                    "the schema version of this table is not the package's",
                 ))
             }
         };
@@ -241,9 +309,20 @@ impl<R: Read + Seek> Package<R> {
         let doc: MeshesDoc = parse("meshes.json", &bytes)?;
         check("meshes.json", doc.schema_version)?;
         self.meshes = doc.meshes;
-        let bytes = self.verified("placements.json")?;
-        let doc: PlacementsDoc = parse("placements.json", &bytes)?;
-        check("placements.json", doc.schema_version)?;
+        let (placements_doc, vehicles_doc) = match self.kind {
+            Kind::Map => {
+                let bytes = self.verified("placements.json")?;
+                let doc: PlacementsDoc = parse("placements.json", &bytes)?;
+                check("placements.json", doc.schema_version)?;
+                (Some(doc), None)
+            }
+            Kind::Vehicles => {
+                let bytes = self.verified("vehicles.json")?;
+                let doc: VehiclesDoc = parse("vehicles.json", &bytes)?;
+                check("vehicles.json", doc.schema_version)?;
+                (None, Some(doc))
+            }
+        };
 
         for (i, texture) in self.textures.iter().enumerate() {
             if self.texture_index.insert(texture.id.clone(), i).is_some() {
@@ -284,8 +363,13 @@ impl<R: Read + Seek> Package<R> {
                 }
             }
         }
-        let mut placements = Vec::with_capacity(doc.placements.len());
-        for record in doc.placements {
+        if let Some(doc) = vehicles_doc {
+            self.check_vehicles(&doc.vehicles)?;
+            self.vehicles = doc.vehicles;
+        }
+        let records = placements_doc.map(|d| d.placements).unwrap_or_default();
+        let mut placements = Vec::with_capacity(records.len());
+        for record in records {
             let mesh = *self
                 .mesh_index
                 .get(&record.mesh)
@@ -325,6 +409,60 @@ impl<R: Read + Seek> Package<R> {
         }
         self.placements = placements;
         Ok(())
+    }
+
+    /// Every vehicle names existing meshes, each mesh serves one part, the roles fit the
+    /// wheel count and the numbers are finite and sensible.
+    fn check_vehicles(&self, vehicles: &[Vehicle]) -> Result<(), ArtError> {
+        let bad = |id: &str, why: &str| ArtError::Inconsistent(format!("vehicle `{id}`: {why}"));
+        let mut ids = HashMap::new();
+        let mut used: HashMap<&str, ()> = HashMap::new();
+        for v in vehicles {
+            if ids.insert(v.id.as_str(), ()).is_some() {
+                return Err(bad(&v.id, "listed twice"));
+            }
+            if !matches!(v.wheel_count, 2 | 4) || v.wheels.len() != v.wheel_count as usize {
+                return Err(bad(&v.id, "the wheel count is not 2 or 4 or does not fit"));
+            }
+            if v.size_m.iter().any(|s| !s.is_finite() || *s <= 0.0 || *s > 100.0) {
+                return Err(bad(&v.id, "a size is out of range"));
+            }
+            let roles: &[&str] = if v.wheel_count == 4 {
+                &["FL", "FR", "RL", "RR"]
+            } else {
+                &["F", "R"]
+            };
+            let mut seen: Vec<&str> = Vec::new();
+            let parts = std::iter::once(v.body.as_str()).chain(v.wheels.iter().map(|w| w.mesh.as_str()));
+            for mesh in parts {
+                if !self.mesh_index.contains_key(mesh) {
+                    return Err(ArtError::Unknown {
+                        kind: "mesh",
+                        id: mesh.to_string(),
+                    });
+                }
+                if used.insert(mesh, ()).is_some() {
+                    return Err(bad(&v.id, "a mesh serves two parts"));
+                }
+            }
+            for w in &v.wheels {
+                let sane = w.position.iter().all(|c| c.is_finite() && c.abs() < 100.0)
+                    && w.radius_m.is_finite()
+                    && w.radius_m > 0.0
+                    && w.radius_m < 5.0
+                    && w.width_m.is_finite()
+                    && w.width_m >= 0.0;
+                if !sane || !roles.contains(&w.wheel.as_str()) || seen.contains(&w.wheel.as_str()) {
+                    return Err(bad(&v.id, "a wheel has a bad role, position or size"));
+                }
+                seen.push(w.wheel.as_str());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
     }
 
     pub fn map(&self) -> &str {
