@@ -29,7 +29,7 @@ PACKAGE_SCRIPT = '''#!/usr/bin/env bash
 "$out/simctl" map pack assets/maps/demo "$out/maps/demo.carsymmap" >/dev/null
 forbidden=$(cd "$out" && fd --hidden --no-ignore -i '(^\\.env|\\.pem$|carla|town[0-9])' .)
 '''
-PRESETS = 'exclude_filter="tests/*, *.carsymart"\n'
+PRESETS = 'exclude_filter="tests/*, *.carsymart, *.carsymcity, city-*.glb"\n'
 
 BRANDS = 'const BRANDS: &[&str] = &[\n    "acme",\n    "roadster9",\n];\n'
 
@@ -310,7 +310,8 @@ class ManifestCheck(unittest.TestCase):
         for where in ("apps/godot-project/city-local-carla.glb", "dist/carsym/city-local-carla.glb",
                       "docs/local-carla/notes.txt", "city-local-carla.glb"):
             self.fx.write(where, "x")
-            self.fails("local-only city art", where)
+            # A file inside a `local-carla` directory is reported as the directory.
+            self.fails("local-only city art", where.split("/notes.txt")[0])
             (self.fx.root / where).unlink()
             parent = (self.fx.root / where).parent
             if parent.name == "local-carla":
@@ -331,6 +332,41 @@ class ManifestCheck(unittest.TestCase):
         self.fx.manifest["assets"].sort(key=lambda r: r["asset_id"])
         self.fx.save()
         self.fails("ships in the distribution but redistribution is restricted")
+
+    def test_a_built_osm_city_can_never_be_exported_or_packaged(self):
+        # H3-15: the Godot node loads a city glb (or `.carsymcity`) from the player's machine; the file
+        # is generated local data of either style and never part of the project, a preset or the package.
+        (self.fx.root / "data" / "raw" / "city" / "out" / "cc0").mkdir(parents=True)
+        (self.fx.root / "data" / "raw" / "city" / "out" / "cc0" / "city-cc0.game.glb").write_text("x")
+        (self.fx.root / "data" / "raw" / "city" / "eixample.carsymcity").write_text("x")
+        self.assertEqual(self.fx.problems(), [])
+        # In the exported project, either style, either container.
+        for where in ("apps/godot-project/city-cc0.glb", "apps/godot-project/city-cc0.game.glb",
+                      "apps/godot-project/city/eixample.carsymcity"):
+            self.fx.write(where, "x")
+            self.fails("a built city inside", where) if where.endswith(".glb") else self.fails("built city", where)
+            (self.fx.root / where).unlink()
+        (self.fx.root / "apps/godot-project/city").rmdir()
+        # Anywhere else in the tree a `.carsymcity` is a defect too (a plain glb of the tests is not).
+        for where in ("docs/eixample.carsymcity", "dist/carsym/eixample.carsymcity", "eixample.carsymcity"):
+            self.fx.write(where, "x")
+            self.fails("outside data/raw/", where)
+            (self.fx.root / where).unlink()
+        self.assertEqual(self.fx.problems(), [])
+        # The export preset must keep excluding them.
+        self.fx.write("apps/godot-project/export_presets.cfg", 'exclude_filter="tests/*, *.carsymart"\n')
+        self.fails("must exclude *.carsymcity and city-*.glb")
+        self.fx.write("apps/godot-project/export_presets.cfg", PRESETS + 'include_filter="city-cc0.glb"\n')
+        self.fails("includes a built city")
+        self.fx.write("apps/godot-project/export_presets.cfg", PRESETS + 'export_files=PackedStringArray("res://eixample.carsymcity")\n')
+        self.fails("includes a built city")
+        self.fx.write("apps/godot-project/export_presets.cfg", PRESETS)
+        # The packaging script must not name a built city.
+        for line in ('cp data/raw/city/out/cc0/city-cc0.glb "$out/"\n', 'cp x/eixample.carsymcity "$out/"\n', 'cp assets/city-cc0.glb "$out/"\n'):
+            self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT + line)
+            self.fails("names a built city")
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT)
+        self.assertEqual(self.fx.problems(), [])
 
     def test_a_record_with_trademarks_must_be_restricted_and_not_ship(self):
         self.fx.manifest["assets"].append(

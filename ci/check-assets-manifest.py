@@ -54,6 +54,10 @@ VEHICLE_ART_SKIP = {".git", "target", "node_modules", ".godot"}
 # every file or directory with this in its name is for personal local use and may exist only
 # below data/raw/. The public (cc0) preset never carries the word.
 CITY_LOCAL_ART = "*local-carla*"
+# A built OSM city (`ci/build-city.sh`, the Godot node `city_visuals.gd`) is generated local data, of
+# either style: a `*.carsymcity` file anywhere outside data/raw/, or a `city-*.glb` in the Godot project
+# (the export is a copy of it), or in an export preset or the packaging script, is a defect.
+CITY_FILES = ("*.carsymcity", "city-*.glb")
 
 FIELDS = [
     "asset_id",
@@ -207,6 +211,23 @@ def city_art_problems(root):
     return problems
 
 
+def city_package_problems(root):
+    """`*.carsymcity` (a packed OSM city, either style) may exist only below data/raw/, like the other
+    generated local data: anywhere else it could be committed, bundled or distributed."""
+    problems = []
+    raw = (root / "data" / "raw").resolve()
+    for current, directories, names in os.walk(root):
+        here = Path(current).resolve()
+        directories[:] = [d for d in directories if d not in VEHICLE_ART_SKIP
+                          and (here / d).resolve() != raw]
+        for name in names:
+            if fnmatch.fnmatch(name, "*.carsymcity"):
+                relative = (Path(current) / name).relative_to(root).as_posix()
+                problems.append(f"{relative}: a built city (*.carsymcity) outside data/raw/; "
+                                "it must never be committed, bundled, exported or distributed")
+    return problems
+
+
 def export_problems(root):
     """What could let local art (data/raw, the art package) into a distribution.
 
@@ -224,6 +245,8 @@ def export_problems(root):
     filters = re.findall(r'^exclude_filter="([^"]*)"', text, re.M)
     if not filters or not all("*.carsymart" in f for f in filters):
         problems.append(f"{EXPORT_PRESETS}: every exclude_filter must exclude *.carsymart")
+    if not filters or not all("*.carsymcity" in f and "city-*.glb" in f for f in filters):
+        problems.append(f"{EXPORT_PRESETS}: every exclude_filter must exclude *.carsymcity and city-*.glb (built OSM cities)")
     project = root / GODOT_PROJECT
     for current, directories, names in os.walk(project):
         directories[:] = [d for d in directories if d not in (".godot", "bin")]
@@ -234,6 +257,8 @@ def export_problems(root):
                 problems.append(f"{relative}: a link inside {GODOT_PROJECT} would be exported")
             elif name.endswith(".carsymart"):
                 problems.append(f"{relative}: an art package inside {GODOT_PROJECT} would be exported")
+            elif any(fnmatch.fnmatch(name, pattern) for pattern in CITY_FILES):
+                problems.append(f"{relative}: a built city inside {GODOT_PROJECT} would be exported")
     script = root / PACKAGE_SCRIPT
     code = [line for line in script.read_text().splitlines() if not line.lstrip().startswith("#")] \
         if script.is_file() else []
@@ -248,10 +273,18 @@ def export_problems(root):
                 and "carsymart" in line:
             problems.append(f"{EXPORT_PRESETS}: `{line.strip()}` includes the local-only vehicle package")
     for line in code:
+        if "carsymcity" in line or "data/raw/city" in line or ("city" in line and ".glb" in line):
+            problems.append(f"{PACKAGE_SCRIPT}: `{line.strip()}` names a built city")
+    for line in text.splitlines():
+        if re.match(r"\s*(include_filter|export_files|export_path)\s*=", line) and (
+                "carsymcity" in line or ("city" in line and ".glb" in line)):
+            problems.append(f"{EXPORT_PRESETS}: `{line.strip()}` includes a built city")
+    for line in code:
         if "local-carla" in line:
             problems.append(f"{PACKAGE_SCRIPT}: `{line.strip()}` names the local-only city visuals")
     problems.extend(vehicle_art_problems(root))
     problems.extend(city_art_problems(root))
+    problems.extend(city_package_problems(root))
     forbidden = [line for line in code if line.startswith("forbidden=")]
     if not any("carla" in line and "town" in line for line in forbidden):
         problems.append(f"{PACKAGE_SCRIPT}: the `forbidden=` file-name filter must keep `carla` and `town`")
