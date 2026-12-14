@@ -8,6 +8,17 @@ const CARLA := "Arte: CARLA Simulator, CVC/UAB, https://carla.org"
 const ART_NOTICE := "Experimental: pendiente de verificación, solo local, no se distribuye."
 const CARLA_NAME := "CARLA Simulator, CVC/UAB, https://carla.org"
 const OSM := "© OpenStreetMap contributors, ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/"
+const OSM2WORLD := "OSM2World (MIT, https://github.com/tordanik/OSM2World)"
+const AMBIENTCG := "ambientCG (CC0 1.0, https://ambientcg.com)"
+const CITY_NOTICE := "Experimental: edificios de OSM, solo local, no se distribuyen."
+const CITY_CARLA := "Estilo CARLA (local): texturas de %s, solo uso personal local." % CARLA_NAME
+
+
+## The line the city node logs when it loads (never drawn on screen): the data credit, the
+## tool, the textures of the preset and the notice.
+static func city_log(preset: String) -> String:
+	var textures := CITY_CARLA if preset == "local-carla" else "Texturas: %s" % AMBIENTCG
+	return " | ".join([OSM, OSM2WORLD, textures, CITY_NOTICE])
 
 
 static func screen_text() -> String:
@@ -18,6 +29,7 @@ static func screen_text() -> String:
 		"",
 		"OpenStreetMap",
 		"Mapa del Eixample: %s." % OSM,
+		"Edificios de OSM (experimental, solo local): mallas generadas con %s desde esos datos; el estilo CC0 usa texturas de %s; %s Ninguno se distribuye." % [OSM2WORLD, AMBIENTCG, CITY_CARLA],
 		"",
 		"Otros avisos de terceros",
 		"Godot Engine 4.7 (MIT, https://godotengine.org/license/), godot-rust gdext (MPL-2.0), Rapier (Apache-2.0) y el resto de dependencias: ver docs/THIRD_PARTY_NOTICES.md.",

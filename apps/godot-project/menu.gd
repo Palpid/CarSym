@@ -21,6 +21,7 @@ var map_option := OptionButton.new()
 var vehicle_option := OptionButton.new()
 var spawn_option := OptionButton.new()
 var art_option := OptionButton.new()
+var city_option := OptionButton.new()
 var drive_button := Button.new()
 var recording_option := OptionButton.new()
 var replay_button := Button.new()
@@ -34,6 +35,10 @@ var _status := Label.new()
 ## Only visible when an art package for the selected map exists.
 var _art_box := VBoxContainer.new()
 var _art_title := Label.new()
+## Only visible when at least one city (OSM buildings) for the selected map exists.
+var _city_box := VBoxContainer.new()
+## The preset id of every item of `city_option`; the first is "off".
+var _city_ids: Array = ["off"]
 var _maps: Array = []
 
 
@@ -66,6 +71,8 @@ func _init() -> void:
 	column.add_child(spawn_option)
 	_build_art_row()
 	column.add_child(_art_box)
+	_build_city_row()
+	column.add_child(_city_box)
 	drive_button.text = "Conducir"
 	column.add_child(drive_button)
 	column.add_child(_label("Grabaciones", 18))
@@ -178,6 +185,34 @@ func show_art(map_name: String, path: String) -> void:
 	art_option.tooltip_text = path
 
 
+## Shows (or hides, with no presets) the city option of the selected map: only the
+## presets that exist on disk are offered, plus "Desactivado". `found` is {preset: path};
+## `labels` maps a preset to its text. The choice is kept when it is still there.
+func show_city(found: Dictionary, labels: Dictionary) -> void:
+	var before := city_preset()
+	city_option.clear()
+	_city_ids = ["off"]
+	city_option.add_item("Desactivado")
+	for preset: String in labels:
+		if found.has(preset):
+			city_option.add_item(labels[preset])
+			city_option.set_item_tooltip(city_option.item_count - 1, found[preset])
+			_city_ids.append(preset)
+	_city_box.visible = _city_ids.size() > 1
+	city_option.select(maxi(_city_ids.find(before), 0))
+
+
+## The chosen preset id, or `off` (also whenever the option is hidden).
+func city_preset() -> String:
+	if not _city_box.visible:
+		return "off"
+	return _city_ids[city_option.selected]
+
+
+func city_visible() -> bool:
+	return _city_box.visible
+
+
 ## `off`, `low` or `full`; `off` whenever the option is hidden.
 func art_quality() -> String:
 	if not _art_box.visible:
@@ -265,6 +300,17 @@ func _build_art_row() -> void:
 		art_option.add_item(label)
 	art_option.select(0)
 	_art_box.add_child(art_option)
+
+
+func _build_city_row() -> void:
+	_city_box.visible = false
+	_city_box.add_theme_constant_override("separation", 4)
+	var title := Label.new()
+	title.text = "Edificios de OSM (experimental)"
+	title.add_theme_font_size_override("font_size", 18)
+	_city_box.add_child(title)
+	city_option.add_item("Desactivado")
+	_city_box.add_child(city_option)
 
 
 func _label(text: String, size: int) -> Label:

@@ -8,6 +8,7 @@ const Look := preload("res://look.gd")
 const Car := preload("res://car.gd")
 const Traffic := preload("res://traffic.gd")
 const LoadingScreen := preload("res://loading_screen.gd")
+const CityVisuals := preload("res://city_visuals.gd")
 
 const SEED := 1
 const CHASE_DISTANCE := 9.0
@@ -82,6 +83,15 @@ var _art_path := ""
 var _art_quality := "off"
 var _art: Node3D
 var _art_note := ""
+## The city (OSM buildings) of the map, same idea: the files found for the selected
+## map (preset -> path), what the player chose, the node that draws it and why it could not be drawn.
+var _city_found := {}
+var _city_preset := "off"
+var _city: Node3D
+var _city_note := ""
+## What the loading screen waits for now (the art or the city) and how it names it.
+var _loading_target: Node
+var _loading_what := "arte"
 var _ground_height := 0.0
 ## The loading screen of the art, shown from the start of a drive until the art
 ## is ready (or fails, stalls or is cancelled). The simulation is not stepped meanwhile.
@@ -124,12 +134,20 @@ func _ready() -> void:
 	menu.drive_requested.connect(start_drive)
 	menu.install_requested.connect(install_map)
 	menu.map_selected.connect(_refresh_art)
+	menu.map_selected.connect(_refresh_city)
 	menu.replay_requested.connect(start_replay)
 	menu.quit_requested.connect(func() -> void: get_tree().quit())
 	open_menu()
 
 
+func _exit_tree() -> void:
+	# Threads of cancelled cities that are still running end with the program.
+	CityVisuals.reap(true)
+
+
 func _process(delta: float) -> void:
+	if CityVisuals.orphan_count() > 0:
+		CityVisuals.reap()
 	if menu.visible:
 		return
 	if _loading:
@@ -173,6 +191,7 @@ func open_menu() -> void:
 	bridge.stop()
 	_clear_stage()
 	_clear_art()
+	_clear_city()
 	_traffic_on = false
 	_traffic_note = ""
 	_hud.visible = false
@@ -195,6 +214,7 @@ func install_map(path: String) -> bool:
 func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> bool:
 	_replay = ""
 	_art_quality = menu.art_quality()
+	_city_preset = menu.city_preset()
 	_traffic_on = false
 	_traffic_note = ""
 	_world = {
@@ -214,6 +234,7 @@ func start_drive(map_id: String, vehicle_id: String, spawn_point: String) -> boo
 func start_replay(recording: String) -> bool:
 	_replay = recording
 	_art_quality = "off"
+	_city_preset = "off"
 	_traffic_on = false
 	_traffic_note = ""
 	if not reset():
@@ -254,6 +275,7 @@ func reset() -> bool:
 		_world.erase("recording")
 	drive(0.0, 0.0, 0.0, 0.0)
 	_update_art()
+	_update_city()
 	return true
 
 
@@ -514,7 +536,82 @@ func _update_art() -> void:
 	_art.start(_art_quality, Vector2(_car.position.x, -_car.position.z), _ground_height)
 	_art.cover_ground(_stage_root)
 	_art.lower_road(_road)
-	_begin_loading(wanted)
+	_begin_loading(wanted, _art, "arte")
+
+
+# --- The city -------------------------------------------------------------------
+
+
+func city() -> Node3D:
+	return _city
+
+
+## Offers the OSM buildings of the selected map when this machine has a city for it
+## that lines up with the map; one that does not is only named in the log.
+func _refresh_city(map_id: String) -> void:
+	_city_found = {}
+	var candidates := CityVisuals.find_cities(map_id)
+	for preset: String in candidates:
+		var path: String = candidates[preset]
+		var checked := CityVisuals.check(path, map_id)
+		if checked.ok:
+			_city_found[preset] = path
+		else:
+			push_warning("city: %s no se ofrece: %s" % [path.get_file(), checked.error])
+	menu.show_city(_city_found, CityVisuals.PRESET_LABELS)
+
+
+## Why the last city could not be drawn; never on screen, only in the log and here.
+func city_note() -> String:
+	return _city_note
+
+
+## Stops the city and takes it out. Its thread is told to stop and, if it is still
+## running, joined later by `CityVisuals.reap`; the node leaves the tree and is freed
+## once the frame is over: never `free()` from inside a callback of the tree.
+func _clear_city() -> void:
+	if _city != null:
+		_city.cancel()
+		if _city.get_parent() != null:
+			_city.get_parent().remove_child(_city)
+		_city.queue_free()
+	_city = null
+	_city_note = ""
+
+
+## Draws the OSM buildings around the map when the player chose them. Like the art, a
+## new city brings up the loading screen and the world stays paused until it is ready;
+## a reset keeps what was built. A city that is not the map's frame is refused (log only).
+func _update_city() -> void:
+	if _replay or _city_preset == "off" or not _city_found.has(_city_preset) or _failed:
+		_clear_city()
+		return
+	if _city != null and _city.preset == _city_preset:
+		_city.cover_ground(_stage_root)
+		_city.lower_road(_road)
+		return
+	_clear_city()
+	var wanted: String = _world.map.package
+	var path: String = _city_found[_city_preset]
+	var checked := CityVisuals.check(path, wanted)
+	if not checked.ok:
+		_city_note = "Ciudad no disponible: " + checked.error
+		push_warning(_city_note)
+		return
+	var city := CityVisuals.new()
+	var opened: Dictionary = city.open(path)
+	if not opened.ok:
+		_city_note = "Ciudad no disponible: " + opened.error
+		push_warning(_city_note)
+		city.free()
+		return
+	_city = city
+	add_child(_city)
+	_city.start(_ground_height)
+	_city.cover_ground(_stage_root)
+	_city.lower_road(_road)
+	if not _loading:
+		_begin_loading(wanted, _city, "edificios")
 
 
 # --- Loading screen -----------------------------------------------------------
@@ -529,84 +626,119 @@ func loading_screen() -> Control:
 
 
 ## What the last loading screen did, for tests and the log: `result` (ready,
-## cancelled, timeout), `ms` and the art's `ready_ms`.
+## cancelled, timeout), `ms`, `what` (arte or edificios) and the loader's `ready_ms`.
 func loading_report() -> Dictionary:
 	return _loading_report
 
 
-func _begin_loading(map_id: String) -> void:
+## `target` is the art or the city: both answer `is_ready`, `ready_progress`, `stats`
+## and have a `frame_budget_ms`. With both chosen the art goes first, then the city.
+func _begin_loading(map_id: String, target: Node, what: String) -> void:
 	_loading = true
+	_loading_target = target
+	_loading_what = what
 	_loading_started_ms = Time.get_ticks_msec()
 	_loading_progress_ms = _loading_started_ms
 	_loading_last_progress = 0.0
 	_loading_message_until_ms = 0
 	_loading_report = {}
 	# Nothing else needs the frame: a bigger budget loads faster.
-	_art.frame_budget_ms = loading_budget_ms
+	target.frame_budget_ms = loading_budget_ms
 	_loading_screen.begin(Menu.map_title(map_id))
 	_loading_screen.show_progress(0.0, _loading_status(0.0))
 
 
 func _loading_status(fraction: float) -> String:
-	return "Cargando arte de %s… %d %%" % [Menu.map_title(_world.map.package), floori(fraction * 100.0)]
+	return "Cargando %s de %s… %d %%" % [_loading_what, Menu.map_title(_world.map.package), floori(fraction * 100.0)]
 
 
 ## One frame of loading: no input reaches the simulation, which is not stepped.
 func _process_loading() -> void:
 	if _loading_message_until_ms > 0:
-		# A fallback message is being read; then the drive goes on without art.
+		# A fallback message is being read; then the drive goes on without what failed.
 		if Time.get_ticks_msec() >= _loading_message_until_ms:
-			_end_loading()
+			_finish_loading()
 		return
 	if Input.is_action_just_pressed("menu") or _loading_screen.take_cancel():
 		_cancel_loading()
 		return
-	if _art == null:
+	if _loading_target == null:
 		_end_loading()
 		return
 	var now := Time.get_ticks_msec()
-	if _art.is_ready():
+	if _loading_target.is_ready():
 		_loading_report = {
-			"result": "ready", "ms": now - _loading_started_ms, "ready_ms": _art.stats().ready_ms,
+			"result": "ready", "ms": now - _loading_started_ms, "what": _loading_what,
+			"ready_ms": _loading_target.stats().ready_ms,
 		}
-		print("art: loading screen up for %d ms" % _loading_report.ms)
-		_art.frame_budget_ms = _art.FRAME_BUDGET_MS
-		_end_loading()
+		print("%s: loading screen up for %d ms" % [_loading_what, _loading_report.ms])
+		_loading_target.frame_budget_ms = _loading_target.FRAME_BUDGET_MS
+		_finish_loading()
 		return
-	var fraction: float = _art.ready_progress()
+	if _loading_target.has_method("has_failed") and _loading_target.has_failed():
+		_give_up_loading(_failed_message(false))
+		return
+	var fraction: float = _loading_target.ready_progress()
 	if fraction > _loading_last_progress:
 		_loading_last_progress = fraction
 		_loading_progress_ms = now
 	if now - _loading_progress_ms > loading_stall_ms() or now - _loading_started_ms > loading_timeout_ms():
-		_give_up_loading()
+		_give_up_loading(_failed_message(true))
 		return
 	_loading_screen.show_progress(fraction, _loading_status(fraction))
 
 
-## Esc or the Cancel button: the art stops and the menu comes back.
+## Esc or the Cancel button: what loads stops and the menu comes back.
 func _cancel_loading() -> void:
 	var elapsed := Time.get_ticks_msec() - _loading_started_ms
+	var what := _loading_what
 	open_menu()
-	_loading_report = {"result": "cancelled", "ms": elapsed}
-	menu.show_status("Carga del arte cancelada.", false)
+	_loading_report = {"result": "cancelled", "ms": elapsed, "what": what}
+	menu.show_status("Carga de %s cancelada." % what, false)
 
 
-## The art stalled or took too long: it is dropped, the world starts again
+## What loads stalled or took too long: it is dropped, the world starts again
 ## without it (nothing has moved) and the screen says so for a few seconds.
-func _give_up_loading() -> void:
+func _give_up_loading(message: String) -> void:
 	var elapsed := Time.get_ticks_msec() - _loading_started_ms
-	var message := "La carga del arte no avanza; se conduce sin arte."
-	push_warning("art: loading gave up after %d ms at %d %%" % [elapsed, floori(_loading_last_progress * 100.0)])
-	_art_quality = "off"
+	var what := _loading_what
+	var was_city := _loading_target == _city
+	push_warning("%s: loading gave up after %d ms at %d %%" % [what, elapsed, floori(_loading_last_progress * 100.0)])
+	if was_city:
+		_city_preset = "off"
+	else:
+		_art_quality = "off"
 	reset()
-	_art_note = message
-	_loading_report = {"result": "timeout", "ms": elapsed}
+	if was_city:
+		_city_note = message
+	else:
+		_art_note = message
+	_loading_report = {"result": "timeout", "ms": elapsed, "what": what}
 	_loading_screen.show_message(message)
 	_loading_message_until_ms = Time.get_ticks_msec() + loading_message_ms
 
 
+func _failed_message(stalled: bool) -> String:
+	if _loading_target == _city:
+		return "La carga de los edificios no avanza; se conduce sin ellos." if stalled \
+			else "No se pudo cargar la ciudad; se conduce sin ella."
+	return "La carga del arte no avanza; se conduce sin arte."
+
+
+## The art was ready (or its message was read): the city, when one is still being
+## built, is what the screen waits for next.
+func _finish_loading() -> void:
+	var report := _loading_report
+	var finished := _loading_target
+	_end_loading()
+	if _city != null and not _city.is_ready() and not _city.has_failed() and finished != _city:
+		_begin_loading(_world.map.package, _city, "edificios")
+		_loading_report = report
+
+
 func _end_loading() -> void:
 	_loading = false
+	_loading_target = null
 	_loading_message_until_ms = 0
 	_loading_screen.end()
 

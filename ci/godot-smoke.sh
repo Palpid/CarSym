@@ -57,4 +57,16 @@ rg -q '^ART LOADING OK' "$log" || { echo "the art loading test did not finish" >
 run --script res://tests/art_real.gd
 rg -q '^(ART REAL OK|SKIPPED art_real)' "$log" || { echo "the real art test did not finish" >&2; exit 1; }
 
+# The optional OSM city (docs/CITY_VISUALS.md, "Godot node"): against tiny synthetic glb files and map
+# packages built by the test itself (frame alignment and its refusal, safe freeing while loading, the
+# menu option, the loading screen, a drive byte-identical to one without the city), then against a real
+# built city, which prints SKIPPED when data/raw has none (it never does in a clean checkout). No city
+# may be found by accident: the data directory is the scratch one and CARSYM_CITY_GLB is unset.
+unset CARSYM_CITY_GLB
+run --script res://tests/city_smoke.gd
+rg -qx 'CITY SMOKE OK' "$log" || { echo "the city smoke test did not finish" >&2; exit 1; }
+export SMOKE_EIXAMPLE=$PWD/assets/maps/eixample/eixample.carsymmap
+run --script res://tests/city_real.gd
+rg -q '^(CITY REAL OK|SKIPPED city_real)' "$log" || { echo "the real city test did not finish" >&2; exit 1; }
+
 GODOT=$godot cargo test --locked -p integration-tests --test equivalence --test replay -- --ignored

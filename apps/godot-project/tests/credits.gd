@@ -46,7 +46,11 @@ func _run() -> void:
 	await process_frame
 	check(screen.visible, "the button opens it")
 	var text: String = screen.text()
-	for needle in ["CARLA Simulator, CVC/UAB, https://carla.org", "OpenStreetMap contributors", "ODbL", "solo local", "pendiente de verificación", "THIRD_PARTY_NOTICES"]:
+	for needle in [
+		"CARLA Simulator, CVC/UAB, https://carla.org", "OpenStreetMap contributors", "ODbL", "solo local", "pendiente de verificación", "THIRD_PARTY_NOTICES",
+		# The OSM city (H3-15): the tool, the textures of both styles and that nothing is distributed.
+		"Edificios de OSM", "OSM2World", "ambientCG", "Estilo CARLA (local)", "solo uso personal local",
+	]:
 		check(needle in text, "the screen says: " + needle)
 	# Esc closes it (the "menu" action), and the menu is still there.
 	var escape := InputEventKey.new()
@@ -86,5 +90,16 @@ func _run() -> void:
 	check("CVC/UAB" in notices and "https://carla.org" in notices, "THIRD_PARTY_NOTICES.md names CARLA and CVC/UAB")
 	check("© OpenStreetMap contributors" in notices and "https://opendatacommons.org/licenses/odbl/1-0/" in notices, "and the OpenStreetMap one")
 	check(Credits.OSM.begins_with("© OpenStreetMap contributors"), "the screen's OSM credit")
+	# The city: the one source of text also feeds the log line of the node, and the notices agree with it.
+	check("https://github.com/tordanik/OSM2World" in notices and "MIT" in notices, "the notices name OSM2World and its licence")
+	check("https://ambientcg.com" in notices and "CC0" in notices, "and ambientCG (CC0)")
+	check("texturas de CARLA" in notices and "solo uso personal local" in notices, "and the CARLA texture note of the local style")
+	var cc0_log: String = Credits.city_log("cc0")
+	var carla_log: String = Credits.city_log("local-carla")
+	for needle in [Credits.OSM, Credits.OSM2WORLD, Credits.CITY_NOTICE]:
+		check(needle in cc0_log and needle in carla_log, "the city log line has: " + needle)
+	check(Credits.AMBIENTCG in cc0_log and not ("CARLA" in cc0_log), "the CC0 style logs ambientCG and no CARLA")
+	check(Credits.CITY_CARLA in carla_log and "CARLA Simulator, CVC/UAB" in carla_log, "the local style logs the CARLA texture note")
+	check(Credits.CITY_CARLA in Credits.screen_text() and Credits.AMBIENTCG in Credits.screen_text(), "and the screen has the same text")
 	for name in ["Godot", "gdext", "MPL-2.0", "Apache-2.0"]:
 		check(name in notices, "the notices name " + name)
