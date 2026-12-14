@@ -535,4 +535,4 @@ Dual rear wheels are not modelled by the rig (one bone per wheel).
 **Determinism.** Two full extractions of the real tarball (and, on a reduced tarball of the vehicle folders,
 three more) give byte-identical packages and mappings; the SHA-256 is in `docs/TEST_REPORT.md`.
 
-**Not done.** The Godot side (H3-13): what it needs is in `docs/ART_PACKAGE.md`.
+**Godot side.** Done in H3-13: `docs/ART_PACKAGE.md`, "Godot loader for vehicles".

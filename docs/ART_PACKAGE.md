@@ -1,6 +1,6 @@
 # Art package (`.carsymart`)
 
-An optional package, separate from the map package (`.carsymmap`), that carries the art of one map: the **textures and materials** (stage 1), the **static meshes** (stage 2) and **where each mesh stands in the map** (the placements, stage 3, format version 3). Vehicles are not included (H3-10). The Godot app can show it (H3-12, "Godot loader"). The simulation, the server, the CLI and the MCP server never need it; only a presentation layer reads it, and a map works without it. It is made offline by `apps/carla-art` from the CARLA content tarball and is never committed: every package is `pending_verification` and `ships_in_distribution: false` until a person has reviewed it (`assets/assets-manifest.json`, record `carla-art-package-format`).
+An optional package, separate from the map package (`.carsymmap`), that carries the art of one map: the **textures and materials** (stage 1), the **static meshes** (stage 2) and **where each mesh stands in the map** (the placements, stage 3, format version 3). Vehicles are not included (they have their own package, H3-10 and H3-13, see "Vehicle package"). The Godot app can show it (H3-12, "Godot loader"). The simulation, the server, the CLI and the MCP server never need it; only a presentation layer reads it, and a map works without it. It is made offline by `apps/carla-art` from the CARLA content tarball and is never committed: every package is `pending_verification` and `ships_in_distribution: false` until a person has reviewed it (`assets/assets-manifest.json`, record `carla-art-package-format`).
 
 ## Container
 
@@ -267,7 +267,7 @@ H3-12. `apps/godot-project/art_loader.gd` draws the placed meshes of a package o
 
 **Measured.** See `docs/TEST_REPORT.md` ("Godot: arte de Town05").
 
-**Known limits.** No collision from art; no LOD (level of detail 0 only, as in the package); no terrain; no vehicles; materials are the stage 1 slot model, not CARLA's shaders; the whole map at full quality is about 10.8 million triangles and is not what the quality levels draw; instances overlap as the editor placed them; the art is not streamed (what is in the radius at spawn time is what there is; a reset keeps it, the menu frees it).
+**Known limits.** No collision from art; no LOD (level of detail 0 only, as in the package); no terrain; no vehicles in this package (see "Godot loader for vehicles"); materials are the stage 1 slot model, not CARLA's shaders; the whole map at full quality is about 10.8 million triangles and is not what the quality levels draw; instances overlap as the editor placed them; the art is not streamed (what is in the radius at spawn time is what there is; a reset keeps it, the menu frees it).
 
 ## Vehicle package (`vehicles*.carsymart`, local use only)
 
@@ -354,14 +354,27 @@ are each used once, roles distinct and allowed for the wheel count, finite numbe
 deviation equal to the recomputed one and within the gate. `carla-art export-vehicle <pkg> --out-dir <dir>
 --id <catalogue id>` writes an OBJ assembled from the package (wheels at their pivots) for a visual check.
 
-### What a Godot loader needs (not built, H3-13)
+### Godot loader for vehicles (H3-13)
 
-Read `vehicles.json` and `meshes.json`; build each `.msh` blob into an `ArrayMesh` with one surface per
-slot range and the slot's material (`materials.json` / `textures/`); the body node at the vehicle
-origin; one `Node3D` per wheel at `position` with the wheel mesh as a child, spun about Y (steer about
-Z first); the vehicle frame is the project's (X forward, Y left, Z up, metres), so no conversion beyond
-Godot's own axis mapping used for maps. Slots without a material id (unresolved parent chain) need a
-neutral fallback material. The package stays outside the project and is never exported.
+Presentation only, like the map art: the simulation, the server, the CLI and the MCP server never see it, the models have no collision, and nothing is drawn unless the player asks (menu option "Arte de vehículos (experimental)", Desactivado / Bajo / Completo, off by default, only offered when a package is found). The reader is the same Rust class as the map art (`ArtPackage`, `crates/godot-bridge/src/art/package.rs`): `open` accepts schema 3 (a map package) or schema 4 with `kind: "vehicles"` (every other combination is a typed error), reads `vehicles.json` instead of `placements.json`, checks it (meshes exist and serve one part each, roles fit the wheel count, numbers finite and in range) and `vehicles()` returns each vehicle in Godot's frame (`(x, y, z) -> (x, z, -y)`: +X forward, +Y up, -Z left; `size` is length, height, width). Blobs, materials and textures go through the calls of the map art. No new dependency.
+
+**Where the package is.** `CARSYM_VEHICLE_ART_PACKAGE` (one path; when set and missing there is no vehicle art and no fallback), `godot --path apps/godot-project -- --vehicle-art-package=PATH`, then in `$CARSYM_DATA_DIR/art/` (default `~/.local/share/carsym/art/`) and in a checkout `data/raw/carla-content/art/`: `vehicles.carsymart`, else the largest `vehicles*.carsymart` of that folder that is not a `dev` sample. It is read from outside the project and never copied into it; `export_presets.cfg` excludes `*.carsymart` and `ci/check-assets-manifest.py` keeps failing on a `vehicles*.carsymart` anywhere but `data/raw/` (unchanged).
+
+**The loader** (`vehicle_art.gd`) extends the map loader, so it reuses its decoders, material model, texture threads (including `CARSYM_ART_SWAP_RB`), frame budget and the contract the loading screen waits on (`is_ready`, `ready_progress`, `stats`, `frame_budget_ms`). The unit is a vehicle model built on request: the player's vehicle and, with traffic, a palette of six four-wheeled models spread over the lengths of the package. A model is one body `ArrayMesh` and one `ArrayMesh` per wheel (one surface per material slot), built once and **shared**: the player's car, every other car of that model and the traffic `MultiMesh`es hold the same resources, nothing is duplicated per vehicle. A slot with no material, or one the package does not describe, is the neutral grey of the map art. The loading screen is the existing one ("Cargando vehículos de ...") and goes up whenever new models are needed (a drive, switching traffic on); it chains after the map art and the city. A stalled or failed load drops the vehicle art, drives with boxes and says so once on the screen and in the log; a package that is absent, damaged or of the wrong kind leaves the boxes without noise. Replays never show it. The credit and notice are logged (and in the credits screen); the interface never names a maker, and the notice says that manufacturers' marks and designs are not covered by the CARLA permission.
+
+**Which model.** The player's vehicle uses the model of its catalogue id when the package has it (it keys the vehicles); a hand-picked vehicle (`sedan`, `compact`, `van`) and every traffic vehicle take the four-wheeled model closest in size (length and width for traffic, plus height for the player), spread by the vehicle id among models within a few percent of the best fit, so one size is not one model. Models are not scaled.
+
+**Player's car** (`car.gd`). The model stands at the car's origin, lowered or raised so that its lowest tyre point is where the simulation's tyres touch; the box chassis, cabin and tyres are hidden. Each wheel is a pivot at its position (it steers: `steer_angle` of the frame, front wheels only whatever `steered` says), a spin node (it rolls about the lateral axis by minus the distance driven along the car's forward direction over the wheel radius, so a reset is not rolling) and its mesh. The interior view puts the eyes of the driver inside the model (behind the front axle, to the left) and hides the box interior.
+
+**Traffic** (`traffic.gd`). The core reports position, yaw, length and width, not wheel state, so the wheel angles are read off the motion between frames (distance along the heading, yaw change per distance gives the steering angle from the wheelbase, limited to 0.6 rad): pure drawing, nothing feeds back. Bodies are drawn within 120 m of the player and wheels within 90 m (a body is 35 000 triangles on average, 5 000 per wheel; the vehicles have one level of detail), with one `MultiMesh` per part of each model in use; a modelled vehicle's box collapses to nothing and the boxes stay for the rest. The cost per frame grows with the vehicles near the player, not with the 2 048 of the cap.
+
+**Determinism.** A drive with vehicle art and one without save the same recording byte for byte (`tests/vehicle_art.gd`, 180 steps with steering and braking): the art reads the frames and never writes the simulation.
+
+**Tests.** `crates/godot-bridge/src/art/tests.rs` (vehicle reader: versions, kinds, inconsistent tables, cuts; hand-built fixtures) and `crates/godot-bridge/tests/art_real.rs` (real package, skips without it); `apps/godot-project/tests/vehicle_art.gd` (synthetic package from `art_fixture.gd`: reader frames, finding the package, loader, sharing, model choice, the car, the traffic transforms, the menu, loading screen, Esc, determinism, fallbacks; plus the real package when present); `apps/godot-project/tests/vehicle_shot.gd` (screenshots and frame times with a real renderer, `xvfb-run` is enough; the real GPU check is the owner's).
+
+**Measured** (llvmpipe, debug build of the extension, warm cache): see `docs/TEST_REPORT.md` ("Godot: vehículos de CARLA").
+
+**Known limits.** No level of detail (the heaviest body is 62 000 triangles), no collision, no damage or lights, wheels baked at the reference pose (no suspension travel), no wheel state from the core for traffic (derived), models are not scaled to the simulation's box, two-wheelers are not used by the simulation, the materials are the stage 1 slot model (paint colour tints of the master materials are not evaluated, so many bodies read dark), and the interior camera is placed by proportions, not by the seat of each model.
 
 ## Mesh source layout
 
