@@ -50,6 +50,10 @@ VEHICLE_ART = "vehicles*.carsymart"
 # Directories never searched for stray vehicle art: git data, build output, and the one
 # place the package belongs.
 VEHICLE_ART_SKIP = {".git", "target", "node_modules", ".godot"}
+# City visuals built with the local CARLA textures (docs/CITY_VISUALS.md, preset `local-carla`):
+# every file or directory with this in its name is for personal local use and may exist only
+# below data/raw/. The public (cc0) preset never carries the word.
+CITY_LOCAL_ART = "*local-carla*"
 
 FIELDS = [
     "asset_id",
@@ -68,7 +72,7 @@ FIELDS = [
 ]
 KINDS = {
     "road_network", "map_package", "map_metadata", "licence_text", "vehicle_data", "content_inventory",
-    "art_extract",
+    "art_extract", "texture_set",
 }
 THIRD_PARTY = {"none_in_package", "identifiers_only", "present_licensed", "unknown", "yes_trademarks"}
 REDISTRIBUTION = {"cleared", "attribution_required", "restricted", "pending_verification"}
@@ -184,6 +188,25 @@ def vehicle_art_problems(root):
     return problems
 
 
+def city_art_problems(root):
+    """City visuals made with local CARLA textures (`*local-carla*`: style, textures, glb) are for
+    personal local use: only below data/raw/ (git-ignored), never in the tree or an export."""
+    problems = []
+    raw = (root / "data" / "raw").resolve()
+    for current, directories, names in os.walk(root):
+        here = Path(current).resolve()
+        directories[:] = [d for d in directories if d not in VEHICLE_ART_SKIP
+                          and (here / d).resolve() != raw]
+        for name in directories + names:
+            if fnmatch.fnmatch(name, CITY_LOCAL_ART):
+                relative = (Path(current) / name).relative_to(root).as_posix()
+                problems.append(
+                    f"{relative}: local-only city art ({CITY_LOCAL_ART}) outside data/raw/; "
+                    "it must never be committed, bundled, exported or distributed"
+                )
+    return problems
+
+
 def export_problems(root):
     """What could let local art (data/raw, the art package) into a distribution.
 
@@ -224,7 +247,11 @@ def export_problems(root):
         if re.match(r"\s*(include_filter|export_files|export_path)\s*=", line) and "vehicles" in line \
                 and "carsymart" in line:
             problems.append(f"{EXPORT_PRESETS}: `{line.strip()}` includes the local-only vehicle package")
+    for line in code:
+        if "local-carla" in line:
+            problems.append(f"{PACKAGE_SCRIPT}: `{line.strip()}` names the local-only city visuals")
     problems.extend(vehicle_art_problems(root))
+    problems.extend(city_art_problems(root))
     forbidden = [line for line in code if line.startswith("forbidden=")]
     if not any("carla" in line and "town" in line for line in forbidden):
         problems.append(f"{PACKAGE_SCRIPT}: the `forbidden=` file-name filter must keep `carla` and `town`")

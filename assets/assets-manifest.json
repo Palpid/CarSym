@@ -107,6 +107,36 @@
       "ships_in_distribution": true
     },
     {
+      "asset_id": "city-visuals-carla-textures-local-only",
+      "kind": "texture_set",
+      "source": "texture ids inside the local CARLA art package data/raw/carla-content/art/town05.carsymart (4 tileable sets: brick, asphalt, wall, sidewalk); the file lists ids only and holds no CARLA bytes; the converted textures and every city glb built with them (preset local-carla) stay below data/raw/city/",
+      "source_sha256": null,
+      "derived_file": "assets/city-visuals/carla-texture-ids.json",
+      "derived_sha256": "7e3fda19841f022db34b9db69082ace26cc7d1dcb1583d048e5078d18cf5501e",
+      "licence": "CC-BY-4.0",
+      "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
+      "third_party_content": "unknown",
+      "redistribution": "restricted",
+      "evidence": "owner-approved personal local use of CARLA content, under the owner's responsibility, same containment as the local vehicle art; origin of the textures is not verified; ci/check-assets-manifest.py fails if anything named *local-carla* exists outside data/raw/ or ci/package-linux.sh names it",
+      "status": "documented",
+      "ships_in_distribution": false
+    },
+    {
+      "asset_id": "city-visuals-cc0-textures",
+      "kind": "texture_set",
+      "source": "ambientCG (https://ambientcg.com), 13 material sets at 1K-JPG, each listed with its page, download URL, size and SHA-256 in the derived file; the zips and the converted texture directories stay in data/raw/city/ and are not versioned; this record covers only the list, not any texture",
+      "source_sha256": null,
+      "derived_file": "assets/city-visuals/cc0-textures.json",
+      "derived_sha256": "1cf3eb6eec2d56985a152276270035dff270b77c044df231fdf84c7a175e9ae0",
+      "licence": "CC0-1.0",
+      "attribution": "ambientCG, https://ambientcg.com (CC0 1.0; credit not required, given anyway)",
+      "third_party_content": "none_in_package",
+      "redistribution": "cleared",
+      "evidence": "https://docs.ambientcg.com/license/ states that every ambientCG asset is CC0 1.0; the page of each of the 13 assets was fetched on 2026-12-14 and names CC0; the zips are pinned by SHA-256 and ci/fetch-city-textures.sh verifies them; nothing ships yet because the Godot city node is not built (H3-15)",
+      "status": "documented",
+      "ships_in_distribution": false
+    },
+    {
       "asset_id": "eixample-package",
       "kind": "map_package",
       "source": "OpenStreetMap, Geofabrik Cataluna snapshot of 2026-12-10 (cataluna-latest.osm.pbf), highway elements only, converted by osm2xodr; the extract is not versioned",

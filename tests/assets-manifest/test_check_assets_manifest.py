@@ -301,6 +301,37 @@ class ManifestCheck(unittest.TestCase):
         self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT)
         self.assertEqual(self.fx.problems(), [])
 
+    def test_local_carla_city_visuals_can_only_live_below_data_raw(self):
+        # The `local-carla` city preset (CARLA textures, personal local use): fine below data/raw,
+        # a failure anywhere else, in a packaging line, or as a shipped record.
+        (self.fx.root / "data" / "raw" / "city" / "out" / "local-carla").mkdir(parents=True)
+        (self.fx.root / "data" / "raw" / "city" / "out" / "local-carla" / "city-local-carla.glb").write_text("x")
+        self.assertEqual(self.fx.problems(), [])
+        for where in ("apps/godot-project/city-local-carla.glb", "dist/carsym/city-local-carla.glb",
+                      "docs/local-carla/notes.txt", "city-local-carla.glb"):
+            self.fx.write(where, "x")
+            self.fails("local-only city art", where)
+            (self.fx.root / where).unlink()
+            parent = (self.fx.root / where).parent
+            if parent.name == "local-carla":
+                parent.rmdir()
+        self.assertEqual(self.fx.problems(), [])
+        # The public preset is not caught, and neither is a plain city glb.
+        self.fx.write("docs/city-cc0.glb", "x")
+        self.assertEqual(self.fx.problems(), [])
+        (self.fx.root / "docs/city-cc0.glb").unlink()
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT + 'cp data/x/city-local-carla.glb "$out/"\n')
+        self.fails("names the local-only city visuals")
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT)
+        # A texture-set record of unreviewed CARLA textures must be restricted and must not ship.
+        self.fx.write("assets/other/ids.txt", "ids only\n")
+        self.fx.manifest["assets"].append(
+            record("city-carla", "assets/other/ids.txt", kind="texture_set", third_party_content="unknown",
+                   redistribution="restricted", ships_in_distribution=True))
+        self.fx.manifest["assets"].sort(key=lambda r: r["asset_id"])
+        self.fx.save()
+        self.fails("ships in the distribution but redistribution is restricted")
+
     def test_a_record_with_trademarks_must_be_restricted_and_not_ship(self):
         self.fx.manifest["assets"].append(
             record("vehicle-art-local", "assets/other/vehicle-note.txt", kind="art_extract",
