@@ -9,6 +9,10 @@
 #   ci/build-city.sh local-carla   tileable CARLA textures from the local art package
 #                                   (personal local use only; never commit or distribute the output)
 #
+# The Godot app (apps/godot-project/city_visuals.gd) finds `city-<preset>.game.glb` under
+# data/raw/city/out/<preset>/ (or `$CARSYM_DATA_DIR/city/<map>-<preset>.glb`, CARSYM_CITY_GLB,
+# `-- --city=PATH`) and offers it in the menu as "Edificios de OSM (experimental)".
+#
 # Needs: a JVM, python3 with numpy, lxml and Pillow, osmium (only to cut the extract), the
 # OSM2World zip (ci/fetch-osm2world.sh), data/raw/cataluna-latest.osm.pbf (docs/OSM_IMPORT.md)
 # or an existing data/raw/city/eixample-city.osm, and for cc0 the texture zips
@@ -73,5 +77,8 @@ python3 -I "$tools/city_frame.py" "${out}/city-osm2world.glb" "${out}/city-${pre
 # 5. alignment against the OpenDRIVE roads
 python3 -I "$tools/align_check.py" "${out}/city-${preset}.glb" --osm "${city}/eixample-city.osm" \
   --xodr "${city}/eixample.xodr" --project-origin "$origin" --bbox "$bbox" --json "${out}/alignment.json" >/dev/null
-sha256sum "${out}/city-${preset}.glb" | tee "${out}/city-${preset}.glb.sha256"
-echo "ok: ${out}/city-${preset}.glb (frame origin ${origin}); alignment report ${out}/alignment.json"
+# 6. the game-ready glb: OSM2World roads dropped, tints in the vertex colours, merged per 128 m cell and kind
+#    (apps/godot-project/city_visuals.gd loads city-<preset>.game.glb in preference to the full one)
+python3 -I "$tools/city_pack.py" "${out}/city-${preset}.glb" "${out}/city-${preset}.game.glb" --preset "$preset"
+sha256sum "${out}/city-${preset}.glb" "${out}/city-${preset}.game.glb" | tee "${out}/city-${preset}.glb.sha256"
+echo "ok: ${out}/city-${preset}.glb and city-${preset}.game.glb (frame origin ${origin}); alignment report ${out}/alignment.json"
