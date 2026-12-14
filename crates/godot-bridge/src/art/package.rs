@@ -424,7 +424,10 @@ impl<R: Read + Seek> Package<R> {
             if !matches!(v.wheel_count, 2 | 4) || v.wheels.len() != v.wheel_count as usize {
                 return Err(bad(&v.id, "the wheel count is not 2 or 4 or does not fit"));
             }
-            if v.size_m.iter().any(|s| !s.is_finite() || *s <= 0.0 || *s > 100.0) {
+            if v.size_m
+                .iter()
+                .any(|s| !s.is_finite() || *s <= 0.0 || *s > 100.0)
+            {
                 return Err(bad(&v.id, "a size is out of range"));
             }
             let roles: &[&str] = if v.wheel_count == 4 {
@@ -433,7 +436,8 @@ impl<R: Read + Seek> Package<R> {
                 &["F", "R"]
             };
             let mut seen: Vec<&str> = Vec::new();
-            let parts = std::iter::once(v.body.as_str()).chain(v.wheels.iter().map(|w| w.mesh.as_str()));
+            let parts =
+                std::iter::once(v.body.as_str()).chain(v.wheels.iter().map(|w| w.mesh.as_str()));
             for mesh in parts {
                 if !self.mesh_index.contains_key(mesh) {
                     return Err(ArtError::Unknown {

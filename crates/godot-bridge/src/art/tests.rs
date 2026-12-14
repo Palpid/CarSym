@@ -824,7 +824,9 @@ impl VehicleFixture {
 
     fn build(&self) -> Vec<u8> {
         let v = self.schema;
-        let ids = ["v0001", "v0002", "v0003", "v0004", "v0005", "v0006", "v0007", "v0008"];
+        let ids = [
+            "v0001", "v0002", "v0003", "v0004", "v0005", "v0006", "v0007", "v0008",
+        ];
         let meshes: Vec<String> = ids
             .iter()
             .map(|id| {
@@ -873,8 +875,7 @@ impl VehicleFixture {
             self.kind,
             records.join(",")
         );
-        let mut entries: Vec<(&str, &[u8])> =
-            files.iter().map(|(n, d)| (n.as_str(), *d)).collect();
+        let mut entries: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (n.as_str(), *d)).collect();
         entries.push(("MANIFEST.json", manifest.as_bytes()));
         tar(&entries)
     }
@@ -889,7 +890,10 @@ fn a_vehicle_package_opens_with_its_vehicles_and_no_placements() {
     assert!(package.placements.is_empty());
     assert!(package.bounds().is_none());
     let car = &package.vehicles[0];
-    assert_eq!((car.id.as_str(), car.wheel_count, car.wheels.len()), ("test-car", 4, 4));
+    assert_eq!(
+        (car.id.as_str(), car.wheel_count, car.wheels.len()),
+        ("test-car", 4, 4)
+    );
     assert!(car.wheels[0].steered && !car.wheels[2].steered);
     assert_eq!(car.size_m, [4.0, 1.8, 1.4]);
     assert!(package.mesh("v0001").is_ok());
