@@ -239,7 +239,10 @@ pub fn package_path(tar_path: &str) -> String {
     format!("/Game/Carla/{stem}")
 }
 
-fn read_exact_data<R: Read>(reader: &mut TarReader<R>, count: usize) -> Result<Vec<u8>, TarError> {
+pub(crate) fn read_exact_data<R: Read>(
+    reader: &mut TarReader<R>,
+    count: usize,
+) -> Result<Vec<u8>, TarError> {
     let mut out = Vec::with_capacity(count.min(1 << 24));
     let mut buffer = [0u8; 1 << 16];
     while out.len() < count {

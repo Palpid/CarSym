@@ -17,6 +17,11 @@ It fails when:
 * the export could carry local art: `data/raw/` is not git-ignored, the export preset does not
   exclude `*.carsymart`, a link or art package sits inside apps/godot-project, or
   ci/package-linux.sh names `data/raw` or loses its filter on CARLA and town file names;
+* restricted local-only vehicle art (`vehicles*.carsymart`, third-party content `yes_trademarks`)
+  could be distributed: such a file exists outside `data/raw/` (in an export directory such as
+  `dist/`, in apps/godot-project, anywhere in the tree), an export preset includes or names it, or
+  ci/package-linux.sh names it; a record with `yes_trademarks` content that is not `restricted`
+  and not-shipping;
 * a user-facing field names a vehicle maker or model (same word list as
   crates/sim-assets/tests/catalogue.rs).
 
@@ -26,6 +31,7 @@ is known, not legal advice (docs/ASSETS_MANIFEST.md).
 """
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -39,6 +45,11 @@ PACKAGE_SCRIPT = "ci/package-linux.sh"
 EXPORT_PRESETS = "apps/godot-project/export_presets.cfg"
 GODOT_PROJECT = "apps/godot-project"
 BRANDS_FILE = "crates/sim-assets/tests/catalogue.rs"
+# The local-only vehicle art package (docs/ART_PACKAGE.md, "Vehicle package").
+VEHICLE_ART = "vehicles*.carsymart"
+# Directories never searched for stray vehicle art: git data, build output, and the one
+# place the package belongs.
+VEHICLE_ART_SKIP = {".git", "target", "node_modules", ".godot"}
 
 FIELDS = [
     "asset_id",
@@ -59,7 +70,7 @@ KINDS = {
     "road_network", "map_package", "map_metadata", "licence_text", "vehicle_data", "content_inventory",
     "art_extract",
 }
-THIRD_PARTY = {"none_in_package", "identifiers_only", "present_licensed", "unknown"}
+THIRD_PARTY = {"none_in_package", "identifiers_only", "present_licensed", "unknown", "yes_trademarks"}
 REDISTRIBUTION = {"cleared", "attribution_required", "restricted", "pending_verification"}
 STATUSES = {"documented", "open"}
 BLOCKING = {"restricted", "pending_verification"}
@@ -153,6 +164,26 @@ def shipped_files(root, problems):
     return shipped
 
 
+def vehicle_art_problems(root):
+    """`vehicles*.carsymart` is complete vehicle art for personal local use: it may exist only
+    below data/raw/ (git-ignored). Anywhere else in the tree, an export directory such as dist/
+    or apps/godot-project included, it could be committed or distributed."""
+    problems = []
+    raw = (root / "data" / "raw").resolve()
+    for current, directories, names in os.walk(root):
+        here = Path(current).resolve()
+        directories[:] = [d for d in directories if d not in VEHICLE_ART_SKIP
+                          and (here / d).resolve() != raw]
+        for name in names:
+            if fnmatch.fnmatch(name, VEHICLE_ART):
+                relative = (Path(current) / name).relative_to(root).as_posix()
+                problems.append(
+                    f"{relative}: restricted local-only vehicle art ({VEHICLE_ART}) outside data/raw/; "
+                    "it must never be committed, bundled, exported or distributed"
+                )
+    return problems
+
+
 def export_problems(root):
     """What could let local art (data/raw, the art package) into a distribution.
 
@@ -186,6 +217,14 @@ def export_problems(root):
     for line in code:
         if "data/raw" in line or "carsymart" in line:
             problems.append(f"{PACKAGE_SCRIPT}: `{line.strip()}` names local art or raw data")
+    for line in code:
+        if "vehicles" in line and "carsymart" in line:
+            problems.append(f"{PACKAGE_SCRIPT}: `{line.strip()}` names the local-only vehicle package")
+    for line in text.splitlines():
+        if re.match(r"\s*(include_filter|export_files|export_path)\s*=", line) and "vehicles" in line \
+                and "carsymart" in line:
+            problems.append(f"{EXPORT_PRESETS}: `{line.strip()}` includes the local-only vehicle package")
+    problems.extend(vehicle_art_problems(root))
     forbidden = [line for line in code if line.startswith("forbidden=")]
     if not any("carla" in line and "town" in line for line in forbidden):
         problems.append(f"{PACKAGE_SCRIPT}: the `forbidden=` file-name filter must keep `carla` and `town`")
@@ -250,6 +289,10 @@ def check_record(root, index, record, problems):
             )
         if record["third_party_content"] == "unknown":
             problems.append(f"{where}: ships in the distribution but its third-party content is unknown")
+    if record["third_party_content"] == "yes_trademarks" and (
+        record["redistribution"] != "restricted" or record["ships_in_distribution"] is not False
+    ):
+        problems.append(f"{where}: `yes_trademarks` content must be `restricted` and not shipped")
     if record["redistribution"] == "pending_verification" and record["status"] != "open":
         problems.append(f"{where}: pending_verification needs status `open`")
     if record["redistribution"] == "cleared" and record["status"] != "documented":

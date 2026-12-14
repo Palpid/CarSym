@@ -93,7 +93,7 @@ pub struct Selection {
     pub stats: SelectionStats,
 }
 
-fn flatten(
+pub(crate) fn flatten(
     start: &str,
     all: &BTreeMap<String, MaterialRecord>,
     folded: &mut BTreeSet<String>,

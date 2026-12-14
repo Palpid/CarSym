@@ -25,9 +25,13 @@ pub mod meshpack;
 pub mod pass;
 pub mod placement;
 pub mod png;
+pub mod skeletal;
 pub mod texture;
 pub mod uasset;
+pub mod vehicle_table;
+pub mod vehicles;
 pub mod verify;
+pub mod vverify;
 pub mod xform;
 
 use std::fs::File;
@@ -50,6 +54,8 @@ pub enum ArtError {
     Build(#[from] BuildError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Vehicle(#[from] vehicles::VehicleError),
     #[error("the tarball changed between the two streams (SHA-256 differs)")]
     TarballChanged,
 }
@@ -118,4 +124,64 @@ pub fn extract(job: &ExtractJob) -> Result<Report, ArtError> {
 /// Reads and checks a package file; see [`verify::check_package`].
 pub fn verify_file(path: &Path) -> Result<verify::Verified, verify::VerifyError> {
     verify::check_package(&std::fs::read(path)?)
+}
+
+/// Everything `extract-vehicles` needs. Vehicle art is local-only: every path
+/// is checked by [`vehicles::check_local_path`].
+#[derive(Debug, Clone)]
+pub struct VehicleJob {
+    pub tarball: PathBuf,
+    pub out: PathBuf,
+    pub mapping: PathBuf,
+    pub cache: PathBuf,
+    pub catalogue: PathBuf,
+    pub limits: Limits,
+}
+
+/// The report of a finished vehicle extraction.
+#[derive(Debug)]
+pub struct VehicleReport {
+    pub counts: vehicles::VehicleCounts,
+    pub summary: vehicles::VehicleSummary,
+}
+
+/// Streams the tarball once and writes the local-only vehicle package and its
+/// mapping.
+pub fn extract_vehicles(job: &VehicleJob) -> Result<VehicleReport, ArtError> {
+    vehicles::check_local_path(&job.out)?;
+    vehicles::check_local_path(&job.mapping)?;
+    vehicles::check_local_path(&job.cache)?;
+    vehicles::check_package_name(&job.out)?;
+    let catalogue = vehicles::read_catalogue(&job.catalogue)?;
+    let file = File::open(&job.tarball)?;
+    let (pass, tarball_sha256, tarball_size) =
+        with_tar_gz(BufReader::with_capacity(1 << 20, file), |reader| {
+            vehicles::run_pass(reader, &job.limits, &job.cache)
+        })?;
+    let mut pass = pass?;
+    pass.tarball_sha256 = tarball_sha256;
+    pass.tarball_size = tarball_size;
+    let summary = vehicles::write_vehicle_package(&pass, &catalogue, &job.out, &job.mapping)?;
+    pass::clear_cache(&job.cache)?;
+    Ok(VehicleReport {
+        counts: pass.counts,
+        summary,
+    })
+}
+
+/// What `verify` found: a map package or a vehicle package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifiedPackage {
+    Map(verify::Verified),
+    Vehicles(vverify::VehicleVerified),
+}
+
+/// Reads and checks a package file of either kind.
+pub fn verify_any(path: &Path) -> Result<VerifiedPackage, verify::VerifyError> {
+    let bytes = std::fs::read(path)?;
+    if vverify::package_kind(&bytes).as_deref() == Some(vehicles::KIND) {
+        vverify::check_vehicle_package(&bytes).map(VerifiedPackage::Vehicles)
+    } else {
+        verify::check_package(&bytes).map(VerifiedPackage::Map)
+    }
 }

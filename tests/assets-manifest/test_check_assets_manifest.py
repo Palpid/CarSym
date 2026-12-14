@@ -274,6 +274,49 @@ class ManifestCheck(unittest.TestCase):
         self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT.replace("carla|", ""))
         self.fails("keep `carla` and `town`")
 
+    def test_vehicle_art_can_only_live_below_data_raw(self):
+        # Complete vehicle art is local-only (vehicles*.carsymart, yes_trademarks): below data/raw it
+        # is fine, anywhere else it fails.
+        (self.fx.root / "data" / "raw" / "art").mkdir(parents=True)
+        (self.fx.root / "data" / "raw" / "art" / "vehicles.carsymart").write_text("x")
+        self.assertEqual(self.fx.problems(), [])
+        # In the exported project, in an export directory, or anywhere else in the tree.
+        for where in ("apps/godot-project/vehicles.carsymart", "apps/godot-project/art/vehicles-all.carsymart",
+                      "dist/carsym/vehicles.carsymart", "docs/vehicles.carsymart", "vehicles.carsymart"):
+            self.fx.write(where, "x")
+            self.fails("restricted local-only vehicle art", where)
+            (self.fx.root / where).unlink()
+        self.assertEqual(self.fx.problems(), [])
+        # Another package of the same family is not caught by the vehicle rule.
+        self.fx.write("docs/town.carsymart", "x")
+        self.assertEqual(self.fx.problems(), [])
+        (self.fx.root / "docs/town.carsymart").unlink()
+        # A preset that includes it, or a packaging script that names it.
+        self.fx.write("apps/godot-project/export_presets.cfg",
+                      PRESETS + 'include_filter="data/raw/art/vehicles.carsymart"\n')
+        self.fails("includes the local-only vehicle package")
+        self.fx.write("apps/godot-project/export_presets.cfg", PRESETS)
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT + 'cp art/vehicles.carsymart "$out/"\n')
+        self.fails("names the local-only vehicle package")
+        self.fx.write("ci/package-linux.sh", PACKAGE_SCRIPT)
+        self.assertEqual(self.fx.problems(), [])
+
+    def test_a_record_with_trademarks_must_be_restricted_and_not_ship(self):
+        self.fx.manifest["assets"].append(
+            record("vehicle-art-local", "assets/other/vehicle-note.txt", kind="art_extract",
+                   third_party_content="yes_trademarks", redistribution="restricted"))
+        self.fx.write("assets/other/vehicle-note.txt", "local only\n")
+        self.fx.manifest["assets"].sort(key=lambda r: r["asset_id"])
+        self.fx.save()
+        self.assertEqual(self.fx.problems(), [])
+        self.fx.record("vehicle-art-local")["redistribution"] = "attribution_required"
+        self.fx.save()
+        self.fails("`yes_trademarks` content must be `restricted` and not shipped")
+        self.fx.record("vehicle-art-local")["redistribution"] = "restricted"
+        self.fx.record("vehicle-art-local")["ships_in_distribution"] = True
+        self.fx.save()
+        self.fails("`yes_trademarks` content must be `restricted` and not shipped", "ships in the distribution")
+
     def test_the_command_line_exits_non_zero_on_a_failure(self):
         command = [sys.executable, "-I", str(CHECKER), "--root", str(self.fx.root)]
         self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)

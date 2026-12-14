@@ -6,19 +6,29 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use carla_art::pass::{Limits, Options};
-use carla_art::{ExtractJob, extract, verify_file};
+use carla_art::{ExtractJob, extract};
 
 const USAGE: &str = "\
 usage:
   carla-art extract <content.tar.gz> --out <map.carsymart> --mapping <mapping.json>
                     [--cache <dir>] [--map Town05] [--max-texture-mib 4096] [--all-meshes]
                     [--levels streaming|full|all]
-  carla-art verify <map.carsymart>
+  carla-art extract-vehicles <content.tar.gz> --i-accept-local-only --out <data/raw/.../vehicles.carsymart>
+                    --mapping <data/raw/.../vehicles-mapping.json> [--cache <data/raw/.../dir>]
+                    [--catalogue assets/vehicles/carla-vehicles.json]
+  carla-art export-vehicle <vehicles.carsymart> --out-dir <dir> [--id <catalogue id>]...
+  carla-art verify <map-or-vehicles.carsymart>
   carla-art export-mesh <map.carsymart> --out-dir <dir> [--id g0001]... [--first N]
   carla-art probe <package.uasset>
   carla-art probe-mesh <mesh.uasset> [--obj <out.obj>]
   carla-art probe-level <package> [--class C] [--name N] [--index I] [--limit N] [--tail]
   carla-art probe-placements <dir>
+extract-vehicles is the one exception to the deny-list: it extracts the CARLA vehicles COMPLETE
+(emblems and manufacturer designs included) for the owner's PERSONAL LOCAL USE ONLY. It needs
+--i-accept-local-only, writes only below a data/raw/ directory (git-ignored) to a file named
+vehicles*.carsymart, and the package says in its manifest and its LICENSES that it is restricted,
+holds third-party trademarks that the CARLA permission does not cover, and must never be committed,
+bundled, exported or distributed (ci/check-assets-manifest.py fails if one could be).
 extract streams the tarball once and writes the art package (textures, materials, static
 meshes and the placements of the map; --all-meshes reads the geometry of every non-denied mesh, needed only if a
 level could come after the meshes it places) and a local mapping of generated ids to original paths, which must never be
@@ -38,10 +48,13 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("extract") => run_extract(args.collect()),
+        Some("extract-vehicles") => run_extract_vehicles(args.collect()),
+        Some("export-vehicle") => run_export_vehicle(args.collect()),
         Some("verify") => run_verify(args.collect()),
         Some("export-mesh") => run_export_mesh(args.collect()),
         Some("probe") => run_probe(args.collect()),
         Some("probe-mesh") => run_probe_mesh(args.collect()),
+        Some("probe-skeletal") => run_probe_skeletal(args.collect()),
         Some("probe-level") => run_probe_level(args.collect()),
         Some("probe-placements") => run_probe_placements(args.collect()),
         _ => fail("a subcommand is required"),
@@ -199,8 +212,8 @@ fn run_verify(args: Vec<String>) -> ExitCode {
     let [path] = args.as_slice() else {
         return fail("verify takes one file");
     };
-    match verify_file(path.as_ref()) {
-        Ok(v) => {
+    match carla_art::verify_any(path.as_ref()) {
+        Ok(carla_art::VerifiedPackage::Map(v)) => {
             println!(
                 "ok: {} files, {} textures, {} materials, {} meshes ({} vertices, {} triangles, {} bytes), {} placements, source SHA-256 {}",
                 v.files,
@@ -215,11 +228,207 @@ fn run_verify(args: Vec<String>) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        Ok(carla_art::VerifiedPackage::Vehicles(v)) => {
+            println!(
+                "ok (vehicles, LOCAL USE ONLY): {} vehicles, {} files, {} textures, {} materials, {} meshes ({} vertices, {} triangles, {} bytes), source SHA-256 {}",
+                v.vehicles,
+                v.files,
+                v.textures,
+                v.materials,
+                v.meshes,
+                v.vertices,
+                v.triangles,
+                v.mesh_bytes,
+                v.tarball_sha256
+            );
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             eprintln!("carla-art: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_extract_vehicles(args: Vec<String>) -> ExitCode {
+    let mut it = args.into_iter();
+    let (mut tarball, mut out, mut mapping, mut cache) = (None, None, None, None);
+    let mut catalogue = "assets/vehicles/carla-vehicles.json".to_string();
+    let mut accepted = false;
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--out" => out = it.next(),
+            "--mapping" => mapping = it.next(),
+            "--cache" => cache = it.next(),
+            "--catalogue" => catalogue = it.next().unwrap_or_default(),
+            "--i-accept-local-only" => accepted = true,
+            other if other.starts_with('-') => return fail(&format!("unknown option {other}")),
+            other => {
+                if tarball.replace(other.to_string()).is_some() {
+                    return fail("only one input file");
+                }
+            }
+        }
+    }
+    if !accepted {
+        return fail(
+            "extract-vehicles needs --i-accept-local-only: the vehicles are extracted complete \
+             (manufacturer emblems and designs included) for personal local use only, and the \
+             package must never be committed, bundled, exported or distributed",
+        );
+    }
+    let (Some(tarball), Some(out), Some(mapping)) = (tarball, out, mapping) else {
+        return fail("extract-vehicles needs a tarball, --out and --mapping");
+    };
+    let cache = cache.unwrap_or_else(|| {
+        std::path::Path::new(&mapping)
+            .with_file_name("vehicles-cache")
+            .to_string_lossy()
+            .into_owned()
+    });
+    let job = carla_art::VehicleJob {
+        tarball: tarball.into(),
+        out: out.into(),
+        mapping: mapping.into(),
+        cache: cache.into(),
+        catalogue: catalogue.into(),
+        limits: Limits {
+            max_cache: 12 << 30,
+            ..Limits::default()
+        },
+    };
+    let report = match carla_art::extract_vehicles(&job) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (c, s) = (&report.counts, &report.summary);
+    println!("LOCAL USE ONLY: do not commit, bundle, export or distribute this package");
+    println!(
+        "tarball entries {}, packages in scope {} ({} unparsed, {} too large), blueprints read {}, skeletal meshes {}, materials {} + instances {}, textures {} ({} PNG bytes cached, {} without a PNG source: {:?}, {} out of scope)",
+        c.entries,
+        c.packages_in_scope,
+        c.unparsed,
+        c.too_large,
+        c.blueprints_read,
+        c.skeletal_meshes,
+        c.materials,
+        c.instances,
+        c.textures,
+        c.cache_bytes,
+        c.textures_without_png.values().sum::<u64>(),
+        c.textures_without_png,
+        c.textures_out_of_scope
+    );
+    println!(
+        "skeletal meshes unreadable by reason: {:?}",
+        c.skeletal_skips
+    );
+    println!(
+        "package: {} vehicles, {} meshes ({} vertices, {} triangles, {} bytes), {} materials, {} textures ({} bytes), {} slots ({} unresolved), {} materials and {} textures missing; {} bytes, SHA-256 {}",
+        s.vehicles,
+        s.meshes,
+        s.vertices,
+        s.triangles,
+        s.mesh_bytes,
+        s.materials,
+        s.textures,
+        s.texture_bytes,
+        s.slots,
+        s.slots_unresolved,
+        s.materials_missing,
+        s.textures_missing,
+        s.package_bytes,
+        s.package_sha256
+    );
+    for (id, reason, detail) in &s.skipped {
+        println!("skipped {id}: {reason} {detail}");
+    }
+    println!(
+        "mixed triangles (corners on different bones): {}; flipped winding: {:?}; largest wheel pivot to bone distance: {:.1} cm",
+        s.mixed_triangles, s.flipped, s.max_wheel_bone_offset_cm
+    );
+    for (id, size, catalogue, deviation) in &s.deviations {
+        let flag = if deviation
+            .iter()
+            .any(|d| d.abs() > carla_art::vehicles::FLAG_DEVIATION_PCT)
+        {
+            " FLAG"
+        } else {
+            ""
+        };
+        println!(
+            "size {id}: {:.2} x {:.2} x {:.2} m (catalogue {:.2} x {:.2} x {:.2}) deviation {:+.1} % {:+.1} % {:+.1} %{flag}",
+            size[0],
+            size[1],
+            size[2],
+            catalogue[0],
+            catalogue[1],
+            catalogue[2],
+            deviation[0],
+            deviation[1],
+            deviation[2]
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_export_vehicle(args: Vec<String>) -> ExitCode {
+    let mut it = args.into_iter();
+    let (mut path, mut dir) = (None, None);
+    let mut ids: Vec<String> = Vec::new();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--out-dir" => dir = it.next(),
+            "--id" => ids.extend(it.next()),
+            other if other.starts_with('-') => return fail(&format!("unknown option {other}")),
+            other => {
+                if path.replace(other.to_string()).is_some() {
+                    return fail("only one input file");
+                }
+            }
+        }
+    }
+    let (Some(path), Some(dir)) = (path, dir) else {
+        return fail("export-vehicle needs a package and --out-dir");
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        eprintln!("carla-art: {error}");
+        return ExitCode::FAILURE;
+    }
+    for id in &ids {
+        // File names are catalogue ids, never taken from the input.
+        if !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return fail("a vehicle id is made of a-z, 0-9 and -");
+        }
+        match carla_art::vverify::vehicle_obj(&bytes, id) {
+            Ok(obj) => {
+                let out = std::path::Path::new(&dir).join(format!("{id}.obj"));
+                if let Err(error) = std::fs::write(&out, obj) {
+                    eprintln!("carla-art: {error}");
+                    return ExitCode::FAILURE;
+                }
+                println!("{id} -> {}", out.display());
+            }
+            Err(error) => {
+                eprintln!("carla-art: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn run_export_mesh(args: Vec<String>) -> ExitCode {
@@ -410,9 +619,10 @@ fn run_probe_level(args: Vec<String>) -> ExitCode {
     use carla_art::uasset::{Package, PropertyReader};
     let mut it = args.into_iter();
     let (mut path, mut class, mut name, mut index, mut limit) = (None, None, None, None, 10usize);
-    let mut tail = false;
+    let (mut tail, mut full) = (false, false);
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            "--full" => full = true,
             "--class" => class = it.next(),
             "--name" => name = it.next(),
             "--index" => index = it.next().and_then(|v| v.parse::<usize>().ok()),
@@ -472,10 +682,13 @@ fn run_probe_level(args: Vec<String>) -> ExitCode {
             Ok((props, after)) => {
                 for (n, v) in &props.0 {
                     let text = match v {
-                        carla_art::uasset::Value::Array(a) => format!("Array(len {})", a.len()),
+                        carla_art::uasset::Value::Array(a) if !full => {
+                            format!("Array(len {})", a.len())
+                        }
                         other => format!("{other:?}"),
                     };
-                    println!("  {n} = {}", &text[..text.len().min(160)]);
+                    let cap = if full { 6000 } else { 160 };
+                    println!("  {n} = {}", &text[..text.len().min(cap)]);
                 }
                 println!(
                     "  after properties: {} of {} bytes remain",
@@ -618,5 +831,48 @@ fn run_probe_placements(args: Vec<String>) -> ExitCode {
         "defaulted to root {} sheared {} level transforms {}",
         resolved.defaulted_to_root, resolved.sheared, resolved.level_transforms
     );
+    ExitCode::SUCCESS
+}
+
+/// Dev helper (local-only vehicle study): the bones, sections and bone usage of
+/// one skeletal mesh package.
+fn run_probe_skeletal(args: Vec<String>) -> ExitCode {
+    let Some(path) = args.first() else {
+        return fail("probe-skeletal takes one file");
+    };
+    let result = std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|data| {
+            let package = carla_art::uasset::Package::parse(&data).map_err(|e| e.to_string())?;
+            carla_art::skeletal::read_skeletal(&package, &data).map_err(|e| e.to_string())
+        });
+    let lod = match result {
+        Ok(lod) => lod,
+        Err(error) => {
+            eprintln!("carla-art: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("materials {}", lod.materials.len());
+    for (i, m) in lod.materials.iter().enumerate() {
+        println!("  {i}: {} -> {:?}", m.slot_name, m.material);
+    }
+    for (i, b) in lod.bones.iter().enumerate() {
+        println!(
+            "bone {i} {} parent {} t {:?} q {:?}",
+            b.name, b.parent, b.translation, b.rotation
+        );
+    }
+    let mut per_bone: BTreeMap<u16, usize> = BTreeMap::new();
+    for v in &lod.vertices {
+        *per_bone.entry(v.bone).or_default() += 1;
+    }
+    println!(
+        "vertices {} indices {} sections {}",
+        lod.vertices.len(),
+        lod.indices.len(),
+        lod.sections.len()
+    );
+    println!("vertices per bone {per_bone:?}");
     ExitCode::SUCCESS
 }
