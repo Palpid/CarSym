@@ -154,9 +154,8 @@ distribution. Findings, honestly:
 - **Most CARLA building textures are not usable.** The facade materials (`Block01/04/05`, `Office01/02`, `Skycraper*`, `Wall03/12/13`)
   are per-mesh baked atlases with their own UV layout, not tileable surfaces. Only the four sets above tile. So the "CARLA facades" of this
   preset are a plain wall and a brick; windows are still our own drawing.
-- **Channel order.** The brick (and the sidewalk) PNG comes out blue; read with red and blue swapped it is red brick, so
-  `carla-texture-ids.json` marks `swap_red_blue` for it. Normal maps are Unreal's DirectX style and the green channel is flipped. The same
-  channel question may affect the colours of the H3-12 art loader; a person should check it (not touched here).
+- **Channel order.** Every PNG of the package has red and blue swapped (H3-15 measurement, see "Channel order" below), so all four sets are swapped back,
+  colour, normal and ORM. Normal maps are Unreal's DirectX style and the green channel is flipped.
 - The preset only swaps materials; geometry, tags, palettes and alignment are identical to `cc0`.
 
 ## Images (target/tmp/city/, not versioned)
@@ -186,31 +185,69 @@ Determinism: two independent OSM2World runs differ only in node, material and im
 materials and colours). `city_frame.py` sorts them, and the two final glb files are **byte-identical** (SHA-256 `1672f433...f5c2`
 for `cc0`); `osm_prep.py` and the frame step are also byte-identical on repetition.
 
-## Godot side (design, not implemented)
+## Godot node (H3-15)
 
-- A `CityVisuals` node in the presentation layer only. It loads one glb (or later a `.carsymcity` side file: a small ustar package with
-  `city.glb`, a manifest with the frame origin, the source extract date and the ODbL credit, and a `LICENSES` entry, in the style of
-  `.carsymmap`/`.carsymart`) **only when present** (environment variable, command-line option or `data/raw/city/out/<preset>/`), never
-  as part of a map package, never inside `apps/godot-project` and never in an export (the manifest check already refuses it for
-  `local-carla`).
-- It reads **no simulation state**: it needs only the map id to pick the file and the frame origin (to verify it equals the
-  `.xodr` header, otherwise it refuses to show a misaligned city). Vertex data is already in the project frame, so the node
-  applies the same Z-up to Y-up basis as the road meshes (the glb root node does it too).
-- Load asynchronously with a frame budget, as the art loader does (the glb is 15 MB for the cc0 preset, 4 364 objects).
-  Drop the OSM2World roads, markings, kerbs and sidewalk nodes (they overlap our road meshes; the nodes with an `osmId` that
-  starts with `w` and a `Road`, `Footway` or `Marking` name) or keep only buildings, trees and street furniture.
-- No collision, no shadows from small furniture, an off switch in the menu like the art option; the simulation, server, CLI and
-  MCP never know it exists.
-- **ODbL credit:** the city is a Produced Work derived from OpenStreetMap data (ODbL 4.3): the credits screen and the log line at load
-  carry "(c) OpenStreetMap contributors (ODbL 1.0, https://www.openstreetmap.org/copyright)" and, for the cc0 preset, the ambientCG and
-  OSM2World notices. **Never on the HUD.** If the glb itself (an extract of the data) were redistributed it would be a derivative database
-  and would need the ODbL text and share-alike for that file, as for `eixample.carsymmap`.
+`apps/godot-project/city_visuals.gd`, presentation only. Nothing in the simulation, server, CLI or MCP knows it exists.
+
+- **Finding it.** Only when a file exists: `CARSYM_CITY_GLB`, `-- --city=PATH`, `$CARSYM_DATA_DIR/city/<map>-<preset>.glb`, then (Eixample only)
+  `data/raw/city/out/<preset>/city-<preset>.game.glb` (or the unpacked `city-<preset>.glb`). The menu row "Edificios de OSM (experimental)"
+  (Desactivado / Estilo CC0 / Estilo CARLA (local)) shows only for a map that has a city that lines up, and only the presets on disk.
+- **Packing (`city_pack.py`, step 6 of `ci/build-city.sh`).** Drops OSM2World roads, junctions, markings and cobbles (sidewalk paving stays as
+  `ground`), moves each material's tint into the vertex colours and merges per (128 m cell, kind): the 4 364 nodes and 924 materials become
+  108 meshes and 19 materials. Godot reads vertex colours as sRGB (measured: linear 0.533 came out as 0.25, and `vertex_color_is_srgb` changed
+  nothing in the compatibility renderer), so the packed `COLOR_0` is sRGB-encoded (`carsym_city.vertex_colour_encoding`); other viewers show it lighter.
+  An unpacked glb also loads (roads dropped by name and material) but is slow.
+- **Frame check.** The converter records `scenes[0].extras.carsym_frame.projection_origin_lat_lon`; the node compares it with the `geoReference` of
+  the map's `map.xodr` (read from the `.carsymmap`, tolerance 2e-6 degrees, about 0.2 m). A different origin, an unreadable file or a map with no
+  origin is refused: log warning only, the drive goes on without the city, nothing on screen. Tested headless (`tests/city_smoke.gd`).
+- **Loading.** `GLTFDocument` runs on a worker thread (a RefCounted `Worker`, never a node method); the main thread hangs the meshes in the scene
+  within the frame budget behind the existing loading screen (Cancel/Esc, timeout fallback, progress that never goes down, simulation not stepped).
+  Cancelling does not wait for the thread: it is joined later by `reap`. A drive with the city records the same bytes as one without.
+- **Ground.** The city has its own sidewalks; a plain ground lies 10 cm under the simulation ground, which is hidden, and the road mesh is drawn 5 cm lower
+  (as the art loader does, drawing only). Buildings cast shadows; props are not shadowed and are culled beyond 260 m. No collision.
+- **Credits.** ODbL credit, OSM2World, the textures of the style and, for `local-carla`, the CARLA texture note: in the log and on the credits screen
+  (`credits.gd` is the single source), never on the HUD or the loading screen.
+- **Distribution.** The glb is never bundled: `ci/check-assets-manifest.py` fails on a `*.carsymcity` outside `data/raw/`, a `city-*.glb` in the Godot
+  project, and any export preset or `package-linux.sh` line naming one; the preset must exclude `*.carsymcity` and `city-*.glb`.
+
+### Measurements (llvmpipe, 1280x720, `tests/city_shot.gd`; a proxy, the owner has an RX 580)
+
+| | unpacked glb (loader drops roads) | packed, cell 128 m |
+|---|---|---|
+| meshes / surfaces in the scene | 3 217 / 3 217 | 108 / 452 (cc0), 107 / 246 (local-carla) |
+| materials | 915 | 19 (cc0), 12 (local-carla) |
+| load until ready | 9.9 s (parse 5.1 s + scene 2.8 s) | 0.35-1.1 s (parse 0.2-1.0 s) |
+| draw calls, street / aerial / whole city | 1 582 / 2 056 / 3 018 | 346 / 375 / 292 (cc0); 155 / 170 / 143 (local-carla) |
+| frame time, street / aerial | 110 / 126 ms | 93 / 109 ms (cc0), 90 / 108 ms (local-carla) |
+| texture memory / static memory | 66 MiB / 89 MiB | 56 MiB (cc0), 37 MiB (local-carla) / 45 MiB |
+
+Draw calls include the shadow pass. Cells of 256 m give 291 / 246 draws but more primitives (no culling) and slower frames (111 / 119 ms), so 128 m stays.
+Trees (710) are merged per cell rather than instanced: they have 12 vertices each, so a MultiMesh would not beat the merge. First frames on llvmpipe
+are slow (shader and texture upload), unrelated to the loader. Frame times here are fill-rate bound and say little about the GPU.
+
+### Channel order (the open note of H3-14)
+
+**Every PNG of a `.carsymart` has red and blue swapped.** Evidence on `town05.carsymart`: the 120 normal maps average R 244, G 127, B 133 (a tangent
+normal is violet, B near 255); the 119 ORM maps average R 60, G 160, B 227 (median AO 0, metallic 238, implausible; swapped: AO 238, metallic 0); 64 of
+141 colour textures are blue-dominant and 11 warm. `target/tmp/channels/raw-top_swapped-bottom.png` (not versioned) shows brick, asphalt, sidewalk, wall,
+normal and ORM raw above and swapped below: blue brick becomes red brick, the pink normal map becomes violet. Grey textures (asphalt, wall) do not change.
+Fixes: the Town05 loader swaps after the shrink (`art_loader.gd`, about 6 ms per 256 px texture and 90 ms per 1 024 px one; `CARSYM_ART_SWAP_RB=0`
+disables it) and the `local-carla` preset swaps colour, normal and ORM of all four sets (`textures.py`). The right fix is in the extractor
+(`apps/carla-art`, owned by H3-10), after which the swap should be turned off. The H3-14 guess (only brick and sidewalk) was incomplete.
+
+## Images (H3-15, `target/tmp/city-game/`, not versioned)
+
+`<preset>-street|street2|aerial|city|roof|chase.png`, Eixample, llvmpipe. Honest description: the cc0 street view shows tall tinted facades with balcony
+windows, plane trees, beige paving on the sidewalks and the grey simulation road; the aerial view shows the 480 m zone of blocks and the plain grey
+ground beyond it (the city ends at the cut). `local-carla` has dark red-brown brick (correct after the swap), grey roofs, light grey sidewalks (its
+sidewalk texture is not visible) and the same trees. Trees are very saturated green, the car is the placeholder box, there is no sky detail.
 
 ## Open points and risks
 
 - Owner visual check on a real GPU (everything here is llvmpipe, one frame takes seconds).
 - Only a 480 x 470 m zone was built; the whole map needs OSM2World tiling (`tileset` command, 3D Tiles) or several runs.
-- The glb is not decimated or merged (4 364 nodes, about 1 100 materials, 15 MB); draw-call count on a GPU is unmeasured.
+- Merged (see the measurements); draw calls on a real GPU are unmeasured.
+- Owner visual and frame-time check of the Godot node on the RX 580 is pending.
 - The disk was saturated by other work during this spike, so the working copies lived in `/dev/shm` (`CITY_DIR`, `OSM2WORLD_DIR`);
   the scripts default to `data/raw/` and take those variables.
 - `align_check.py` loads only closed ways as building outlines; multipolygon courtyards are not treated, hence the tail of check A.
