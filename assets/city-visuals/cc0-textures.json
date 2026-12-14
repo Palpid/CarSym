@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "source": "ambientCG",
+  "licence": "CC0-1.0",
+  "licence_url": "https://docs.ambientcg.com/license/",
+  "note": "Each asset page was checked on 2026-12-14; every ambientCG asset is CC0 1.0. Only this list of names, URLs and hashes is committed; the texture files live in data/raw/city/ (git-ignored).",
+  "textures": [
+    {
+      "name": "Plaster001",
+      "title": "Plaster 001",
+      "role": "facade stucco (tinted)",
+      "page": "https://ambientcg.com/view?id=Plaster001",
+      "download": "https://ambientcg.com/get?file=Plaster001_1K-JPG.zip",
+      "bytes": 7414156,
+      "sha256": "944b4831016e42ace4a89422e4e7190912ca2f7fed6f561354c48ec7bb54d3a4",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "Plaster003",
+      "title": "Plaster 003",
+      "role": "facade rough stucco (tinted)",
+      "page": "https://ambientcg.com/view?id=Plaster003",
+      "download": "https://ambientcg.com/get?file=Plaster003_1K-JPG.zip",
+      "bytes": 7879772,
+      "sha256": "3a47249643273c82c53d8d31c9caef43aec940a4c926cf0c74858a8e96631bf1",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "PaintedPlaster017",
+      "title": "Painted Plaster 017",
+      "role": "facade smooth paint (tinted)",
+      "page": "https://ambientcg.com/view?id=PaintedPlaster017",
+      "download": "https://ambientcg.com/get?file=PaintedPlaster017_1K-JPG.zip",
+      "bytes": 4721132,
+      "sha256": "bae0380d82b6ccac8943b4980417cb3c9de5c896218339c108056f1dfb8e886c",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "PaintedPlaster006",
+      "title": "Painted Plaster 006",
+      "role": "facade weathered plaster (tinted)",
+      "page": "https://ambientcg.com/view?id=PaintedPlaster006",
+      "download": "https://ambientcg.com/get?file=PaintedPlaster006_1K-JPG.zip",
+      "bytes": 8959193,
+      "sha256": "fd622afe5f601f3f31eb5c1ab1484dba99b698b857d70b7820a31d7275f74ded",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "Bricks059",
+      "title": "Bricks 059",
+      "role": "facade brick",
+      "page": "https://ambientcg.com/view?id=Bricks059",
+      "download": "https://ambientcg.com/get?file=Bricks059_1K-JPG.zip",
+      "bytes": 8271312,
+      "sha256": "847dd2e4932563bbb67fdc2bad3cc08db72d74b3e81d242f31b663d8a3ea744b",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "Bricks085",
+      "title": "Bricks 085",
+      "role": "facade brick",
+      "page": "https://ambientcg.com/view?id=Bricks085",
+      "download": "https://ambientcg.com/get?file=Bricks085_1K-JPG.zip",
+      "bytes": 4835502,
+      "sha256": "93202c41a65e6932e77c7c42519ee5433b90150427ae726042c616c188e570a0",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "Concrete034",
+      "title": "Concrete 034",
+      "role": "facade light stone/concrete (tinted)",
+      "page": "https://ambientcg.com/view?id=Concrete034",
+      "download": "https://ambientcg.com/get?file=Concrete034_1K-JPG.zip",
+      "bytes": 3657575,
+      "sha256": "5839d284d94ffb8d2a56df742ec522b13dd311c52dbd42b8fd33f0409ceedb81",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "Concrete036",
+      "title": "Concrete 036",
+      "role": "flat roof (tinted)",
+      "page": "https://ambientcg.com/view?id=Concrete036",
+      "download": "https://ambientcg.com/get?file=Concrete036_1K-JPG.zip",
+      "bytes": 6483208,
+      "sha256": "fc46d520135bb9c8aec364ea2694a4794facd58bee1c124b3f64f119a9b74603",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "RoofingTiles012A",
+      "title": "Roofing Tiles 012 A",
+      "role": "terracotta roof tiles",
+      "page": "https://ambientcg.com/view?id=RoofingTiles012A",
+      "download": "https://ambientcg.com/get?file=RoofingTiles012A_1K-JPG.zip",
+      "bytes": 4757375,
+      "sha256": "ab6ac400cd849c76c636912186bfda8feab2b055fa107c5dbea0d3ebbaadd9cb",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "RoofingTiles013A",
+      "title": "Roofing Tiles 013 A",
+      "role": "dark roof tiles",
+      "page": "https://ambientcg.com/view?id=RoofingTiles013A",
+      "download": "https://ambientcg.com/get?file=RoofingTiles013A_1K-JPG.zip",
+      "bytes": 4347855,
+      "sha256": "d2718f7b70f61b14ce68a8682f26ee9386223a530687d09428c6025fc4925101",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "Asphalt031",
+      "title": "Asphalt 031",
+      "role": "road asphalt",
+      "page": "https://ambientcg.com/view?id=Asphalt031",
+      "download": "https://ambientcg.com/get?file=Asphalt031_1K-JPG.zip",
+      "bytes": 8699189,
+      "sha256": "f98114b8fb083fc65925c3b4568b131e37c9a23357d432a16e59676dbc69f964",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "PavingStones133",
+      "title": "Paving Stones 133",
+      "role": "sidewalk slabs",
+      "page": "https://ambientcg.com/view?id=PavingStones133",
+      "download": "https://ambientcg.com/get?file=PavingStones133_1K-JPG.zip",
+      "bytes": 6781899,
+      "sha256": "1fb6fbf8750aa8356aa1ce70b7c744cd1f4a0842e85f5018c65155ac1a361138",
+      "licence": "CC0-1.0"
+    },
+    {
+      "name": "Ground037",
+      "title": "Ground 037",
+      "role": "grass and earth",
+      "page": "https://ambientcg.com/view?id=Ground037",
+      "download": "https://ambientcg.com/get?file=Ground037_1K-JPG.zip",
+      "bytes": 10574958,
+      "sha256": "4e69db2b7251b1736fa70fe6fe4ab80d64bd220117dd5dd4c7caaead51c2574e",
+      "licence": "CC0-1.0"
+    }
+  ]
+}

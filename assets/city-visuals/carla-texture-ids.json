@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "note": "Texture ids inside a LOCAL CARLA art package (materials.json, not the mapping file). Ids only, no CARLA bytes. The sets named here are the few tileable ones: most CARLA building textures are baked per-mesh atlases. For the owner's personal local use; see docs/CITY_VISUALS.md.",
+  "sets": [
+    { "name": "CarlaBrick", "material": "MI_Brick04Block05_Opt", "base_color": "t0224", "normal": "t0225", "orm": "t0226", "swap_red_blue": true },
+    { "name": "CarlaAsphalt", "material": "Assets_Materials_Asphalt1", "base_color": "t0227", "normal": "t0228", "orm": "t0229", "swap_red_blue": false },
+    { "name": "CarlaWall", "material": "M_Block04Wall_1", "base_color": "t0058", "normal": "t0059", "orm": "t0060", "swap_red_blue": false },
+    { "name": "CarlaSidewalk", "material": "MI_WetSideWalk_3", "base_color": "t0255", "normal": null, "orm": null, "swap_red_blue": true }
+  ]
+}
