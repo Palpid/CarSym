@@ -18,7 +18,7 @@ Raíz: `schema_version`, `assets` (ordenado por `asset_id`) y `excluded` (ordena
 | `derived_sha256` | SHA-256 de ese fichero; el comprobador lo recalcula |
 | `licence` | Expresión estilo SPDX (`MIT AND CC-BY-4.0`, `ODbL-1.0`) |
 | `attribution` | Texto de reconocimiento exigido |
-| `third_party_content` | `none_in_package`, `identifiers_only` (solo identificadores de terceros, p. ej. ids de blueprint, sin mallas ni texturas), `present_licensed`, `unknown` |
+| `third_party_content` | `none_in_package`, `identifiers_only` (solo identificadores de terceros, p. ej. ids de blueprint, sin mallas ni texturas), `present_licensed`, `unknown`, `yes_trademarks` (marcas de terceros presentes; exige `restricted` y no distribuido) |
 | `redistribution` | `cleared`, `attribution_required`, `restricted`, `pending_verification` |
 | `evidence` | **Nombre** corto de la prueba (por ejemplo "written authorization from the CARLA team, two replies; kept outside the repository"). Nunca una cita ni un fragmento de carta |
 | `status` | `documented` (respaldado por la documentación del repositorio) u `open` (queda un punto sin resolver) |
@@ -51,6 +51,8 @@ Raíz: `schema_version`, `assets` (ordenado por `asset_id`) y `excluded` (ordena
 5. un registro con `ships_in_distribution: true` es `restricted` o `pending_verification`, o tiene `third_party_content: unknown`;
 6. algún texto del manifiesto parece citar una carta (saludos, despedidas, "wrote:" y los nombres de la propia correspondencia de CARLA);
 7. un campo legible (`asset_id`, `kind`, `licence`, `attribution`, `third_party_content`, `evidence`, razones de exclusión) nombra una marca o modelo de vehículo. La lista es la `BRANDS` de `crates/sim-assets/tests/catalogue.rs`, leída de ahí para no duplicarla (`source` puede nombrar ids de blueprint de CARLA).
+8. un registro con `third_party_content: yes_trademarks` no es `restricted` o `ships_in_distribution` no es `false`;
+9. existe un fichero `vehicles*.carsymart` fuera de `data/raw/` (cualquier carpeta de exportación, `apps/godot-project`, `dist/`), un preset de exportación lo incluye o `ci/package-linux.sh` lo nombra (arte de vehículos completo, solo uso local: `docs/ART_PACKAGE.md`).
 
 Se ejecuta en `ci/check.sh` (con `--self-test`, que corre los tests negativos de `tests/assets-manifest/`) y al principio de `ci/package-linux.sh`, así que un paquete público no se construye con un activo sin liberar. `ci/dist-smoke.sh` comprueba el paquete ya construido y no se ha tocado.
 

@@ -269,6 +269,100 @@ H3-12. `apps/godot-project/art_loader.gd` draws the placed meshes of a package o
 
 **Known limits.** No collision from art; no LOD (level of detail 0 only, as in the package); no terrain; no vehicles; materials are the stage 1 slot model, not CARLA's shaders; the whole map at full quality is about 10.8 million triangles and is not what the quality levels draw; instances overlap as the editor placed them; the art is not streamed (what is in the radius at spawn time is what there is; a reset keeps it, the menu frees it).
 
+## Vehicle package (`vehicles*.carsymart`, local use only)
+
+A second package kind holds the CARLA vehicles **complete**: body, separate wheels, glass, lights and
+interior as mesh sections, with their materials and textures, and **without removing any emblem or
+design of the manufacturers**. This is a deliberate exception to the deny-list above, decided by the
+owner under their own responsibility for personal local use only. The map package is untouched
+(same bytes, no `kind` field, schema 3, the deny-list unchanged and still enforced on it).
+
+### Containment (hard gates, not only documentation)
+
+* `carla-art extract-vehicles` needs `--i-accept-local-only`; without it the command stops. `--help`
+  explains why.
+* Every output path (package, mapping, cache) must be below a `data/raw/` directory (git-ignored) and
+  free of `..`; the package file name must match `vehicles*.carsymart` (`check_local_path`,
+  `check_package_name`).
+* The manifest says `kind: "vehicles"`, `schema_version: 4`, `redistribution: "restricted"`,
+  `ships_in_distribution: false`, `third_party_content: "yes_trademarks"`,
+  `licence_scope: "local_use_only"`; `verify` fails on any other value. `LICENSES` states: local use
+  only; the trademarks and designs of the manufacturers are **not** covered by the CARLA permission;
+  not for redistribution.
+* `ci/check-assets-manifest.py` fails if a `vehicles*.carsymart` file exists anywhere outside
+  `data/raw/` (an export directory, `apps/godot-project`, `dist/`...), if an export preset includes it
+  or if `ci/package-linux.sh` names it. `assets/assets-manifest.json` has the record
+  `carla-vehicle-art-local-only` (`restricted`, not shipped, `yes_trademarks`); a record with
+  `yes_trademarks` must be restricted and not shipped.
+* The mapping original name -> generated id lives only in `data/raw/.../vehicles-mapping.json`.
+  Inside the package every name is generated (`vNNNN` meshes, `mNNNN` materials, `tNNNN` textures);
+  vehicles are keyed by catalogue id (`assets/vehicles/carla-vehicles.json`).
+* The deny-word check runs on file names, `MANIFEST.json`, `materials.json`, `meshes.json` and
+  `LICENSES`. `vehicles.json` is not scanned because catalogue ids such as `fire-truck` would trip the
+  substring list; it holds only catalogue ids, roles and numbers.
+
+### Files
+
+`vehicles.json` (one record per vehicle), `meshes.json` (blob table: id, file, vertices, triangles,
+bytes, slot -> material id), `meshes/vNNNN.msh` (the same CSM1 blob as the map package),
+`materials.json`, `textures/tNNNN.png` (the source PNG bytes, untouched), `LICENSES`, `MANIFEST.json`
+(SHA-256 and size of every file, SHA-256 and size of the source tarball, counts).
+
+### Vehicle record
+
+```
+id, wheel_count (2|4), body (mesh id), size_m [L,W,H], catalogue_size_m, deviation_pct [L,W,H],
+flagged (any axis > 15 %), wheelbase_m, track_m (null for two wheels),
+wheels: [{ wheel: FL|FR|RL|RR (F|R for two wheels), mesh, position [x,y,z] m, radius_m, width_m, steered }]
+```
+
+### Frame and scale
+
+Metres, X forward, Y left, Z up (right-handed), counter-clockwise front faces, the same convention as
+the map package. The origin is the centre of the bounding box of the whole vehicle (body and wheels at
+the reference pose), so the tyre contact plane is at `z = -H/2` for a car. The body mesh is in that
+frame. Each wheel mesh is centred on its own pivot (the centre of its bounding box); `position` is that
+pivot in the body frame. The spin axis is the body Y axis; steering turns about the vertical axis
+through the pivot. No scale is needed (the data is already metres). `steered` is true for front wheels
+unless the Blueprint disables steering for that bone.
+
+### How the geometry is read (clean-room)
+
+CARLA vehicles are **skeletal** meshes (a body skinned to a `Vehicle_Base` bone plus one bone per
+wheel; two-wheelers use a hierarchy with `*WheelGeo` bones), alongside a separate **static** mesh of a
+whole parked car with no separable wheels. The extractor therefore reads the skeletal mesh: materials
+(48-byte records), bones (name, parent), the reference pose (40 bytes per bone), LOD 0 sections (124
+byte vertices: position, tangents, normal, UV sets, colour, up to 12 bone slots and weights) and the
+index buffer; see `apps/carla-art/src/skeletal.rs` (bounds-checked cursor, typed errors, limits
+of 1024 bones/sections, 4 Mi vertices). Each vertex follows its heaviest bone through the section's bone
+map; a triangle belongs to a wheel only when all three corners follow the same wheel bone (bones whose
+name contains "wheel" and that own geometry); the rest, including the few seam triangles, stays with the
+body. Wheels are therefore baked at the reference pose: no animation is evaluated. Roles come from the
+bone positions (front if x is above the mean of the wheels, left if the editor Y is below the mean; the
+editor's Y points right). A winding gate compares the geometric normal with the stored normals
+(>= 90 % agreement keeps the order, <= 10 % flips it, otherwise `winding` skip).
+
+### Gates
+
+At extraction: every vehicle needs a body, 2 or 4 wheels with distinct roles, a consistent winding and a
+size within 50 % of the catalogue (all axes for cars; only the length for two-wheelers, whose catalogue
+width and height are estimates that include the rider); deviations over 15 % are flagged, not hidden.
+Every skip is typed and counted in the report (`no_mesh_reference`, `mesh_not_in_tarball`,
+`wheel_roles`, `wheel_count`, `no_body`, `bbox_mismatch`, `winding`). At `verify`: the container, every
+SHA-256, every PNG, every blob (`PackedMesh::sanity`), and per vehicle: body and wheel meshes exist and
+are each used once, roles distinct and allowed for the wheel count, finite numbers in range, the stored
+deviation equal to the recomputed one and within the gate. `carla-art export-vehicle <pkg> --out-dir <dir>
+--id <catalogue id>` writes an OBJ assembled from the package (wheels at their pivots) for a visual check.
+
+### What a Godot loader needs (not built, H3-13)
+
+Read `vehicles.json` and `meshes.json`; build each `.msh` blob into an `ArrayMesh` with one surface per
+slot range and the slot's material (`materials.json` / `textures/`); the body node at the vehicle
+origin; one `Node3D` per wheel at `position` with the wheel mesh as a child, spun about Y (steer about
+Z first); the vehicle frame is the project's (X forward, Y left, Z up, metres), so no conversion beyond
+Godot's own axis mapping used for maps. Slots without a material id (unresolved parent chain) need a
+neutral fallback material. The package stays outside the project and is never exported.
+
 ## Mesh source layout
 
 Spike of H3-9 stage 2, clean-room: the layout below was derived from the bytes of five non-denied samples (a trash can, a bush, two houses and a construction-site building) and checked by recovering plausible geometry from all of them; no engine or third-party parser code was read or copied. The reader is `apps/carla-art/src/mesh.rs`, `carla-art probe-mesh <mesh.uasset> [--obj out.obj]` prints its numbers; the extraction (stage 2) writes the result as the blobs described above (`meshpack.rs`).

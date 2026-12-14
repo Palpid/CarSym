@@ -52,6 +52,11 @@ pub const KIND: &str = "vehicles";
 pub const FLAG_DEVIATION_PCT: f64 = 15.0;
 /// ... and above this the vehicle is rejected (wrong Blueprint or wrong frame).
 pub const REJECT_DEVIATION_PCT: f64 = 50.0;
+/// How many axes (length, width, height) can reject a vehicle: all for four wheels, only the
+/// length for two.
+pub const fn gated_axes(wheel_count: usize) -> usize {
+    if wheel_count == 2 { 1 } else { 3 }
+}
 
 const SCOPES: [&str; 7] = [
     "Blueprints/Vehicles/",
@@ -679,16 +684,20 @@ pub fn assemble(
             *slot = s.material_index;
         }
     }
-    // The bone each triangle follows: the one most of its corners follow.
+    // The bone each triangle follows.
     let mut mixed = 0usize;
     let mut tri_bone = Vec::with_capacity(triangle_total);
     for t in 0..triangle_total {
         let b: [u16; 3] =
             std::array::from_fn(|k| lod.vertices[lod.indices[t * 3 + k] as usize].bone);
-        let bone = if b[1] == b[2] { b[1] } else { b[0] };
-        if !(b[0] == b[1] && b[1] == b[2]) {
+        // A triangle belongs to a wheel only when all three corners follow the same bone; the few
+        // that bridge two bones (a seam of the wheel with the body) stay with the body.
+        let bone = if b[0] == b[1] && b[1] == b[2] {
+            b[0]
+        } else {
             mixed += 1;
-        }
+            u16::MAX
+        };
         tri_bone.push(bone);
     }
     let positions: Vec<[f32; 3]> = lod
@@ -852,7 +861,10 @@ pub fn assemble(
         f64::from(hi[2] - lo[2]) * 0.01,
     ];
     let catalogue = [row.length_m, row.width_m, row.height_m];
-    let worst = (0..3)
+    // The width and height of a two-wheeler in the catalogue are estimates that include the
+    // rider and the handlebars, so only its length can reject it; the rest is reported.
+    let gated = gated_axes(row.wheels);
+    let worst = (0..gated)
         .map(|k| ((size_m[k] - catalogue[k]) / catalogue[k] * 100.0).abs())
         .fold(0.0f64, f64::max);
     if worst > REJECT_DEVIATION_PCT {
@@ -1632,6 +1644,18 @@ mod tests {
         // Each mesh has its own blob: three triangles share nothing with the body.
         assert_eq!(a.body.encoded.triangles, 12);
         assert!(a.wheels.iter().all(|w| w.mesh.encoded.triangles == 12));
+    }
+
+    #[test]
+    fn a_triangle_bridging_a_wheel_and_the_body_stays_with_the_body() {
+        let mut lod = car();
+        // One stray triangle from the body to the far end of the front-left wheel.
+        lod.indices.extend([0, 1, 30]);
+        lod.sections[0].triangles += 1;
+        let a = assemble(&lod, &row(4), &[]).unwrap();
+        assert_eq!(a.mixed_triangles, 1);
+        assert!((a.wheelbase_m - 2.6).abs() < 1e-3, "{}", a.wheelbase_m);
+        assert_eq!(a.body.encoded.triangles, 13);
     }
 
     #[test]

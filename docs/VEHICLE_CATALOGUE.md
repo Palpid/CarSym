@@ -67,3 +67,7 @@ ci/make-vehicle-catalogue.sh      # downloads the pinned file, checks its SHA-25
 ```
 
 The same input always gives the same bytes. The script holds the editorial table (blueprint to name and class) and the estimate rules above.
+
+## Vehicle art (H3-10, local use only)
+
+`carla-art extract-vehicles` extracts the 39 catalogue vehicles complete (body, separate wheels, glass, lights, materials, textures, manufacturer emblems included) into a local-only `vehicles*.carsymart` package under `data/raw/`. The catalogue stays the key (ids, wheel count, size) and the reference for the checks: the bounding box of every extracted vehicle is compared with `length_m`, `width_m`, `height_m`, and the wheelbase and track of the baked wheels with `wheelbase_m`. The catalogue itself still carries no mesh, texture or emblem. Details, containment and deviations: `docs/ART_PACKAGE.md` ("Vehicle package") and `docs/CARLA_IMPORT.md`.

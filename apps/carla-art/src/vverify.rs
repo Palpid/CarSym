@@ -15,7 +15,7 @@ use crate::container::{self, MANIFEST, ReadLimits};
 use crate::deny::denied_word;
 use crate::meshpack::PackedMesh;
 use crate::png;
-use crate::vehicles::{KIND, REJECT_DEVIATION_PCT, VEHICLE_SCHEMA_VERSION};
+use crate::vehicles::{KIND, REJECT_DEVIATION_PCT, VEHICLE_SCHEMA_VERSION, gated_axes};
 use crate::verify::VerifyError;
 
 /// The `kind` of a package file, read from its manifest without verifying
@@ -394,8 +394,10 @@ pub fn check_vehicle_package(bytes: &[u8]) -> Result<VehicleVerified, VerifyErro
             .iter()
             .all(|d| d.is_finite() && (0.3..25.0).contains(d));
         let deviation_ok = (0..3).all(|k| {
+            let rejects = k < gated_axes(v.wheel_count);
             let expected = (v.size_m[k] - v.catalogue_size_m[k]) / v.catalogue_size_m[k] * 100.0;
-            expected.abs() <= REJECT_DEVIATION_PCT && (expected - v.deviation_pct[k]).abs() < 0.2
+            (!rejects || expected.abs() <= REJECT_DEVIATION_PCT)
+                && (expected - v.deviation_pct[k]).abs() < 0.2
         });
         if !dims_ok || !deviation_ok {
             fail("bbox_vs_catalogue");

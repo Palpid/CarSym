@@ -874,5 +874,36 @@ fn run_probe_skeletal(args: Vec<String>) -> ExitCode {
         lod.sections.len()
     );
     println!("vertices per bone {per_bone:?}");
+    for bone in per_bone.keys() {
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        for v in lod.vertices.iter().filter(|v| v.bone == *bone) {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v.position[k]);
+                hi[k] = hi[k].max(v.position[k]);
+            }
+        }
+        println!("bone {bone} box {lo:?} .. {hi:?}");
+    }
+    let mixed = lod
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| {
+            let b = |k: usize| lod.vertices[t[k] as usize].bone;
+            !(b(0) == b(1) && b(1) == b(2))
+        })
+        .count();
+    println!(
+        "triangles with corners on different bones: {mixed} of {}",
+        lod.indices.len() / 3
+    );
+    for (i, s) in lod.sections.iter().enumerate() {
+        println!(
+            "section {i}: material {} first_index {} triangles {} base_vertex {} vertices {}",
+            s.material_index, s.first_index, s.triangles, s.base_vertex, s.vertex_count
+        );
+    }
     ExitCode::SUCCESS
 }

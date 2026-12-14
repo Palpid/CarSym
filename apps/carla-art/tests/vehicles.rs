@@ -319,12 +319,17 @@ fn the_command_needs_the_explicit_flag_and_a_local_destination() {
 
 #[test]
 fn the_real_package_verifies_when_it_exists() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../data/raw/carla-content/art/vehicles-dev-a.carsymart");
-    if !path.is_file() {
+    // The newest local package of the current format, if any; packages from older builds of the
+    // extractor are not expected to pass the current gates.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/raw/carla-content/art");
+    let path = ["vehicles-full-1.carsymart", "vehicles-dev-c.carsymart"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.is_file());
+    let Some(path) = path else {
         eprintln!("SKIPPED: no data/raw vehicle package");
         return;
-    }
+    };
     match carla_art::verify_any(&path).unwrap() {
         carla_art::VerifiedPackage::Vehicles(v) => {
             assert!(v.vehicles > 0 && v.meshes >= 3 * v.vehicles)
