@@ -7,7 +7,7 @@
       "source": "CARLA 0.9.15 content tarball 20231108_c5101a5.tar.gz (21562285126 bytes), streamed by carla-art; the tarball, the extracted textures, materials, meshes and placements and the id mapping stay in data/raw/ and are not versioned; this record covers only the specification of the art package format (version 3), not any texture, material or mesh",
       "source_sha256": "9287d628547d4e925d25de72b97b61dc0f9173725286bf018449edb3eeecba8b",
       "derived_file": "docs/ART_PACKAGE.md",
-      "derived_sha256": "0f45ba8ff1e7a629cb5dd03892c959f8cfaace3d83a44e197d85c0ac70f64a6e",
+      "derived_sha256": "784b7832419b641d9fab597bc0811f94a2dfe16191bf11ea0eeccbf5186957a5",
       "licence": "MIT AND CC-BY-4.0",
       "attribution": "CARLA Simulator, CVC/UAB, https://carla.org",
       "third_party_content": "unknown",
